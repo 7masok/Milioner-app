@@ -36,6 +36,7 @@ function warehouseChangedWire(sentSnap){
 pushWarehouseToServer=async function(){
   if(!warehouseRemoteReady||warehouseSaveInFlight||!warehouseLocalDirty)return false;
   warehouseSaveInFlight=true;
+  window.warehouseSaveRejection='';
   cloudStatus('сохраняю…','warn');
   try{
     const sentSnap=normalizeWarehouseSnapshot(warehouseSnapshot());
@@ -48,6 +49,16 @@ pushWarehouseToServer=async function(){
     });
     let data={};
     try{data=await response.json()}catch{}
+
+    if(response.status===409&&data.stockGuard){
+      const reserved=String(data.stockGuard.reason||'').startsWith('fbo-reserved-');
+      window.warehouseSaveRejection=reserved
+        ? 'Сервер отклонил правку: часть остатка зарезервирована для FBO. Проверьте резерв и пересчитайте остаток на обновлённом складе.'
+        : 'Сервер отклонил правку: количество или партии разошлись с журналом. Обновите склад и проверьте остаток перед повторным вводом.';
+      cloudStatus('операция не сохранена','bad');
+      console.warn('Warehouse stock guard rejected save',data.stockGuard);
+      return false;
+    }
 
     if(response.status===409){
       // Keep every edit that exists locally at conflict time. Merge it against

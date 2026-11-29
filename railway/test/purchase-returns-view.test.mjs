@@ -8,7 +8,7 @@ function fixture(){
  const state={products:[{id:'a',name:'Малина'},{id:'b',name:'Лимон'}],purchases:[{id:'buy',productId:'a',status:'received',qty:10,remainingQty:7,batch:'Поставщик'},{id:'wb-return',productId:'a',status:'received',qty:1,remainingQty:1,batch:'WB1 5902118694',returnAdjustment:true},{id:'kaspi-return',productId:'b',status:'received',qty:1,remainingQty:1,batch:'Kaspi 123',returnAdjustment:true},{id:'named-buy',productId:'a',status:'received',qty:2,remainingQty:2,batch:'WB1 поставщик'}],movements:[{id:'wb',type:'возврат',productId:'a',qty:1,date:100,extra:'Возврат WB в продажу · WB1 5902118694'},{id:'defect',type:'возврат',productId:'a',qty:0,date:200,extra:'Брак WB · WB2 888 <товар>'},{id:'sale',type:'продажа',productId:'a',qty:2,date:300},{id:'kaspi',type:'возврат',productId:'b',qty:1,date:400,extra:'Возврат / отмена Kaspi · Kaspi 123'}]};
  const els={moveType:{value:'all'},moveQ:{value:''},movementList:{innerHTML:''},movementPager:{innerHTML:''}};let sheet='';
  const ctx={state,document:{getElementById:id=>els[id]||null},prod:id=>state.products.find(p=>p.id===id),productNameById:id=>state.products.find(p=>p.id===id)?.name||'—',normalizeName:s=>String(s||'').toLowerCase(),esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),showSheet:s=>sheet=s,save:()=>assert.fail('a view must not save warehouse data')};
- vm.createContext(ctx);vm.runInContext('let movementPage=1;const MOVEMENT_PAGE_SIZE=15;'+['recordedMovementBalance','movementBalanceHtml','purchaseStatus','isRealPurchase','purchaseShipmentStage','purchaseShipmentGroups','movementFilterChanged','showMovementReturns','movementReturnDetails','movementIsStockAdjustment','movementAdjustmentLabel','renderMovement','openProductReturns'].map(fn).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext('let movementPage=1;const MOVEMENT_PAGE_SIZE=15;'+['recordedMovementBalance','movementBalanceHtml','purchaseStatus','isRealPurchase','purchaseShipmentStage','purchaseShipmentGroups','movementFilterChanged','showMovementReturns','movementReturnDetails','movementMatches','movementLabel','movementIsStockAdjustment','movementAdjustmentLabel','renderMovement','openProductReturns'].map(name=>name==='movementMatches'?html.slice(html.indexOf('function movementMatches('),html.indexOf('function movementLabel(')):fn(name)).join('\n'),ctx);
  return{ctx,state,els,get sheet(){return sheet}};
 }
 test('only actual supplier purchases remain in shipment groups; returned FIFO lots and their accounting classification stay intact',()=>{
@@ -26,4 +26,17 @@ test('the actual compatibility renderer retains return order details and number 
  Object.assign(f.ctx,{localStorage:{getItem:()=> '0',setItem(){}},Date,window:{},console,document:{getElementById:id=>f.els[id]||null,readyState:'loading',addEventListener(){},querySelectorAll:()=>[]}});
  vm.runInContext(compat.slice(begin,end),f.ctx);f.ctx.renderMovement();assert.match(f.els.movementList.innerHTML,/WB1 5902118694/);assert.match(f.els.movementList.innerHTML,/Kaspi 123/);
  f.els.moveQ.value='5902118694';f.ctx.renderMovement();assert.match(f.els.movementList.innerHTML,/WB1 5902118694/);assert.doesNotMatch(f.els.movementList.innerHTML,/Kaspi 123/);
+});
+
+test('deductions from size counts appear under write-offs and match the parent name',()=>{
+ const f=fixture();
+ f.state.products.push({id:'rings',name:'Кольцо трансформер серебристый'},{id:'sz11',name:'Серый 11',variantLabel:'Размер 11',variantGroupId:'rings'});
+ f.state.movements.push({id:'stock1',type:'инвентаризация',productId:'sz11',qty:-4,date:500,extra:'было 4, стало 0'},{id:'stock2',type:'инвентаризация',productId:'sz11',qty:-1,date:600,extra:'было 1, стало 0'},{id:'stock3',type:'инвентаризация',productId:'sz11',qty:3,date:700,extra:'было 0, стало 3'});
+ f.els.moveType.value='списание';
+ f.els.moveQ.value='кольцо трансформер';
+ f.ctx.renderMovement();
+ const rows=f.els.movementList.innerHTML;
+ assert.equal((rows.match(/Списание по инвентаризации/g)||[]).length,2);
+ assert.ok(rows.indexOf('было 1')<rows.indexOf('было 4'));
+ assert.doesNotMatch(rows,/стало 3/);
 });

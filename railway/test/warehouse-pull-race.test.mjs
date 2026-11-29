@@ -24,3 +24,16 @@ test('a pull without local edits still applies authoritative server state',async
  const {ctx,pending}=fixture(),request=ctx.pullWarehouseFromServer();pending.shift()({exists:true,revision:2});await new Promise(r=>setImmediate(r));
  pending.shift()({revision:2,state:{products:[{id:'p',ozon:'new'}],purchases:[]}});assert.equal(await request,true);assert.equal(ctx.state.products[0].ozon,'new');
 });
+
+test('a concurrent WB snapshot does not undo the local inventory count',()=>{
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ const start=html.indexOf('function warehouseKey('),end=html.indexOf('function mergeWarehouseSnapshots(',start);
+ const ctx=vm.createContext({});
+ vm.runInContext(html.slice(start,end),ctx);
+ const product={id:'ring-11',stock:4,cost:79,wbVariant:{stockObservation:{amount:4,at:1}}};
+ const local={...product,stock:0,_syncUpdatedAt:2};
+ const remote={...product,wbVariant:{stockObservation:{amount:4,at:3}},_syncUpdatedAt:3};
+ const [merged]=ctx.mergeArray3('products',[product],[remote],[local],3,2);
+ assert.equal(merged.stock,0);
+ assert.equal(merged.wbVariant.stockObservation.at,3);
+});

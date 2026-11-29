@@ -255,15 +255,16 @@ if(typeof inventoryForm==='function'){
     if(document.getElementById('inventoryCountScope')?.value==='at_warehouse')return window.changeInventoryCountScope('at_warehouse');
     return baseSync();
   };
-  doInventory=function(){
-    if(document.getElementById('inventoryCountScope')?.value!=='at_warehouse')return baseSave();
+  doInventory=function(close=true){
+    if(document.getElementById('inventoryCountScope')?.value!=='at_warehouse')return baseSave(close);
     if(!requireWarehouseEditReady())return;
     const p=prod(document.getElementById('ip')?.value);
     const qty=document.getElementById('iq')?.value,cost=document.getElementById('icost')?.value,actual=Number(qty),unit=Number(cost);
     if(!p||isBundleProduct(p)||!String(qty??'').trim()||!Number.isSafeInteger(actual)||actual<0||!String(cost??'').trim()||!Number.isFinite(unit)||unit<0||!Number.isFinite(actual*unit))return alert('Укажите целое количество от 0 и себестоимость от 0.');
     if(loadedCount?.productId!==p.id||loadedCount.signature!==warehouseCountSignature(p))return alert('Склад изменился. Откройте инвентаризацию заново.');
+    if(actual===warehouseCountFields(p).total){if(close){closeModal();render();}else alert('Фактический остаток совпадает с учётом.');return;}
     try{applyWarehouseCount(p,actual,unit);}catch(error){return alert(error.message);}
-    save();closeModal();render();
+    save();if(close){closeModal();render();}
   };
 }
 
