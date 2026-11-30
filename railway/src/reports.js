@@ -249,7 +249,8 @@ reportsRouter.get('/kaspi-report-orders', asyncRoute(async (req, res) => {
       FROM marketplace_order_lines WHERE market='Kaspi' AND creation_date>0`),
     pool.query("SELECT payload->'order' AS payload FROM kaspi_order_history WHERE completion_date >= $1 AND completion_date < $2 AND payload->'order'->>'status'='COMPLETED'",[bounds.start,bounds.end]),
     pool.query('SELECT payload FROM kaspi_order_history_state WHERE id=1'),
-    pool.query("SELECT COUNT(*) AS rows FROM kaspi_order_history WHERE completion_date=0 AND creation_date >= $1 AND creation_date < $2 AND payload->'order'->>'status'='COMPLETED'",[bounds.start,bounds.end])
+    pool.query(`SELECT DISTINCT to_char(to_timestamp(creation_date/1000.0) AT TIME ZONE 'Asia/Almaty','YYYY-MM-DD') AS day
+      FROM kaspi_order_history WHERE completion_date=0 AND creation_date >= $1 AND creation_date < $2 AND payload->'order'->>'status'='COMPLETED'`,[bounds.start,bounds.end])
   ]);
   // PostgreSQL marketplace lines are the live source. The older report cache
   // remains only as a history fallback and is overridden order-by-order by
@@ -268,10 +269,20 @@ reportsRouter.get('/kaspi-report-orders', asyncRoute(async (req, res) => {
   const coverage = coverageResult.rows[0] || {};
   const archiveStatus=kaspiHistoryStatus(archiveStateResult.rows[0]?.payload);
   const coverageFrom=archiveStatus.from||Infinity;
-  const historyIncomplete=kaspiHistoryHasGap(archiveStateResult.rows[0]?.payload,bounds.start,bounds.end)||coverageFrom>bounds.start||Number(missingDatesResult.rows[0]?.rows)>0;
+  const undated=new Set(missingDatesResult.rows.map(row=>row.day));
+  const archiveState=archiveStateResult.rows[0]?.payload, dayMs=86_400_000;
+  const historyIncompleteDays=bounds.end-bounds.start<=366*dayMs ? [] : null;
+  if(historyIncompleteDays){
+    for(let midnight=Math.floor((bounds.start+ALMATY_OFFSET)/dayMs)*dayMs-ALMATY_OFFSET;midnight<bounds.end;midnight+=dayMs){
+      const from=Math.max(midnight,bounds.start),to=Math.min(midnight+dayMs,bounds.end),label=dateKey(midnight);
+      if(from<coverageFrom||undated.has(label)||kaspiHistoryHasGap(archiveState,from,to))historyIncompleteDays.push(label);
+    }
+  }
+  const historyIncomplete=historyIncompleteDays ? historyIncompleteDays.length>0
+    : bounds.start<coverageFrom||undated.size>0||kaspiHistoryHasGap(archiveState,bounds.start,bounds.end);
   res.json({ ok: true, days: Number(req.query.days || 1), from: req.query.from ? Number(req.query.from) : null,
     to: req.query.to ? Number(req.query.to) : null, fetchedAt: Date.now(), source: 'PostgreSQL completed Kaspi orders by completion date',
-    historyComplete: !historyIncomplete, historyIncomplete, coverageFrom: Number.isFinite(coverageFrom)?coverageFrom:null,
+    historyComplete: !historyIncomplete, historyIncomplete, historyIncompleteDays, coverageFrom: Number.isFinite(coverageFrom)?coverageFrom:null,
     coverageTo: Number(coverage.coverageTo || 0) || null, lastRefreshAt: Number(cache.lastRefreshAt || 0) || null,
     lastSuccessAt: Number(cache.lastSuccessAt || 0) || null,
     warnings: cache.lastError ? [String(cache.lastError)] : [], orders, returns: returnsResult.rows });

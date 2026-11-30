@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialFinanceHistory, syncFinanceHistoryPage, financeHistoryStatus, financePageRows, WB_FINANCE_SLOT_MS } from '../src/wb-finance-history.js';
+import { initialFinanceHistory, syncFinanceHistoryPage, financeHistoryStatus, financePageRows, wbFinanceCoverage, WB_FINANCE_SLOT_MS } from '../src/wb-finance-history.js';
 const NOW = Date.parse('2026-10-17T08:00:00Z');
 function fixture() {
   const states = new Map(), rows = new Map(), calls = [];
@@ -79,4 +79,17 @@ test('multi-page recent window retains bounds and never prunes an individual pag
   assert.equal(f.calls.at(-1).options.prune,false);
   assert.equal(f.states.get('WB').recent,null);
   assert.equal(f.rows.size,100001);
+});
+
+test('fresh coverage is retained through restart and only confirmed after the last page',async()=>{
+  const f=fixture();
+  const firstDate=Date.parse('2026-10-20T08:00:00Z');
+  await f.run('WB',NOW,[]);
+  const initial=wbFinanceCoverage(f.states.get('WB'));
+  const page=Array.from({length:100000},(_,i)=>({rrdId:i+1}));
+  await f.run('WB',firstDate,page);
+  assert.deepEqual(wbFinanceCoverage(f.states.get('WB')),initial);
+  await f.run('WB',firstDate+3*WB_FINANCE_SLOT_MS,[]);
+  assert.equal(wbFinanceCoverage(f.states.get('WB')).at(-1).to,Date.parse('2026-10-20T00:00:00+05:00'));
+  assert.equal(f.states.get('WB').recent,null);
 });
