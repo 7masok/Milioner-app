@@ -98,7 +98,10 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
      if(!products.has(row.productId))products.set(row.productId,{productId:row.productId,name:row.name,qty:0,profit:null});
    }
    const funnel=lines=>({views:ctx.sum(lines,'views'),clicks:ctx.sum(lines,'clicks'),orders:ctx.sum(lines,'orders')});
-   for(const [productId,lines] of byProduct)Object.assign(products.get(productId),funnel(lines));
+   for(const [productId,lines] of byProduct){
+    const bids=[...new Set(lines.map(line=>ctx.number(line.bid)).filter(bid=>bid>=3))].sort((a,b)=>a-b);
+    Object.assign(products.get(productId),funnel(lines),bids.length?{bids}:{});
+   }
    const weeklyTotals={
     qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.ads,
     profit:ctx.reportProfitView(model).value,...funnel(adLines),products:[...products.values()]

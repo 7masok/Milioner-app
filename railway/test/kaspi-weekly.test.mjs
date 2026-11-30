@@ -25,3 +25,38 @@ test('Monday in Almaty closes the preceding Monday–Sunday report period',async
  assert.deepEqual(kaspiReportWeek(Date.parse('2026-12-02T08:00:00Z')),week);
  assert.notEqual(kaspiReportWeek(Date.parse('2026-11-29T18:59:59Z')).week,week.week);
 });
+
+test('Kaspi product history combines the retained and archived weeks and reads price changes', async () => {
+ const {PGlite}=await import('@electric-sql/pglite');
+ const {archiveKaspiWeeks,archiveKaspiPrices,changedKaspiPrices,readKaspiProductWeeks}
+  =await import('../src/kaspi-weekly-history.js');
+ const db=new PGlite();
+ try {
+  await db.exec(`CREATE TABLE business_dashboard_cache(cache_key TEXT PRIMARY KEY,version TEXT,source_revision TEXT,payload JSONB,generated_at BIGINT);
+   CREATE TABLE warehouse_state(id INTEGER PRIMARY KEY,payload TEXT);`);
+  const week={week:1,from:'2026-11-16',to:'2026-11-22',updatedAt:1,
+   totals:{products:[{productId:'p',profit:50,qty:1}]},
+   priceTest:{productId:'p',startedAt:2,before:900,after:650}};
+  const recent={week:2,from:'2026-11-23',to:'2026-11-29',updatedAt:2,
+   comparison:{from:week.from,to:week.to,totals:{products:[{productId:'p',profit:40}]}},
+   totals:{products:[{productId:'p',profit:75,qty:2,bids:[15,18]},{productId:'q',profit:1}]},
+   weekBidChanges:[{productId:'p',at:3,bid:15,before:18,sku:'A'}],
+   actions:[{productId:'p',at:4,bid:12,status:'skipped'}],
+   prices:{p:650},pricesCapturedAt:5};
+  await archiveKaspiWeeks(db,[week]);
+  await db.query('INSERT INTO warehouse_state VALUES(1,$1)',[JSON.stringify({settings:{
+   kaspiWeeklyReports:{2:recent},kaspiPriceTests:{p:{...week.priceTest,decision:{at:9,applied:true,winner:650}}}
+  }})]);
+  const changes=changedKaspiPrices([{id:'p',kaspiPrice:900},{id:'q',kaspiPrice:100}],
+   [{id:'p',kaspi:'A',kaspiPrice:650},{id:'q',kaspiAliases:true,kaspiPrice:80}]);
+  await archiveKaspiPrices(db,changes,10,6);
+  const history=await readKaspiProductWeeks('p',db);
+  assert.deepEqual(history.weeks.map(row=>row.profit),[75,50]);
+  assert.deepEqual(history.weeks[0].bids,[15,18]);
+  assert.deepEqual(history.bids.map(row=>row.bid),[15]);
+  assert.deepEqual(history.prices,[{price:650,at:5,dateKnown:true}]);
+  assert.equal(history.tests[0].decision.winner,650);
+  assert.deepEqual(history.priceChanges.map(row=>({...row,at:Number(row.at)})),[{before:900,price:650,at:6}]);
+  assert.equal((await readKaspiProductWeeks('q',db)).priceChanges.length,0);
+ } finally {await db.close();}
+});

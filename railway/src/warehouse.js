@@ -40,6 +40,8 @@ import {
   replaceWarehouseProducts
 } from './warehouse-products.js';
 import { warehousePayloadForStorage } from './warehouse-document.js';
+import { ensureCache } from './business-dashboard-cache.js';
+import { archiveKaspiPrices, changedKaspiPrices, hasKaspiPriceLink, readKaspiProductWeeks } from './kaspi-weekly-history.js';
 
 export const warehouseRouter = express.Router();
 const MAX_WAREHOUSE_SNAPSHOT_BYTES = 6_000_000;
@@ -164,6 +166,14 @@ async function mirrorProducts(client, products) {
   if (ids.length) await client.query('DELETE FROM products WHERE NOT (id = ANY($1::text[]))', [ids]);
 }
 
+warehouseRouter.get('/kaspi-weekly-history', requireTrustedOrigin, asyncRoute(async (req, res) => {
+  const productId = req.query.productId;
+  if (typeof productId !== 'string' || !productId || productId.length > 250) {
+    return res.status(400).json({ok:false,error:'Укажите товар'});
+  }
+  return res.json({ok:true,...await readKaspiProductWeeks(productId)});
+}));
+
 warehouseRouter.get('/warehouse-state', requireTrustedOrigin, asyncRoute(async (req, res) => {
   const metaOnly = req.query.meta === '1';
   const result = await transaction(async client => {
@@ -223,6 +233,8 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
     if (Buffer.byteLength(earlyRaw, 'utf8') > MAX_WAREHOUSE_SNAPSHOT_BYTES) return res.status(413).json({ ok: false, error: 'Warehouse snapshot is too large' });
   }
 
+  const incomingProducts = isPatch ? incomingState?.products : state.products;
+  if (Array.isArray(incomingProducts) && incomingProducts.some(hasKaspiPriceLink)) await ensureCache();
   const putStartedAt = Date.now();
   const timing = {};
   const result = await transaction(async client => {
@@ -236,6 +248,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
     if (isPatch && !current.rowCount) return { conflict: true, revision: 0 };
     if (current.rowCount && baseRevision !== currentRevision) return { conflict: true, revision: currentRevision };
     let productsChanged = true;
+    let kaspiPriceChanges = [];
     let serverReservations = [];
     if (current.rowCount) {
       const previousStored = parseWarehousePayload(current.rows[0].payload);
@@ -266,6 +279,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
       productsChanged = JSON.stringify(previousStored.products || []) !== JSON.stringify(state.products || []);
       const violation = returnReceiptViolation(previous, state) || stockLedgerViolation(previous, state) || staleWbLinkRestored(previous, state);
       if (violation) return { conflict: true, revision: currentRevision, stockGuard: violation };
+      if (productsChanged) kaspiPriceChanges = changedKaspiPrices(previousStored.products || [], state.products || []);
       preserveReturnReceipts(previous,state);
       preserveWbValidation(previous, state);
       trackNewPurchaseLots(previousStored.purchases || [], (isPatch ? incomingState?.purchases : state.purchases) || []);
@@ -316,6 +330,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
     const raw = JSON.stringify(persistedSnapshot);
     if (Buffer.byteLength(raw, 'utf8') > MAX_WAREHOUSE_SNAPSHOT_BYTES) return { tooLarge: true };
     const revision = currentRevision + 1;
+    await archiveKaspiPrices(client,kaspiPriceChanges,revision,updatedAt);
     stepStartedAt = Date.now();
     await client.query(`INSERT INTO warehouse_state(id,payload,revision,updated_at) VALUES(1,$1,$2,$3)
       ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,revision=excluded.revision,updated_at=excluded.updated_at`,

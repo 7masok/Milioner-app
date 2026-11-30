@@ -167,7 +167,7 @@ export function registerBusinessDashboardCache(router){
   await pool.query(`INSERT INTO business_dashboard_cache(cache_key,version,source_revision,payload,generated_at)
    SELECT x->>'key',$2,$3,x->'payload',$4 FROM jsonb_array_elements($1::jsonb) x
    ON CONFLICT(cache_key) DO UPDATE SET version=excluded.version,source_revision=excluded.source_revision,payload=excluded.payload,generated_at=excluded.generated_at`,[JSON.stringify(rows),version,revision,at]);
-  await pool.query('DELETE FROM business_dashboard_cache WHERE cache_key NOT IN (SELECT cache_key FROM business_dashboard_cache ORDER BY generated_at DESC LIMIT 5000)');
+  await pool.query("DELETE FROM business_dashboard_cache WHERE cache_key NOT LIKE 'kaspi-ads-%' AND cache_key NOT IN (SELECT cache_key FROM business_dashboard_cache WHERE cache_key NOT LIKE 'kaspi-ads-%' ORDER BY generated_at DESC LIMIT 5000)");
   res.json({ok:true,generatedAt:at});
  }));
 
@@ -185,7 +185,7 @@ export function registerBusinessDashboardCache(router){
   await ensureCache();const current=await sourceRevision();if(current!==revision)return res.status(409).json({ok:false,error:'Данные обновились во время расчёта'});
   const at=Date.now();await pool.query(`INSERT INTO business_dashboard_cache(cache_key,version,source_revision,payload,generated_at) VALUES($1,$2,$3,$4::jsonb,$5)
    ON CONFLICT(cache_key) DO UPDATE SET version=excluded.version,source_revision=excluded.source_revision,payload=excluded.payload,generated_at=excluded.generated_at`,[key,version,revision,JSON.stringify(snapshot),at]);
-  await pool.query('DELETE FROM business_dashboard_cache WHERE cache_key NOT IN (SELECT cache_key FROM business_dashboard_cache ORDER BY generated_at DESC LIMIT 5000)');
+  await pool.query("DELETE FROM business_dashboard_cache WHERE cache_key NOT LIKE 'kaspi-ads-%' AND cache_key NOT IN (SELECT cache_key FROM business_dashboard_cache WHERE cache_key NOT LIKE 'kaspi-ads-%' ORDER BY generated_at DESC LIMIT 5000)");
   res.json({ok:true,generatedAt:at});
  }));
 }
