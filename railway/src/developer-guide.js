@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireConfiguredSession } from './auth.js';
-import { noStore, requireTrustedOrigin } from './http.js';
+import { asyncRoute, noStore, requireTrustedOrigin } from './http.js';
 
 // No file reads, database queries or background work until this page is opened.
 // The public shell contains no documentation; the content requires owner auth.
@@ -14,11 +15,11 @@ export function registerDeveloperGuideRoutes(app, repositoryRoot) {
       res.sendFile(path.join(repositoryRoot, file), { headers: publicHeaders });
     });
   }
-  app.get('/api/developer-guide', noStore, requireTrustedOrigin, requireConfiguredSession, (_req, res) => {
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.sendFile(path.join(repositoryRoot, 'docs/SITE-PASSPORT.md'), {
-      cacheControl: false,
-      lastModified: false,
-    });
-  });
+  app.get('/api/developer-guide', noStore, requireTrustedOrigin, requireConfiguredSession, asyncRoute(async (_req, res) => {
+    const [passport, kaspiHistory] = await Promise.all([
+      readFile(path.join(repositoryRoot, 'docs/SITE-PASSPORT.md'), 'utf8'),
+      readFile(path.join(repositoryRoot, 'docs/KASPI-WEEKLY-HISTORY.md'), 'utf8'),
+    ]);
+    res.type('text/plain').send(passport.trimEnd() + '\n\n' + kaspiHistory);
+  }));
 }

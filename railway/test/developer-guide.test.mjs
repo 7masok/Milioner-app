@@ -13,7 +13,10 @@ const { createSessionToken } = await import('../src/auth.js');
 const { pool } = await import('../src/db.js');
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
-const passport = readFileSync(new URL('../../docs/SITE-PASSPORT.md', import.meta.url), 'utf8');
+const passport = [
+  readFileSync(new URL('../../docs/SITE-PASSPORT.md', import.meta.url), 'utf8').trimEnd(),
+  readFileSync(new URL('../../docs/KASPI-WEEKLY-HISTORY.md', import.meta.url), 'utf8'),
+].join('\n\n');
 
 test('passport adds a settings link with no documentation resources on working pages', () => {
   const settings = html.slice(html.indexOf('<section id="settings"'), html.indexOf('</main>'));
@@ -78,7 +81,9 @@ test('documentation routes authorize content and never query business data', asy
     assert.equal(res.status, 200);
     assert.match(res.headers.get('cache-control'), /no-store/);
     assert.match(res.headers.get('content-type'), /^text\/plain; charset=utf-8/i);
-    assert.equal(await res.text(), passport);
+    const markdown = await res.text();
+    assert.equal(markdown, passport);
+    assert.match(markdown, /## История товара в недельном отчёте Kaspi/);
     assert.equal(databaseCalls, 0);
   });
 
@@ -88,7 +93,7 @@ test('documentation routes authorize content and never query business data', asy
       assert.equal(res.status, 200, path);
       assert.doesNotMatch(await res.text(), /AUTH-01|STOCK-01/);
     }
-    for (const path of ['/docs/SITE-PASSPORT.md', '/AGENTS.md', '/railway/src/auth.js']) {
+    for (const path of ['/docs/SITE-PASSPORT.md', '/docs/KASPI-WEEKLY-HISTORY.md', '/AGENTS.md', '/railway/src/auth.js']) {
       assert.equal((await fetch(origin + path)).status, 404, path);
     }
     const fixed = await fetch(origin + '/api/developer-guide?path=railway/src/auth.js', {headers});
