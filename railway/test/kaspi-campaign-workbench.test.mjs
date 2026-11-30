@@ -532,18 +532,21 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
     week:1,from:'2026-11-23',to:'2026-11-29',status:'done',
     comparison:{from:'2026-11-16',to:'2026-11-22',totals:{qty:3,profit:650,products:[{productId:'p',profit:100}]}},
     totals:{qty:5,spend:400,profit:850,products:[{productId:'p',profit:300}]},
-    actions:[{productId:'p',before:36,bid:33,status:'applied'},{productId:'p',before:30,bid:27,status:'skipped'}]
+    actions:[{productId:'p',before:36,bid:33,status:'applied'},{productId:'p',before:30,bid:27,status:'skipped'}],
+    observed:[{productId:'p',before:null,bid:14}]
   }}}}
  });
  assert.match(panel.innerHTML,/Отчёт недели/);
  panel.click({kaMode:'weekly'});
- assert.match(panel.innerHTML,/2026-11-23 – 2026-11-29/);
- assert.match(panel.innerHTML,/выкупы 3 → 5/);
- assert.match(panel.innerHTML,/Прибыль выросла у 1/);
- assert.match(panel.innerHTML,/100 ₸ → ≈ 300 ₸ · <b>\+200 ₸/);
- assert.match(panel.innerHTML,/подтверждено 1 из 2/);
+ assert.match(panel.innerHTML,/23–29\s*нояб\.\s*2026/);
+ assert.match(panel.innerHTML,/Выкупы<\/th><td>3<\/td><td>5/);
+ assert.match(panel.innerHTML,/Прибыль выросла · 1/);
+ assert.match(panel.innerHTML,/100 ₸ → ≈ 300 ₸ · <b class="kaw-positive">\+200 ₸/);
+ assert.match(panel.innerHTML,/Kaspi подтвердил ставки · 1 из 2/);
  assert.match(panel.innerHTML,/36 ₸ → 33 ₸ · Kaspi подтвердил/);
- assert.match(panel.innerHTML,/30 ₸ → 27 ₸ · Пропущено/);
+ assert.match(panel.innerHTML,/План ставки 27 ₸ · пропущен/);
+ assert.match(panel.innerHTML,/Kaspi подтвердил ставку 14 ₸ · прежняя неизвестна/);
+ assert.doesNotMatch(panel.innerHTML,/Ставка — →/);
 });
 
 test('opens one product and shows dated actions with the following week result', async()=>{
