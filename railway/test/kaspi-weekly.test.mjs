@@ -16,3 +16,12 @@ test('one weekly price test prioritizes poor conversion at minimum bid and skips
   assert.equal(chooseWeeklyPrice([higherBid,minimumBid,missingCost,prelim,outOfStock,belowFloor]),minimumBid);
   assert.equal(chooseWeeklyPrice([missingCost,prelim,outOfStock,belowFloor]),undefined);
 });
+
+test('Monday in Almaty closes the preceding Monday–Sunday report period',async()=>{
+ const {kaspiReportWeek}=await import('../src/kaspi-weekly.js');
+ const week=kaspiReportWeek(Date.parse('2026-11-29T19:00:00Z'));
+ assert.equal(week.from,'2026-11-23');
+ assert.equal(week.to,'2026-11-29');
+ assert.deepEqual(kaspiReportWeek(Date.parse('2026-12-02T08:00:00Z')),week);
+ assert.notEqual(kaspiReportWeek(Date.parse('2026-11-29T18:59:59Z')).week,week.week);
+});

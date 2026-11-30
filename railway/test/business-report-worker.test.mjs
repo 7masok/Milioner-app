@@ -114,6 +114,9 @@ test('weekly Kaspi server calculation reuses warehouse links and the bid and pri
  const [campaign]=report.campaigns;
  const [row]=campaign.products.values();
  assert.equal(row.productId,'p');
+ assert.equal(report.weeklyTotals.clicks,35);
+ assert.equal(report.weeklyTotals.views,600);
+ assert.equal(report.weeklyTotals.products[0].orders,1);
  const metrics=report.metrics(row,campaign,{bid:24,score:8,views:600,clicks:35,orders:1,spend:20});
  assert.equal(metrics.bidProposal.bid,21);
  const observations={score:9,views:600,clicks:35,orders:1,spend:20};

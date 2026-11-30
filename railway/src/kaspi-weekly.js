@@ -21,6 +21,7 @@ const readPayload = row => typeof row.payload === 'string' ? JSON.parse(row.payl
 
 async function warehouseEdit(edit) {
   return transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock($1)',[730021]);
     const doc = (await client.query('SELECT payload FROM warehouse_state WHERE id=1 FOR UPDATE')).rows[0];
     if (!doc) return false;
     const payload = readPayload(doc), settings = payload.settings ||= {};
@@ -73,6 +74,8 @@ async function finishTests(settings, connection, now) {
       const applied = await setTestPrice(client,test.productId,previous,winner);
       if (outcome || !applied || now >= end + 7 * DAY) {
         current.decision = {at:now, winner, applied, inconclusive:!outcome, ...outcome};
+        const report=latest.kaspiWeeklyReports?.[kaspiReportWeek(current.startedAt).week];
+        if(report?.priceTest?.startedAt===current.startedAt)report.priceTest.decision=current.decision;
       } else {
         current.restoredAt = now;
       }
@@ -89,25 +92,87 @@ export function chooseWeeklyPrice(rows) {
       || a.productId.localeCompare(b.productId))[0];
 }
 
-export async function runKaspiWeekly(client, now = Date.now()) {
-  const connection = await kaspiMarketingService.state();
-  if (!connection.connected || connection.reconnect) return;
-  const settings = readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0] || {payload:{}}).settings || {};
-  await finishTests(settings, connection, now);
-  const week = midnight(now);
-  if (new Date(week + OFFSET).getUTCDay() !== 1 || settings.kaspiWeeklyRun?.week === week && settings.kaspiWeeklyRun.completed) return;
-  if (!confirmed(new Set(connection.confirmedDays),week-7*DAY,week)) return;
+export function kaspiReportWeek(now) {
+  const day=midnight(now), weekday=new Date(day+OFFSET).getUTCDay();
+  const week=day-((weekday+6)%7)*DAY;
+  return {week,from:iso(week-7*DAY),to:iso(week-DAY)};
+}
 
-  const from = iso(week-7*DAY), to = iso(week-DAY);
-  const [report, feed, feedStatus, priceList] = await Promise.all([
-    calculate(now,{from,to,...connection}),kaspiFeedRows(),kaspiStockFeedStatus(),listKaspiPrices()
-  ]);
+async function saveReport(period, patch) {
+  const changed=await warehouseEdit(settings => {
+    const history=settings.kaspiWeeklyReports || {};
+    const old=history[period.week] || {};
+    const next={...old,...period,...patch};
+    if (JSON.stringify(next)===JSON.stringify(old)) return false;
+    next.updatedAt=Date.now();
+    settings.kaspiWeeklyReports=Object.fromEntries(
+      Object.entries({...history,[period.week]:next}).sort((a,b)=>Number(b[0])-Number(a[0])).slice(0,12)
+    );
+    return true;
+  });
+  if(changed&&patch.status)console.info('KASPI_WEEKLY_REPORT',JSON.stringify({
+    from:period.from,to:period.to,status:patch.status,reason:patch.reason||'',
+    confirmedBids:patch.actions?.filter(row=>row.status==='applied').length,
+    hasPriceTest:Boolean(patch.priceTest)
+  }));
+}
+
+export async function runKaspiWeekly(client, now = Date.now()) {
+  const period=kaspiReportWeek(now), {week,from,to}=period;
+  const settings = readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0] || {payload:{}}).settings || {};
+  const previous=settings.kaspiWeeklyReports?.[week];
+  const connection = await kaspiMarketingService.state();
+  if (connection.connected && !connection.reconnect) await finishTests(settings, connection, now);
+  const monday=midnight(now)===week;
+  const oldRun=settings.kaspiWeeklyRun?.week===week && settings.kaspiWeeklyRun.completed;
+  // A report can catch up after an outage. The existing Monday-only action schedule stays in force.
+  if (previous?.status==='done' && !oldRun) {
+    await warehouseEdit(latest => {
+      if (latest.kaspiWeeklyRun?.week!==week) return false;
+      latest.kaspiWeeklyRun={week,completed:true};
+      return true;
+    });
+  }
+  if (previous?.status==='done' || (!monday && previous?.status==='missed' && previous.totals)) return;
+  const missing=[];
+  const days=new Set(connection.confirmedDays);
+  for(let day=week-7*DAY;day<week;day+=DAY)if(!days.has(iso(day)))missing.push(iso(day));
+  const blocked=!connection.connected||connection.reconnect?'connection':missing.length?'coverage':'';
+  if (blocked || !monday || oldRun) {
+    const status=oldRun?'legacy':monday?'waiting':'missed';
+    if (previous?.status===status && previous?.reason===blocked && JSON.stringify(previous.missing)===JSON.stringify(missing)
+      && (previous.totals || now-previous.updatedAt<3600000)) return;
+    await saveReport(period,{status,reason:blocked,missing});
+    const report=await calculate(now,{from,to,...connection});
+    const totals=missing.length===7
+      ? {...report.weeklyTotals,spend:null,views:null,clicks:null,orders:null}
+      : report.weeklyTotals;
+    const legacyTest=oldRun && Object.values(settings.kaspiPriceTests||{}).find(test=>
+      test.automatic && kaspiReportWeek(test.startedAt).week===week);
+    const observed=oldRun ? (connection.bidChanges||[]).filter(row=>row.at>=week&&row.at<week+DAY)
+      .map(({sku,bid,at})=>({sku,bid,at})) : [];
+    await saveReport(period,{totals,preliminary:report.incomplete||missing.length>0,observed,
+      ...(legacyTest?{priceTest:legacyTest}:{})});
+    return;
+  }
+
+  if (previous?.reason==='finance' && now < week+18*3600000 && now-previous.updatedAt<15*60000) return;
+  const report=await calculate(now,{from,to,...connection});
+  const complete=!report.incomplete;
+  if (!complete && now < week + 18*3600000 && settings.kaspiWeeklyRun?.week!==week) {
+    await saveReport(period,{
+      status:'waiting',reason:'finance',missing:[],totals:report.weeklyTotals,preliminary:true
+    });
+    return;
+  }
+  if (previous?.status!=='running' || !previous.totals) await saveReport(period,{
+    status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:!complete
+  });
+  const [feed,feedStatus,priceList]=await Promise.all([kaspiFeedRows(),kaspiStockFeedStatus(),listKaspiPrices()]);
   const rowsByProduct = new Map(), campaignsByProduct = new Map();
   const productsOnFeed = new Map(feed.map(row => [row.productId,row]));
   const prices = new Map(priceList.rows.map(row => [row.productId,row.price]));
   const currentTests = settings.kaspiPriceTests || {};
-  const complete = !report.incomplete;
-  if (report.incomplete && now < week + 18 * 3600000 && settings.kaspiWeeklyRun?.week !== week) return;
   for (const campaign of report.campaigns) {
     const [accountId,campaignId] = campaign.key.split(':');
     if (accountId !== connection.accountId || !/^\d+$/.test(campaignId)) continue;
@@ -136,13 +201,15 @@ export async function runKaspiWeekly(client, now = Date.now()) {
     run = {week, completed:false, bids:entries.filter(row => row.productId !== price?.productId && row.stock > 0
       && row.metrics.bidProposal?.bid >= 3 && row.metrics.bidProposal.bid !== row.metrics.bid
       && (row.metrics.bidProposal.bid < row.metrics.bid || complete)).map(row => ({
-        accountId:row.accountId,campaignId:row.campaignId,sku:row.sku,before:row.metrics.bid,bid:row.metrics.bidProposal.bid
+        accountId:row.accountId,campaignId:row.campaignId,sku:row.sku,productId:row.productId,name:row.name,
+        before:row.metrics.bid,bid:row.metrics.bidProposal.bid,reason:row.metrics.bidProposal.text
       }))};
     await warehouseEdit(async (latest,db) => {
       if (price && !latest.kaspiWeeklyPriceDraft && !Object.values(latest.kaspiPriceTests || {}).some(test =>
         !test.stoppedAt && !test.decision && (test.automatic || now < endOfTest(test)))) {
         const after = price.metrics.testPriceFloor;
         if (await setTestPrice(db,price.productId,price.price,after,price.metrics.cost)) {
+          run.priceTest={productId:price.productId,name:price.name,before:price.price,after,startedAt:now};
           (latest.kaspiPriceTests ||= {})[price.productId] = {productId:price.productId,name:price.name,
             before:price.price,after,days:7,startedAt:now,weekly:true,automatic:true,accountId:connection.accountId};
         }
@@ -151,11 +218,32 @@ export async function runKaspiWeekly(client, now = Date.now()) {
       return true;
     });
   }
-  const live = new Map(entries.map(row => [JSON.stringify([row.accountId,row.campaignId,row.sku]),row.metrics.bid]));
-  for (const bid of run.bids) {
-    if (live.get(JSON.stringify([bid.accountId,bid.campaignId,bid.sku])) !== bid.before) continue;
-    await kaspiMarketingService.setBid({...bid,weekStart:week});
+  const key=row=>JSON.stringify([row.accountId,row.campaignId,row.sku]);
+  const live=new Map(entries.map(row=>[key(row),row.metrics.bid]));
+  const receipts=new Map((connection.bidChanges || []).filter(row=>row.weekStart===week).map(row=>[key(row),row]));
+  const actions=run.bids.map(row=>({...row,status:'pending'}));
+  const reportState={status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:!complete,
+    priceTest:run.priceTest || null};
+  for (const row of actions) {
+    const receipt=receipts.get(key(row));
+    if (receipt?.bid===row.bid) Object.assign(row,{status:'applied',at:receipt.at});
   }
+  await saveReport(period,{...reportState,actions});
+  for (const bid of actions) {
+    if (bid.status==='applied') continue;
+    if (live.get(key(bid))!==bid.before) {
+      bid.status='skipped';
+      continue;
+    }
+    try {
+      const result=await kaspiMarketingService.setBid({...bid,weekStart:week});
+      Object.assign(bid,{status:result.skipped?'skipped':'applied',at:Date.now()});
+    } catch (error) {
+      await saveReport(period,{...reportState,actions,reason:'retry'});
+      throw error;
+    }
+  }
+  await saveReport(period,{...reportState,status:'done',actions});
   await warehouseEdit(latest => {
     if (latest.kaspiWeeklyRun?.week !== week) return false;
     latest.kaspiWeeklyRun = {week,completed:true};

@@ -568,7 +568,7 @@ export function createKaspiMarketingService({
       }
       const at = now();
       data.bidChanges = [...(data.bidChanges || []).filter(change => change.at >= at - 120 * DAY),
-        {accountId,campaignId,sku,bid,at}].slice(-5000);
+        {accountId,campaignId,sku,bid,at,...(input.weekStart ? {weekStart:input.weekStart} : {})}].slice(-5000);
       productStatsCache.clear();
       await write(data);
       return {ok:true,accountId,campaignId,sku,bid};

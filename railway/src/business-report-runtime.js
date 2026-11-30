@@ -84,7 +84,26 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    for(const campaign of campaigns)for(const row of campaign.products.values())for(const code of new Set(row.lines.flatMap(line=>line.orderCodes||[]))){
     const key=code+'|'+row.productId;claims.set(key,(claims.get(key)||0)+1);
    }
-   return {campaigns:campaigns.filter(campaign=>campaign.latest),incomplete:totals.incomplete,
+   const products=new Map([...totals.byProduct].map(([productId,row])=>[productId,{
+     productId,name:row.name,qty:row.qty,spend:row.ads,profit:row.unknownCost?null:row.profit
+   }]));
+   const adLines=[];
+   const byProduct=new Map();
+   for(const campaign of campaigns)for(const row of campaign.products.values()){
+     adLines.push(...row.lines);
+     if(!row.productId)continue;
+     const list=byProduct.get(row.productId)||[];
+     list.push(...row.lines);
+     byProduct.set(row.productId,list);
+     if(!products.has(row.productId))products.set(row.productId,{productId:row.productId,name:row.name,qty:0,profit:null});
+   }
+   const funnel=lines=>({views:ctx.sum(lines,'views'),clicks:ctx.sum(lines,'clicks'),orders:ctx.sum(lines,'orders')});
+   for(const [productId,lines] of byProduct)Object.assign(products.get(productId),funnel(lines));
+   const weeklyTotals={
+    qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.ads,
+    profit:ctx.reportProfitView(model).value,...funnel(adLines),products:[...products.values()]
+   };
+   return {campaigns:campaigns.filter(campaign=>campaign.latest),weeklyTotals,incomplete:totals.incomplete,
     metrics(row,campaign,current){
      const metrics=ctx.campaignMetrics(row,finance,claims);
      const history=ctx.bidHistory(row,campaign,finance,claims,from,to);

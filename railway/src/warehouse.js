@@ -250,6 +250,11 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
       // orders. Browser saves may read them, but must never create, replace or
       // delete them.
       state.reservations = serverReservations;
+      state.settings ||= {};
+      for (const field of ['kaspiWeeklyReports','kaspiWeeklyRun']) {
+        if (Object.hasOwn(previousStored.settings || {},field)) state.settings[field]=previousStored.settings[field];
+        else delete state.settings[field];
+      }
       preserveKaspiContents(previousStored,state);
       // Routine saves omit movements when the audit trail did not change.
       // In that case an empty movement delta is sufficient for the stock guard:
