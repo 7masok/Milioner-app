@@ -331,6 +331,10 @@
     .kaw-product-summary .kaw-unlinked > b { -webkit-line-clamp:2; }
     .kaw-product-summary .kaw-name.kaw-testing > b { color:#1854a1; }
     .kaw-bid-history { margin-block:6px; }
+    .kaw-history-link { color:var(--ka-violet); background:none; border:0; padding:5px 0; font-size:12px; text-align:left; }
+    .kaw-week-card { padding:8px; border-top:1px solid var(--ka-line); }
+    .kaw-week-card h4 { margin:0 0 4px; font-size:13px; }
+    .kaw-week-card .kaw-note { overflow-wrap:anywhere; }
     .kaw-testing > small { display:block; font-size:8px; color:#1854a1; }
     .kaw-product-summary .kaw-testing > b { -webkit-line-clamp:2; }
     .kaw-product-summary .kaw-name.kaw-review > b { color:#a12639; }
@@ -362,6 +366,7 @@
 
   let days = 30, filter = 'all', mode = 'campaigns', rendered = false, history = false;
   let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='actions';
+  let weeklyProduct = null;
   const sortLabels = {spend:'Расход',clicks:'Клики',orders:'Заказы',bid:'Ставка',price:'Цена',profit:'Прибыль'};
   let data = null, pending = '', failure = false, linkVersion = 0;
   let reportCache = null, search = '', catalogLimit = 50, paint = null;
@@ -566,6 +571,10 @@
     return 'Подтверждённых кликов и выкупов пока мало для рекомендации по цене или ставке.';
   }
 
+  function weeklyProductButton(id, label='История по неделям', name='') {
+    return '<button class="kaw-history-link" type="button" data-ka-weekly-product="'+esc(id)+'" data-ka-weekly-name="'+esc(name)+'">'+label+'</button>';
+  }
+
   function productBody(row, m, kind, t, at) {
     const item = prod(row.productId), running = active(t, at);
     const metric = key => m[key] == null && m.partial?.[key] != null ? value(m.partial[key]) + '*' : value(m[key]);
@@ -636,7 +645,8 @@
       +(m.costError?'<div class="kaw-note kaw-negative" role="status">'+missingTestCost+'</div>':'')
       +(m.profitReason?'<div class="kaw-note">'+esc(m.profitReason)+'</div>':'')
       +(reason?'<div class="kaw-note"><b>'+esc(actions[kind]||'')+'</b> '+esc(reason)+'</div>':'')
-      +(scoreNote?'<div class="kaw-note">'+esc(scoreNote)+'</div>':'')+experimentProposal+bidProposal+testInfo+(decision?'<div class="kaw-note"><b>'+decision+'</b></div>':'')+priceMismatch+controls+form+bidHistoryHtml(m.bidHistory);
+      +(scoreNote?'<div class="kaw-note">'+esc(scoreNote)+'</div>':'')+experimentProposal+bidProposal+testInfo+(decision?'<div class="kaw-note"><b>'+decision+'</b></div>':'')+priceMismatch+controls+form+bidHistoryHtml(m.bidHistory)
+      +(item?weeklyProductButton(row.productId):'');
   }
 
   function productCells(row, campaign, m, key) {
@@ -757,6 +767,94 @@
     return report;
   }
 
+  function loadWeeklyProduct(id, name) {
+    const selection = {id, previousMode:weeklyProduct?.previousMode || mode, name:name || weeklyProduct?.name};
+    weeklyProduct = selection;
+    mode = 'weekly';
+    draw(false);
+    root()?.querySelector('.kaw-overview')?.scrollIntoView?.({block:'nearest'});
+    const query = new URLSearchParams({productId:id});
+    adsApi('/api/kaspi-weekly-history?'+query,{cache:'no-store'}).then(result=>{
+      selection.result=result;
+    }).catch(()=>{
+      selection.error=true;
+    }).finally(()=>{
+      if (weeklyProduct===selection && mode==='weekly') draw(false);
+    });
+  }
+
+  function weeklyProductHtml({id, name, result, error}) {
+    const heading='<div class="kaw-toolbar">'+button('weekly-back','1','← Назад','')+'</div>'
+      +'<div class="kaw-overview"><b>'+esc(prod(id)?.name || name || id)+'</b></div>';
+    if (error) return heading+'<div class="kaw-note" role="status">Не удалось загрузить историю.</div>'
+      +weeklyProductButton(id,'Повторить');
+    if (!result) return heading+'<div class="kaw-note" role="status">Загружаю историю…</div>';
+
+    const periods = new Map();
+    const period = from => {
+      if (!periods.has(from)) periods.set(from,{from,to:iso(dayStart(from)+6*DAY),events:[]});
+      return periods.get(from);
+    };
+    const onDate = at => {
+      const start=dayStart(iso(at));
+      const day=new Date(start+OFFSET).getUTCDay();
+      return period(iso(start-((day+6)%7)*DAY));
+    };
+    const profit = x => number(x)==null ? '—' : '≈ '+cash(x);
+    for (const week of result.weeks) period(week.from).stats=week;
+    for (const change of result.bids) {
+      if (change.at>0) onDate(change.at).events.push({at:change.at,html:'Ставка '+cash(change.before)+' → '+cash(change.bid)
+        +' · Kaspi подтвердил'+(change.campaign?' · '+esc(change.campaign):'')+(change.reason?' · '+esc(change.reason):'')});
+    }
+    for (const change of result.priceChanges || []) {
+      if (change.at>0) onDate(change.at).events.push({at:change.at,html:change.price==null
+        ? 'Снята заданная цена в прайсе · было '+cash(change.before)
+        : 'Цена в прайсе '+cash(change.before)+' → '+cash(change.price)});
+    }
+    for (const test of result.tests) {
+      const label=test.automatic?'Тест цены в прайсе':'Запись о тесте цены';
+      if (test.startedAt>0) onDate(test.startedAt).events.push({at:test.startedAt,
+        html:label+' · '+cash(test.before)+' → '+cash(test.after)});
+      const decision=test.decision;
+      if (decision?.at>0) onDate(decision.at).events.push({at:decision.at,html:'Итог теста · '
+        +(decision.inconclusive?'данных для вывода недостаточно':decision.applied?'в прайсе '+cash(decision.winner):'цена изменена вручную')
+        +(number(decision.before)!=null&&number(decision.after)!=null
+          ? ' · прибыль/день '+profit(decision.before)+' → '+profit(decision.after):'')});
+      if (test.stoppedAt>0 && !decision) onDate(test.stoppedAt).events.push({at:test.stoppedAt,html:'Тест цены остановлен'});
+    }
+    for (let i=0;i<result.prices.length;i++) {
+      const {price,at,dateKnown}=result.prices[i];
+      if (!(at>0)) continue;
+      const week=onDate(at);
+      if (week.price!=null) continue;
+      week.price=price;
+      week.priceDateKnown=dateKnown;
+      const older=result.prices[i+1];
+      if (dateKnown && older?.dateKnown && older.price!==price) week.previousPrice=older.price;
+    }
+
+    const rows=[...periods.values()].sort((a,b)=>b.from.localeCompare(a.from));
+    if (!rows.length) return heading+'<div class="kaw-note">По товару пока нет сохранённой истории.</div>';
+    const body=rows.map(week=>{
+      const stats=week.stats, previous=periods.get(iso(dayStart(week.from)-7*DAY))?.stats;
+      const difference=number(stats?.profit)!=null && number(previous?.profit)!=null ? stats.profit-previous.profit : null;
+      const cpc=number(stats?.spend)!=null && stats?.clicks>0 ? cash(stats.spend/stats.clicks) : '—';
+      const events=week.events.sort((a,b)=>a.at-b.at).map(event=>'<div class="kaw-note">'+dateTime.format(event.at)
+        +' · '+event.html+'</div>').join('');
+      return '<section class="kaw-week-card"><h4>'+esc(week.from+' – '+week.to)+'</h4>'
+        +(stats?'<div><b>Прибыль '+profit(stats.profit)+'</b>'
+          +(difference!=null?' · '+(difference>0?'+':'')+cash(difference)+' к предыдущей неделе':'')+'</div>'
+          +'<div class="kaw-note">Расход '+cash(stats.spend)+' · выкупы '+value(stats.qty)
+          +' · клики '+value(stats.clicks)+' · рекл. заказы '+value(stats.orders)+' · цена клика '+cpc+'</div>'
+          +(stats.bids?.length?'<div class="kaw-note">Ставки по выгрузкам · '+stats.bids.map(cash).join(', ')+'</div>':'')
+          +(stats.preliminary?'<div class="kaw-note">Данные предварительные</div>':'')
+          :'<div class="kaw-note">Итоги за эту неделю пока отсутствуют</div>')
+        +(week.price!=null?'<div class="kaw-note">Цена по снимку прайса · '
+          +(week.previousPrice!=null?cash(week.previousPrice)+' → ':'')+cash(week.price)+(week.priceDateKnown?'':' · дата снимка не сохранена')+'</div>':'')+events+'</section>';
+    }).join('');
+    return heading+body;
+  }
+
   function weeklyReportHtml() {
     const reports=Object.values(state.settings.kaspiWeeklyReports||{}).sort((a,b)=>b.week-a.week);
     if(!reports.length)return '<div class="empty">Первый недельный отчёт ещё готовится.</div>';
@@ -815,7 +913,7 @@
           ? 'При подтверждённом убытке на следующей проверке сначала пересматриваем ставку.'
             +(bidNow>3?' Обычный шаг '+cash(bidNow)+' → '+cash(Math.max(3,bidNow-3))+'.':'')
           : '';
-        return '<details class="kaw-bid-history"><summary><b>'+esc(item?.name||row.name||row.id)+'</b> · '
+        return '<details class="kaw-bid-history"><summary><b>'+esc(item?.name||row.name||row.id)+'</b> '+weeklyProductButton(row.id,'История',item?.name||row.name)+' · '
           +display(row.old?.profit,true)+' → '+display(row.current?.profit,true)+' · <b>'+change(row.difference)+'</b>'
           +(test?'<br>Цена '+cash(test.before)+' → '+cash(test.after):row.bids.length===1
             ?'<br>Ставка '+cash(row.bids[0].before)+' → '+cash(row.bids[0].bid):row.bids.length?' · ставок '+row.bids.length:'')+'</summary>'
@@ -858,7 +956,7 @@
     if(mode==='weekly'){
       panel.innerHTML='<div class="kaw-toolbar" aria-label="Раздел рекламы Kaspi">'
         +button('mode','campaigns','Кампании',mode)+button('mode','tests','Тесты',mode)+button('mode','weekly','Отчёт недели',mode)
-        +'</div>'+weeklyReportHtml();
+        +'</div>'+(weeklyProduct?weeklyProductHtml(weeklyProduct):weeklyReportHtml());
       return;
     }
     if (panel.contains(document.activeElement) && document.activeElement.closest('form, .kaw-search')) return;
@@ -1069,6 +1167,17 @@
         const b = event.target.closest('button');
         if (!b) return;
         const k = b.dataset;
+        if (k.kaWeeklyProduct) {
+          event.preventDefault();
+          loadWeeklyProduct(k.kaWeeklyProduct,k.kaWeeklyName);
+          return;
+        }
+        if (k.kaWeeklyBack) {
+          mode=weeklyProduct?.previousMode || 'weekly';
+          weeklyProduct=null;
+          draw(false);
+          return;
+        }
         if (k.kaLinkPick) {
           const form=b.form;
           form.elements.product.value=k.kaLinkPick;
@@ -1108,7 +1217,7 @@
         }
         let refresh = false;
         if (k.kaDays) { days = Number(k.kaDays); refresh = true; }
-        else if (k.kaMode) { mode = k.kaMode; filter = 'all'; history = false; refresh = mode==='campaigns' || mode==='tests'; }
+        else if (k.kaMode) { weeklyProduct=null; mode = k.kaMode; filter = 'all'; history = false; refresh = mode==='campaigns' || mode==='tests'; }
         else if (k.kaHistory) { mode = 'campaigns'; history = true; filter = 'all'; refresh = true; }
         else if (k.kaWeeklyFilter) weeklyFilter=k.kaWeeklyFilter;
         else if (k.kaFilter) filter = k.kaFilter;

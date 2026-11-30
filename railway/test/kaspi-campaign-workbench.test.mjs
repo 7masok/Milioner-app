@@ -545,3 +545,34 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
  assert.match(panel.innerHTML,/36 ₸ → 33 ₸ · Kaspi подтвердил/);
  assert.match(panel.innerHTML,/30 ₸ → 27 ₸ · Пропущено/);
 });
+
+test('opens one product and shows dated actions with the following week result', async()=>{
+ const firstWeek=Date.parse('2026-11-16T10:00:00+05:00');
+ const panel=mount([],{},[],{},{
+  state:{kaspiAdExpenses:[],products:[product],settings:{kaspiWeeklyReports:{2:{
+   week:2,from:'2026-11-23',to:'2026-11-29',status:'done',totals:{products:[{productId:'p',profit:300}]}
+  }}}},
+  adsApi:async url=>{
+   if (url.endsWith('/identities')) return {items:[]};
+   assert.equal(url,'/api/kaspi-weekly-history?productId=p');
+   return {weeks:[{from:'2026-11-23',to:'2026-11-29',profit:300,qty:3,clicks:20,spend:100},
+    {from:'2026-11-16',to:'2026-11-22',profit:100,qty:1,clicks:10,spend:120}],
+    bids:[{at:firstWeek,before:18,bid:15}],priceChanges:[{at:firstWeek+day,before:900,price:650}],
+    prices:[],tests:[]};
+  },
+ });
+ panel.click({kaMode:'weekly'});
+ panel.click({kaWeeklyFilter:'all'});
+ assert.match(panel.innerHTML,/data-ka-weekly-product="p"/);
+ panel.click({kaWeeklyProduct:'p'});
+ assert.match(panel.innerHTML,/Загружаю историю/);
+ await new Promise(resolve=>setImmediate(resolve));
+ const result=panel.innerHTML;
+ assert.match(result,/Прибыль ≈ 300 ₸<\/b> · \+200 ₸ к предыдущей неделе/);
+ assert.match(result,/цена клика 5 ₸/);
+ const earlier=result.slice(result.indexOf('2026-11-16 – 2026-11-22'));
+ assert.match(earlier,/Ставка 18 ₸ → 15 ₸ · Kaspi подтвердил/);
+ assert.match(earlier,/Цена в прайсе 900 ₸ → 650 ₸/);
+ panel.click({kaWeeklyBack:'1'});
+ assert.match(panel.innerHTML,/Все товары/);
+});
