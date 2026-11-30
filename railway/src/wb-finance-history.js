@@ -24,6 +24,33 @@ export function initialFinanceHistory(now, previousRequestAt = 0) {
   };
 }
 
+// WB requests use Moscow date labels; reports show those same labels in Almaty.
+function financeRange(window, closedBefore) {
+  if (!window) return null;
+  const from = Date.parse(window.dateFrom + 'T00:00:00+05:00');
+  const requestedTo = Date.parse(window.dateTo + 'T00:00:00+05:00') + DAY;
+  const to = closedBefore ? Math.min(requestedTo, Date.parse(closedBefore + 'T00:00:00+05:00')) : requestedTo;
+  return Number.isFinite(from) && Number.isFinite(to) && to > from ? {from,to} : null;
+}
+
+function mergeFinanceRanges(ranges) {
+  const merged = [];
+  for (const range of ranges.filter(r => Number.isFinite(r?.from) && Number.isFinite(r?.to) && r.to > r.from)
+    .sort((a,b) => a.from - b.from)) {
+    const last = merged.at(-1);
+    if (last && range.from <= last.to) last.to = Math.max(last.to,range.to);
+    else merged.push({...range});
+  }
+  return merged;
+}
+
+export function wbFinanceCoverage(state) {
+  return mergeFinanceRanges([
+    state?.archive?.complete ? financeRange(state.archive,state.archive.closedBefore) : null,
+    ...(Array.isArray(state?.recentCoverage) ? state.recentCoverage : []),
+  ]);
+}
+
 export function financeHistoryStatus(state) {
   if (!state?.archive) return { status: 'pending' };
   return { status: state.archive.complete ? 'complete' : state.lastError ? 'retry' : 'loading',
@@ -46,6 +73,7 @@ export async function syncFinanceHistoryPage({ client, market, now = Date.now(),
   const kind = state.archive.complete ? 'recent' : state.nextKind;
   if (kind === 'recent' && !state.recent) state.recent = { dateFrom: dateKey(now - 45 * DAY), dateTo: dateKey(now), cursor: 0 };
   const job = state[kind];
+  if (!job.closedBefore && job.cursor === 0) job.closedBefore = dateKey(now);
   // Reserve BEFORE the network call: a restart cannot cause a duplicate burst.
   state.nextAllowedAt = now + WB_FINANCE_SLOT_MS;
   state.updatedAt = now;
@@ -70,7 +98,11 @@ export async function syncFinanceHistoryPage({ client, market, now = Date.now(),
       if (!page.length) job.complete = true;
       state.nextKind = 'recent';
     } else {
-      if (page.length < 100000) state.recent = null;
+      if (page.length < 100000) {
+        const confirmed = job.closedBefore ? financeRange(job,job.closedBefore) : null;
+        if (confirmed) state.recentCoverage = mergeFinanceRanges([...(state.recentCoverage || []),confirmed]);
+        state.recent = null;
+      }
       state.nextKind = 'archive';
     }
     state.lastError = '';

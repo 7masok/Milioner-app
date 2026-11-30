@@ -68,3 +68,15 @@ test('a late 2026 progress response cannot paint the newly selected 2025 year',a
  requests[0].resolve({ok:true,json:async()=>({ok:true,market:'Ozon',sources:[{kind:'orders',status:'ready'}]})});await first;assert.equal(f.api.businessProgressSnapshots.size,0);
  requests[1].resolve({ok:true,json:async()=>({ok:true,market:'Ozon',sources:[]})});await second;assert.equal(f.api.businessProgressSnapshots.get('Ozon').rangeKey,f.api.businessProgressKey());assert.equal(f.api.businessProgressInfo().range,'2025-01-01 – 2025-12-31');
 });
+
+test('WB finance coverage includes the saved fresh window and preserves gaps',async()=>{
+ const previous=Date.parse('2026-08-01T00:00:00+05:00'),from=TODAY-8*DAY,to=TODAY;
+ const client={query:async sql=>sql.includes('wb_finance_history')?{rows:[{market:'WB',state:{
+  archive:{complete:true,dateFrom:'2026-01-01',dateTo:'2026-07-31'},recentCoverage:[{from,to}]}}]}:{rows:[]}};
+ const recent=(await readBusinessProgress(client,'WB',NOW,{from,to})).sources.find(s=>s.kind==='finance');
+ assert.equal(recent.status,'ready');
+ assert.equal(recent.coverage[0].to,previous);
+ assert.deepEqual(recent.coverage[1],{from,to});
+ const joined=(await readBusinessProgress(client,'WB',NOW,{from:previous-DAY,to})).sources.find(s=>s.kind==='finance');
+ assert.notEqual(joined.status,'ready');
+});

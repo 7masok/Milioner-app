@@ -129,3 +129,13 @@ test('weekly Kaspi server calculation reuses warehouse links and the bid and pri
  row.lines[0].amount=row.spend=10000;
  assert.equal(report.metrics(row,campaign,{...observations,bid:36,spend:10000}).bidProposal.bid,33);
 });
+
+test('a Kaspi gap only marks the affected day inside a calculated range',async()=>{
+ const r=createBusinessReportRuntime({state:state(),market:'Kaspi',now:FROM+4*DAY,
+  readApi:async()=>({ok:true,orders:[completed],returns:[],historyIncomplete:true,historyIncompleteDays:['2026-07-02']})});
+ const days=await r.calculate({from:FROM,to:FROM+3*DAY,orders:[order]});
+ assert.deepEqual(days.map(d=>d.summary.missingMarkets),[[],['Kaspi'],[]]);
+ assert.equal(days[0].summary.revenue,1000);
+ assert.equal(days[1].summary.revenue,null);
+ assert.equal(days[2].summary.revenue,0);
+});

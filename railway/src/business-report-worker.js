@@ -36,7 +36,8 @@ export async function calculateBusinessReportJob(job,{client,readApi=readBusines
  const runtime=createBusinessReportRuntime({state,market,readApi,now,forecastMarkets:config.storeProfile==='WB3'?['WB']:REPORT_MARKETS}),key=revision?revision+':'+midnight(now):'uncached';
  let unitProfit=revision?forecasts.get(key):null;if(!unitProfit){unitProfit=await runtime.forecast();if(revision&&!unitProfit.incompleteSources?.length){forecasts.clear();forecasts.set(key,unitProfit)}}
  const days=await runtime.calculate({from,to,orders:[...orders,...feed],ozonFeed:feed,unitProfit});
- const history=await readBusinessProgress(client,market,now,{from,to}),financeKnown=history.sources.filter(s=>s.kind==='finance').every(s=>s.status==='ready');
+ const isWb=market==='WB'||market==='WB2';
+ const wbCoverage=isWb?(await readBusinessProgress(client,market,now,{from,to})).sources.find(s=>s.kind==='finance')?.coverage||[]:[];
  const liveHistory=config.storeProfile==='WB3'?result.sync?.find(s=>s.source==='statistics'&&Number(s.lastSuccessAt)>0&&!s.more):null;
  const coverage=result.historyCoverage?.find(x=>x.market===market)||(liveHistory?{from:midnight(now)-89*REPORT_DAY,gaps:[{from:Number(liveHistory.lastSuccessAt),to:now}]}:null),opening=state.settings.reportStoreStarts?.[market],opened=opening?Date.parse(opening+'T00:00:00+05:00'):0;
  for(const day of days){const start=day.bounds.start,end=day.bounds.end;
@@ -44,7 +45,7 @@ export async function calculateBusinessReportJob(job,{client,readApi=readBusines
   const missing=market==='Ozon'?(ozon.accounts||[]).some(a=>!(Date.parse(a.postings?.from||'')<=start&&Date.parse(a.postings?.to||'')>=Math.min(end,midnight(now)))):
    !coverage||!(Number(coverage.from)>0)||Number(coverage.from)>Math.max(start,opened)||[...(coverage.gaps||[]),...(coverage.repairs||[])].some(g=>g.from<end&&g.to>start);
   if(missing)day.ordersPartialMarkets=[market];
-  if(!financeKnown&&!day.summary.missingMarkets?.includes(market)){day.summary.missingMarkets=[...(day.summary.missingMarkets||[]),market];day.summary.estimated=true;}
+  if(isWb&&!wbCoverage.some(range=>range.from<=Math.max(start,opened)&&range.to>=end)&&!day.summary.missingMarkets?.includes(market)){day.summary.missingMarkets=[...(day.summary.missingMarkets||[]),market];day.summary.estimated=true;}
   if(!validBusinessDay(day))throw Error('Серверный расчёт вернул некорректную дневную основу');
  }
  return days;
@@ -98,18 +99,26 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
    await client.query('UPDATE business_report_jobs SET completed_at=$2,next_at=$3,source_revision=$4,last_error=\'\',priority=CASE WHEN range_to-range_from<=172800000 AND range_to>$5 THEN 2 ELSE 0 END WHERE job_key=$1',[job.job_key,at,at+(current!==revision?15000:partial?300000:Number(job.range_to)>midnight(at)?60000:900000),revision,midnight(at)-REPORT_DAY]);
    await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error}
-  console.info('BUSINESS_REPORT_PREPARED',JSON.stringify({market:job.market,from:Number(job.range_from),to:Number(job.range_to),days:days.length,at}));return{market:job.market,days:days.length,at};
+  const financeReady=days.filter(d=>!d.pending&&!d.summary?.missingMarkets?.length&&!d.summary?.partialOzonHistory).length;
+  console.info('BUSINESS_REPORT_PREPARED',JSON.stringify({market:job.market,from:Number(job.range_from),to:Number(job.range_to),days:days.length,financeReady,at}));return{market:job.market,days:days.length,at};
  }catch(error){if(job)await client.query('UPDATE business_report_jobs SET last_error=$2,next_at=$3 WHERE job_key=$1',[job.job_key,String(error.message||'Расчёт временно недоступен').slice(0,200),Date.now()+60000]);console.warn('BUSINESS_REPORT_RETRY',JSON.stringify({market:job?.market,error:String(error.message).slice(0,200)}));return{error:String(error.message)}}
  finally{if(locked)await client.query('SELECT pg_advisory_unlock(730150,1)').catch(()=>{});client.release()}
 }
-let timer,running=false,warmed=false;
+let timer,running=false,warmed=false,coverageRefreshQueued=false;
 export function startBusinessReportLoop(){
  if(timer)return;
  const run=async()=>{if(running)return;running=true;try{
   await ensureCache();await ensureBusinessReportJobs();
   // Initialize the existing public cache table before entering READ ONLY.
   if(!warmed){if(config.storeProfile!=='WB3')await readBusinessReportApi('/api/ozon-fbo?compact=1');warmed=true;}
-  const now=Date.now();if(now-lastSeed>15*60000){lastSeed=now;for(const market of config.storeProfile==='WB3'?['WB']:REPORT_MARKETS){await queueBusinessReports(market,midnight(now)-REPORT_DAY,midnight(now)+REPORT_DAY,{priority:2});await queueBusinessReports(market,REPORT_HISTORY_FROM,midnight(now)+REPORT_DAY,{priority:0})}}
+  const now=Date.now();
+  if(!coverageRefreshQueued){
+   const local=new Date(now+18000000),from=Date.UTC(local.getUTCFullYear(),local.getUTCMonth()-1,1)-18000000;
+   for(const market of config.storeProfile==='WB3'?['WB']:REPORT_MARKETS)
+    await queueBusinessReports(market,Math.max(REPORT_HISTORY_FROM,from),midnight(now)+REPORT_DAY,{priority:1,now});
+   coverageRefreshQueued=true;
+  }
+  if(now-lastSeed>15*60000){lastSeed=now;for(const market of config.storeProfile==='WB3'?['WB']:REPORT_MARKETS){await queueBusinessReports(market,midnight(now)-REPORT_DAY,midnight(now)+REPORT_DAY,{priority:2});await queueBusinessReports(market,REPORT_HISTORY_FROM,midnight(now)+REPORT_DAY,{priority:0})}}
   await runBusinessReportWorker();
  }catch(error){console.warn('BUSINESS_REPORT_LOOP',String(error.message).slice(0,200))}finally{running=false}};
  setTimeout(run,15000).unref();timer=setInterval(run,5000);timer.unref();
