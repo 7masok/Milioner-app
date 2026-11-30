@@ -30,9 +30,15 @@ export async function readBusinessPreparation(client,market,range){
    FROM business_dashboard_cache WHERE cache_key LIKE 'base:%' AND payload->>'serverPrepared'='true' AND payload->>'market'=ANY($1::text[]) AND (payload->'bounds'->>'start')::bigint >=$2 AND (payload->'bounds'->>'start')::bigint <$3`,[markets,from,to])
  ]);
  const byDay=new Map();for(const r of records.rows){const day=byDay.get(Number(r.start))||new Map();day.set(r.market,r);byDay.set(Number(r.start),day)}
+ const byMarket=markets.map(market=>({market,orders:0,finance:0}));
+ for(const day of byDay.values())for(const totals of byMarket){
+  const row=day.get(totals.market);
+  if(row?.orders_ready)totals.orders++;
+  if(row?.finance_ready)totals.finance++;
+ }
  let saved=0,orders=0,finance=0;const savedDays=[],orderDays=[],financeDays=[];for(let start=from;start<to;start+=REPORT_DAY){const rows=markets.map(m=>byDay.get(start)?.get(m));if(rows.every(Boolean)){saved++;savedDays.push(start)}if(rows.every(r=>r?.orders_ready)){orders++;orderDays.push(start)}if(rows.every(r=>r?.finance_ready)){finance++;financeDays.push(start)}}
  const errors=jobs.rows.filter(j=>j.last_error),working=jobs.rows.some(j=>(!Number(j.started_at)||Number(j.started_at)>Number(j.completed_at))&&!j.last_error);
- return {serverManaged:true,from,to,total:Math.ceil((to-from)/REPORT_DAY),saved,savedDays,orders,finance,orderDays,financeDays,status:errors.length?'retry':working?'loading':orders<Math.ceil((to-from)/REPORT_DAY)||finance<Math.ceil((to-from)/REPORT_DAY)?'waiting':'ready',
+ return {serverManaged:true,from,to,total:Math.ceil((to-from)/REPORT_DAY),saved,savedDays,orders,finance,orderDays,financeDays,byMarket,status:errors.length?'retry':working?'loading':orders<Math.ceil((to-from)/REPORT_DAY)||finance<Math.ceil((to-from)/REPORT_DAY)?'waiting':'ready',
   nextAt:jobs.rows.length?Math.min(...jobs.rows.map(j=>Number(j.next_at)||0)):0,error:errors.length?'Сервер повторит расчёт автоматически':'',
   revisions:jobs.rows.filter(j=>Number(j.completed_at)>0).map(j=>({from:Number(j.range_from),to:Number(j.range_to),at:Number(j.completed_at)})).sort((a,b)=>a.from-b.from||a.to-b.to||a.at-b.at)};
 }

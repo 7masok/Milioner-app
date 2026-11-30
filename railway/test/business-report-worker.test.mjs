@@ -60,7 +60,7 @@ test('closed-browser worker saves a consistent result despite a concurrent input
  try{const day=await knownDay(),out=await runBusinessReportWorker({clientPool:{connect:async()=>client},calculate:async(_job,{client})=>{const check=await client.query('SHOW transaction_read_only');assert.equal(check.rows[0].transaction_read_only,'on');reads++;return[day]}});
   assert.equal(out.days,1);assert.equal(reads,1);assert.equal(released,true);
   const saved=(await db.query('SELECT * FROM business_dashboard_cache')).rows;assert.equal(saved.length,1);assert.equal(saved[0].payload.orders.amount,1000);assert.notEqual(saved[0].source_revision,await sourceRevision());
-  const prepared=await readBusinessPreparation(pool,'Kaspi',{from:FROM,to:FROM+DAY});assert.equal(prepared.saved,1);assert.equal(prepared.orders,1);assert.equal(prepared.finance,1);
+  const prepared=await readBusinessPreparation(pool,'Kaspi',{from:FROM,to:FROM+DAY});assert.equal(prepared.saved,1);assert.equal(prepared.orders,1);assert.equal(prepared.finance,1);assert.deepEqual(prepared.byMarket,[{market:'Kaspi',orders:1,finance:1}]);
   const job=(await db.query('SELECT * FROM business_report_jobs')).rows[0];assert.equal(job.last_error,'');assert.ok(Number(job.next_at)-Number(job.completed_at)<=15000);
   assert.ok(sql.every(q=>!/^(UPDATE|INSERT INTO|DELETE FROM) (warehouse_state|warehouse_products|warehouse_sales|warehouse_purchases|marketplace_order_lines|reservations)/.test(q)));
  }finally{pool.query=original;await db.close()}

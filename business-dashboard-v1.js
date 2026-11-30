@@ -670,10 +670,11 @@ window.shiftBusinessDashboardSelection=function(direction){return businessPeriod
 window.setBusinessDashboardMetric=function(metric){if(!BUSINESS_METRICS.has(metric))return;businessMetric=metric;businessSaveUi();if(businessLastModel&&businessSnapshotKey(businessLastModel)===businessModelKey()){businessPaint(businessLastModel);if(businessLastModel.pending&&!['orders','orderProfit'].includes(metric))return window.renderBusinessDashboard(false)}else return window.renderBusinessDashboard(false)};
 window.setBusinessDashboardYesterday=function(){businessPeriod='day';businessDayDate=businessIsoDate(businessDayBounds(-1).start);return businessShowSelection()};
 window.setBusinessDashboardPeriod=function(period){if(!BUSINESS_PERIODS.has(period))return;if(!businessCustomActive&&period===businessPeriod&&businessSelectedOffset(period)===0)return;businessPeriod=period;if(period==='day')businessDayDate='';if(period==='week')businessWeekDate='';if(period==='month')businessMonthDate='';if(period==='year')businessYearDate='';return businessShowSelection()};
-function businessComparison(current,previous){
+function businessComparison(current,previous,incomplete=false){
  if(current===null||current===undefined||previous===null||previous===undefined||!Number.isFinite(Number(current))||!Number.isFinite(Number(previous)))return {html:''};
  const now=Number(current),prev=Number(previous),delta=now-prev,cls=Math.abs(delta)<.005?'flat':delta>0?'up':'down',sign=delta>0?'+':'',pct=prev!==0?delta/Math.abs(prev)*100:null,pctText=pct===null?'':(' · '+(pct>0?'+':'')+Math.round(pct)+'%');
- return {html:'<span class="business-compare-label">разница</span><span class="business-compare-delta '+cls+'">'+sign+businessMoney(delta)+pctText+'</span>'};
+ const label=incomplete?'Разница по доступным данным':'разница';
+ return {html:'<span class="business-compare-label">'+label+'</span><span class="business-compare-delta '+(incomplete?'flat':cls)+'">'+(incomplete?'≈ ':'')+sign+businessMoney(delta)+(incomplete?'':pctText)+'</span>'};
 }
 function businessPaint(model){
  if(!businessScopeMatches(model)||businessSnapshotKey(model)!==businessModelKey())return;
@@ -688,7 +689,7 @@ function businessPaint(model){
  if(yLabel)yLabel.textContent=full?(year?new Date(full.bounds.start+18000000).getUTCFullYear()+' · весь год':month?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · весь месяц':week?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · вся неделя':businessShortDate(full.bounds.start)+' · весь день'):(year?'Прошлый год':month?'Прошлый месяц':week?'Прошлая неделя':'Вчера');
  if(yValue)yValue.textContent=fullInfo?businessMaybeMoney(fullInfo.value,Boolean(fullInfo.estimated)):'—';if(yMeta)yMeta.textContent=fullInfo?fullInfo.meta:'';
  if(compare&&(full?.unavailable||same?.unavailable))compare.textContent='Нет полной истории для сравнения';
- else if(compare){const until=same?businessHourMinute(same.comparisonCutoff||same.bounds.end):'',mark=same?same.comparisonCutoff||same.bounds.end:0,phrase=year?(Number(model.yearOffset)<0?'прошлый год целиком':'прошлый год до '+businessShortDate(mark)+' '+until):month?(pastMonth?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · весь месяц':same?.comparisonCutoff>=full?.bounds?.end?'прошлый месяц целиком':'прошлый до '+new Date(mark+5*3600000).getUTCDate()+' '+until):week?(pastWeek?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · вся неделя':'прошлая до '+businessWeekdayName(mark)+' '+until):past?businessShortDate(full.bounds.start)+' · весь день':'вчера до '+until;compare.innerHTML=(sameInfo&&!info.incomplete&&!sameInfo.incomplete?businessComparison(info.value,sameInfo.value).html:'')+(until&&sameInfo?'<span class="business-compare-label">'+phrase+' · '+businessMaybeMoney(sameInfo.value,Boolean(sameInfo.estimated))+'</span>':'')}
+ else if(compare){const until=same?businessHourMinute(same.comparisonCutoff||same.bounds.end):'',mark=same?same.comparisonCutoff||same.bounds.end:0,phrase=year?(Number(model.yearOffset)<0?'прошлый год целиком':'прошлый год до '+businessShortDate(mark)+' '+until):month?(pastMonth?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · весь месяц':same?.comparisonCutoff>=full?.bounds?.end?'прошлый месяц целиком':'прошлый до '+businessShortDate(mark)+' '+until):week?(pastWeek?businessShortDate(full.bounds.start)+' – '+businessShortDate(full.bounds.end-86400000)+' · вся неделя':'прошлая до '+businessWeekdayName(mark)+' '+until):past?businessShortDate(full.bounds.start)+' · весь день':'вчера до '+until;compare.innerHTML=(sameInfo?businessComparison(info.value,sameInfo.value,info.incomplete||sameInfo.incomplete).html:'')+(until&&sameInfo?'<span class="business-compare-label">'+phrase+' · '+businessMaybeMoney(sameInfo.value,Boolean(sameInfo.estimated))+'</span>':'')}
  if(model.beforeOpening&&meta)meta.textContent='Магазин ещё не работал';
  businessPaintChart(model,info.field);
 }
@@ -827,10 +828,14 @@ function businessProgressStats(){
 function businessProgressInfo(){
  let stats=businessProgressStats();const stored=businessProgressSnapshots.get(businessMarket),snapshot=stored?.rangeKey&&stored.rangeKey!==businessProgressKey()?null:stored,preparation=businessPreparation.get(businessScope),run=preparation&&(!preparation.key||preparation.key===businessWarmKey())&&(!preparation.from||preparation.from<stats.end&&preparation.to>stats.from)?preparation:null,sources=(snapshot?.sources||[]).filter(s=>s.kind===stats.kind),fresh=snapshot&&Date.now()-snapshot.checkedAt<60000,issue=sources.find(s=>s.error),waiting=sources.filter(s=>s.nextAt>Date.now()&&['paused','waiting'].includes(s.status)).sort((a,b)=>a.nextAt-b.nextAt)[0],loading=fresh&&sources.some(s=>s.status==='loading'),label=(stats.kind==='orders'?'Заказы':'Финансы')+' · подготовлено '+stats.ready+' из '+stats.total+' дней';
  if(snapshot?.serverManaged&&snapshot.preparation){
-  const p=snapshot.preparation,confirmed=stats.kind==='orders'?p.orders:p.finance,saved=p.saved??confirmed,waiting=p.status==='waiting'&&confirmed<p.total;
+  const p=snapshot.preparation,confirmed=stats.kind==='orders'?p.orders:p.finance,saved=p.saved??confirmed,waiting=p.status!=='loading'&&saved>=p.total&&confirmed<p.total;
   const state=p.status==='retry'?'paused':waiting?'waiting':p.status==='loading'||saved<p.total?'loading':'ready';
   const title=p.status==='retry'?'Сервер повторит расчёт':waiting?'Ожидается история площадок':saved<p.total?'Отчёт готовится на сервере':'Отчёт сохранён на сервере';
-  return {...stats,ready:saved,total:p.total,state,title,label:(stats.kind==='orders'?'Заказы':'Финансы')+' · сохранено '+saved+' из '+p.total+' дней',detail:(confirmed<p.total?'Полные данные: '+confirmed+' из '+p.total+' дней. ':'')+'Работает и при закрытом складе',range:businessIsoDate(stats.from)+' – '+businessIsoDate(stats.end-86400000)};
+  const byMarket=(p.byMarket||[]).filter(row=>row[stats.kind]==null||row[stats.kind]<p.total);
+  const missing=byMarket.map(row=>businessMarketLabel(row.market)+' '+(row[stats.kind]==null?'—':row[stats.kind]+'/'+p.total)).join(', ');
+  const detail=confirmed<p.total?'Полностью сверено по всем выбранным площадкам: '+confirmed+' из '+p.total+' дней.'
+    +(missing?' Полные дни по площадкам: '+missing+'.':''):'';
+  return {...stats,ready:saved,total:p.total,state,title,label:(stats.kind==='orders'?'Заказы':'Финансы')+' · сводки сохранены за '+saved+' из '+p.total+' дней',detail,range:businessIsoDate(stats.from)+' – '+businessIsoDate(stats.end-86400000)};
  }
  let state='waiting',title='Ожидаются данные',detail='';
  if(stats.beforeOpening){state='ready';title='Магазин ещё не работал';detail='Начало работы '+businessShortDate(stats.opening)}
