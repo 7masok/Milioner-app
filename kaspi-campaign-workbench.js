@@ -335,6 +335,17 @@
     .kaw-week-card { padding:8px; border-top:1px solid var(--ka-line); }
     .kaw-week-card h4 { margin:0 0 4px; font-size:13px; }
     .kaw-week-card .kaw-note { overflow-wrap:anywhere; }
+    .kaw-weekly-body { padding:0 10px 10px; }
+    .kaw-weekly-table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+    .kaw-weekly-table th,.kaw-weekly-table td { padding:5px 2px; text-align:right; border-bottom:1px solid var(--ka-border); }
+    .kaw-weekly-table th:first-child { text-align:left; }
+    .kaw-weekly-table thead th { font-size:10px; color:var(--ka-muted); }
+    .kaw-weekly-item { padding:8px 0; border-top:1px solid var(--ka-border); overflow-wrap:anywhere; }
+    .kaw-weekly-title { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:13px; }
+    .kaw-weekly-title .kaw-history-link { flex:none; min-height:32px; padding-inline:8px; }
+    .kaw-weekly-decision > summary { padding-block:6px; font-size:11px; color:var(--ka-muted); }
+    .kaw-weekly-item p,.kaw-weekly-body p { margin:4px 0; }
+    .kaw-weekly-filters { flex-wrap:wrap; overflow:visible; padding-block:8px; }
     .kaw-testing > small { display:block; font-size:8px; color:#1854a1; }
     .kaw-product-summary .kaw-testing > b { -webkit-line-clamp:2; }
     .kaw-product-summary .kaw-name.kaw-review > b { color:#a12639; }
@@ -365,13 +376,14 @@
   document.head.append(css);
 
   let days = 30, filter = 'all', mode = 'campaigns', rendered = false, history = false;
-  let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='actions';
+  let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='all';
   let weeklyProduct = null;
   const sortLabels = {spend:'Расход',clicks:'Клики',orders:'Заказы',bid:'Ставка',price:'Цена',profit:'Прибыль'};
   let data = null, pending = '', failure = false, linkVersion = 0;
   let reportCache = null, search = '', catalogLimit = 50, paint = null;
   let confirmedAdDays = new Set(), bidChanges = [];
   const dateTime = new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Almaty',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'});
+  const weekDate = new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Almaty',day:'numeric',month:'short'});
   const expanded = new Set(), productExpanded = new Set(), forms = new Set(), detailBodies = new Map();
   const bidRows = new Map(), bidValues = new Map(), bidForms = new Set();
   const priceRows = new Map(), priceForms = new Set(), priceChanges = new Map();
@@ -783,6 +795,15 @@
     });
   }
 
+  function weeklyRateText(bid) {
+    const before=number(bid.before),after=number(bid.bid);
+    if(bid.status==='pending'||bid.status==='skipped')return 'План ставки '+cash(after)
+      +(bid.status==='pending'?' · ждём подтверждения':' · пропущен');
+    if(before==null)return 'Kaspi подтвердил ставку '+cash(after)+' · прежняя неизвестна';
+    if(before===after)return 'Kaspi подтвердил ставку '+cash(after);
+    return 'Ставка '+cash(before)+' → '+cash(after)+' · Kaspi подтвердил';
+  }
+
   function weeklyProductHtml({id, name, result, error}) {
     const heading='<div class="kaw-toolbar">'+button('weekly-back','1','← Назад','')+'</div>'
       +'<div class="kaw-overview"><b>'+esc(prod(id)?.name || name || id)+'</b></div>';
@@ -803,8 +824,8 @@
     const profit = x => number(x)==null ? '—' : '≈ '+cash(x);
     for (const week of result.weeks) period(week.from).stats=week;
     for (const change of result.bids) {
-      if (change.at>0) onDate(change.at).events.push({at:change.at,html:'Ставка '+cash(change.before)+' → '+cash(change.bid)
-        +' · Kaspi подтвердил'+(change.campaign?' · '+esc(change.campaign):'')+(change.reason?' · '+esc(change.reason):'')});
+      if (change.at>0) onDate(change.at).events.push({at:change.at,html:weeklyRateText(change)
+        +(change.campaign?' · '+esc(change.campaign):'')+(change.reason?' · '+esc(change.reason):'')});
     }
     for (const change of result.priceChanges || []) {
       if (change.at>0) onDate(change.at).events.push({at:change.at,html:change.price==null
@@ -858,95 +879,102 @@
   function weeklyReportHtml() {
     const reports=Object.values(state.settings.kaspiWeeklyReports||{}).sort((a,b)=>b.week-a.week);
     if(!reports.length)return '<div class="empty">Первый недельный отчёт ещё готовится.</div>';
-    const display=(x,money=false)=>number(x)==null?'—':money?'≈ '+cash(x):value(x);
-    const pair=(before,after,money=false)=>display(before,money)+' → '+display(after,money);
-    const delta=(before,after)=>number(before)==null||number(after)==null?null:after-before;
-    const change=d=>d==null?'нет сравнения':(d>0?'+':'')+cash(d);
+    const money=x=>number(x)==null?'—':'≈ '+cash(x);
+    const span=period=>period ? weekDate.formatRange(dayStart(period.from),dayStart(period.to)) : 'Прошлая неделя';
+    const delta=(before,after)=>number(before)==null||number(after)==null?null:Math.round((after-before)*100)/100;
+    const difference=d=>d==null?'Нет сравнения':d===0?'Без разницы':'<b class="'
+      +(d<0?'kaw-negative':'kaw-positive')+'">'+(d>0?'+':'')+cash(d)+'</b>';
+    const table=(before,after,prev,next,metrics)=>'<table class="kaw-weekly-table"><thead><tr><th scope="col">Показатель</th>'
+      +'<th scope="col">'+esc(prev)+'</th><th scope="col">'+esc(next)+'</th></tr></thead><tbody>'
+      +metrics.map(([key,label,display=value])=>'<tr><th scope="row">'+label+'</th><td>'+display(before?.[key])
+        +'</td><td>'+display(after?.[key])+'</td></tr>').join('')+'</tbody></table>';
+    const metrics=[['profit','Прибыль после рекламы',money],['qty','Выкупы'],['spend','Расход на рекламу',cash],
+      ['views','Показы'],['clicks','Клики'],['orders','Рекл. заказы'],['cpc','Цена клика',cash]];
+    function withCpc(row) {
+      return {...row,cpc:number(row?.spend)!=null&&row?.clicks>0?row.spend/row.clicks:null};
+    }
+    const hasRateChange=bid=>bid.status==='applied'||!bid.status&&number(bid.before)!=null&&number(bid.before)!==number(bid.bid);
     return reports.map((report,index)=>{
-      const totals=report.totals, comparison=report.comparison, old=comparison?.totals;
-      const priceTest=report.priceTest, actions=report.actions||[], observed=report.observed||[];
+      const totals=report.totals,comparison=report.comparison,old=comparison?.totals;
+      const priceTest=report.priceTest,actions=report.actions||[],observed=report.observed||[];
       const skuToProduct=new Map();
       for(const item of state.products||[])for(const sku of kaspiSkus(item).map(sku=>String(sku||'').trim()).filter(Boolean)){
         skuToProduct.set(sku,skuToProduct.has(sku)&&skuToProduct.get(sku)!==item.id?null:item.id);
       }
-      const labels={done:'Проверка завершена',running:'Проверяем ставки',waiting:'Ждём данные',
-        missed:'Автоматика пропустила понедельник',legacy:'Проверка завершена · по старым записям видна подтверждённая ставка'};
+      const statuses={running:'Ставки проверяются',waiting:'Ждём данные для решения',missed:'Понедельничная проверка пропущена'};
       const reasons={connection:'Требуется подключить Kaspi Маркетинг.',coverage:'Подтверждены '+(7-(report.missing?.length||0))+' из 7 дней.',
         finance:'Финансовые данные сверяются.',retry:'Часть ставок ждёт ответа Kaspi.'};
-      const bidStatus={applied:'Kaspi подтвердил',skipped:'Пропущено: ставка уже менялась или изменилась',pending:'Ожидает'};
-      const applied=actions.filter(row=>row.status==='applied').length;
-      const productMap=new Map();
+      const products=new Map();
       function productRow(id,name){
         if(!id)return null;
         const key=String(id);
-        if(!productMap.has(key))productMap.set(key,{id:key,name,bids:[]});
-        return productMap.get(key);
+        if(!products.has(key))products.set(key,{id:key,name,bids:[],during:[],plans:[]});
+        return products.get(key);
       }
       for(const row of old?.products||[])productRow(row.productId,row.name).old=row;
       for(const row of totals?.products||[])productRow(row.productId,row.name).current=row;
-      for(const plan of report.plans||[])productRow(plan.productId,plan.sku).plan=plan;
-      for(const row of [...actions,...observed]){
-        const item=productRow(row.productId||skuToProduct.get(String(row.sku)),row.name);
-        if(item)item.bids.push(row);
-      }
+      for(const plan of report.plans||[])productRow(plan.productId,plan.sku).plans.push(plan);
+      for(const bid of [...actions,...observed])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.bids.push(bid);
+      for(const bid of report.weekBidChanges||[])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.during.push(bid);
       if(priceTest)productRow(priceTest.productId,priceTest.name).test=priceTest;
-      const rows=[...productMap.values()].map(row=>({...row,difference:delta(row.old?.profit,row.current?.profit)}));
-      const stats=totals?'<div class="kaw-note"><b>Прибыль '+pair(old?.profit,totals.profit,true)+' · '+change(delta(old?.profit,totals.profit))
-        +'</b><br>Расход '+pair(old?.spend,totals.spend,true)+' · выкупы '+pair(old?.qty,totals.qty)
-        +'<br>Показы '+pair(old?.views,totals.views)+' · клики '+pair(old?.clicks,totals.clicks)+' · рекл. заказы '+pair(old?.orders,totals.orders)+'</div>':'';
-      const sorted=rows.sort((a,b)=>(Number(Boolean(b.test||b.bids.length))-Number(Boolean(a.test||a.bids.length)))
-        ||Math.abs(b.difference||0)-Math.abs(a.difference||0));
+      const rows=[...products.values()].map(row=>({...row,delta:delta(row.old?.profit,row.current?.profit)}));
+      rows.sort((a,b)=>Math.abs(b.delta||0)-Math.abs(a.delta||0));
+      const prev=span(comparison),next=span(report);
       const renderRow=row=>{
-        const plan=row.plan,test=row.test,item=prod(row.id),currentTest=test&&state.settings.kaspiPriceTests?.[row.id];
-        const lastBid=row.bids.filter(bid=>!bid.status||bid.status==='applied').sort((a,b)=>(b.at||0)-(a.at||0))[0]?.bid;
-        const bidNow=number(lastBid)??number(plan?.bid);
-        const decision=test?.decision||(currentTest?.startedAt===test?.startedAt?currentTest?.decision:null);
-        const result=decision?.inconclusive?' · результат не подтверждён':decision?.applied?' · выиграла '+cash(decision.winner):' · ждём итог';
-        const price=test?'Цена '+cash(test.before)+' → '+cash(test.after)+' · тест в прайсе'+result
-          : 'Цена '+cash(plan?.price??report.prices?.[row.id])+' · тест не запущен';
-        const bids=row.bids.map(bid=>'<div>Ставка '+cash(bid.before)+' → '+cash(bid.bid)+' · '+(bidStatus[bid.status]||'подтверждена')
-           +(bid.beforeDate?' · было по выгрузке '+esc(bid.beforeDate):'')+(bid.reason?' · '+esc(bid.reason):'')+'</div>').join('');
-        const next=test?'Ставка и цена оцениваются по итогам теста.'
-          : number(plan?.cost)===0||item&&warehouseUnitCost(item)==null?'Для теста цены нужна себестоимость.'
-          : bidNow===3?'Ставка на минимуме. При слабых продажах проверяем условия теста цены.'
-          : Number(row.current?.profit)<0
-          ? 'При подтверждённом убытке на следующей проверке сначала пересматриваем ставку.'
-            +(bidNow>3?' Обычный шаг '+cash(bidNow)+' → '+cash(Math.max(3,bidNow-3))+'.':'')
-          : '';
-        return '<details class="kaw-bid-history"><summary><b>'+esc(item?.name||row.name||row.id)+'</b> '+weeklyProductButton(row.id,'История',item?.name||row.name)+' · '
-          +display(row.old?.profit,true)+' → '+display(row.current?.profit,true)+' · <b>'+change(row.difference)+'</b>'
-          +(test?'<br>Цена '+cash(test.before)+' → '+cash(test.after):row.bids.length===1
-            ?'<br>Ставка '+cash(row.bids[0].before)+' → '+cash(row.bids[0].bid):row.bids.length?' · ставок '+row.bids.length:'')+'</summary>'
-          +'<div class="kaw-note">Выкупы '+pair(row.old?.qty,row.current?.qty)+' · клики '+pair(row.old?.clicks,row.current?.clicks)
-          +' · заказы '+pair(row.old?.orders,row.current?.orders)+' · расход '+pair(row.old?.spend,row.current?.spend,true)
-          +'<br>'+esc(price)+(bids||'<div>Ставка '+cash(plan?.bid)+' · '+(report.status==='done'?'без изменения':'сведений об изменении нет')+'</div>')
-          +(next?'<div>'+esc(next)+'</div>':'')+'</div></details>';
+        const test=row.test,item=prod(row.id),name=item?.name||row.name||row.id;
+        const currentTest=test&&state.settings.kaspiPriceTests?.[row.id];
+        const sameTest=currentTest?.startedAt===test?.startedAt?currentTest:null;
+        const result=test?.decision||sameTest?.decision;
+        const testStatus=result?.inconclusive?'данных для вывода мало'
+          :result?.applied?'в прайсе '+cash(result.winner)
+          :result?'цена изменена вручную'
+          :sameTest?.stoppedAt?'остановлен':sameTest?.restoredAt?'старая цена возвращена, итог ещё сверяется':'итог ещё не записан';
+        const price=test?'Тест цены в прайсе '+cash(test.before)+' → '+cash(test.after)+' · '+testStatus
+          :report.prices?.[row.id]!=null?'Цена по снимку прайса '+cash(report.prices[row.id]):'';
+        const bids=row.bids.map(bid=>'<p>'+esc(weeklyRateText(bid))
+          +(bid.campaign?' · '+esc(bid.campaign):'')
+          +(bid.beforeDate?' · прежняя по выгрузке '+weekDate.format(dayStart(bid.beforeDate)):'')
+          +(bid.reason?' · '+esc(bid.reason):'')+'</p>').join('');
+        const during=row.during.map(bid=>'<p>'+esc(weeklyRateText(bid))+' · '+dateTime.format(bid.at)+'</p>').join('');
+        const knownRates=[...new Set(row.plans.map(plan=>number(plan.bid)).filter(bid=>bid!=null))];
+        const rate=bids?'':knownRates.length?'Ставка при проверке '+knownRates.map(cash).join(', '):'';
+        const decision=test?'После недели · '+price:row.bids.length===1?'После недели · '+weeklyRateText(row.bids[0])
+          :row.bids.length?'После недели · решений по ставкам '+row.bids.length
+          :rate||'Решение по ставке не записано';
+        return '<section class="kaw-weekly-item"><div class="kaw-weekly-title"><b>'+esc(name)+'</b>'
+          +weeklyProductButton(row.id,'История',name)+'</div>'
+          +'<p>Прибыль '+money(row.old?.profit)+' → '+money(row.current?.profit)+' · '+difference(row.delta)+'</p>'
+          +'<p class="kaw-note">'+esc(decision)+'</p><details class="kaw-weekly-decision"><summary>Сравнить показатели и решения ▾</summary>'
+          +table(withCpc(row.old),withCpc(row.current),prev,next,metrics.slice(1))
+          +(during?'<div class="kaw-note"><b>Ставки в течение недели</b>'+during+'</div>':'')
+          +'<div class="kaw-note"><b>После недели</b>'+bids+(rate?'<p>'+esc(rate)+'</p>':'')
+          +(price?'<p>'+esc(price)+'</p>':'<p>Тест цены по этому товару не записан.</p>')+'</div></details></section>';
       };
-      const gained=rows.filter(row=>row.difference>0).length, lost=rows.filter(row=>row.difference<0).length;
-      const unknown=rows.filter(row=>row.difference==null).length;
-      const summary=comparison?'<div class="kaw-note">'+esc(comparison.from+' – '+comparison.to)+' → '+esc(report.from+' – '+report.to)
-        +'<br>Прибыль выросла у '+gained+' · упала у '+lost+' · нет сравнения у '+unknown+'</div>':'';
       const sections={
-        actions:['Ставки и цены',sorted.filter(row=>row.bids.length||row.test)],
-        lower:['Прибыль упала',sorted.filter(row=>row.difference<0)],
-        higher:['Прибыль выросла',sorted.filter(row=>row.difference>0)],
-        loss:['В минусе',sorted.filter(row=>row.current?.profit<0)],
-        all:['Все товары',sorted]
+        all:['Все товары',rows],
+        lower:['Прибыль упала',rows.filter(row=>row.delta<0)],
+        higher:['Прибыль выросла',rows.filter(row=>row.delta>0)],
+        loss:['В минусе',rows.filter(row=>row.current?.profit<0)],
+        actions:['Решения',rows.filter(row=>row.test||row.bids.some(bid=>bid.status||hasRateChange(bid)))],
+        unknown:['Без сравнения',rows.filter(row=>row.delta==null)]
       };
       const selected=sections[weeklyFilter][1];
-      const grouped='<div class="kaw-toolbar" aria-label="Фильтр недельного отчёта">'+Object.entries(sections)
+      const grouped='<div class="kaw-toolbar kaw-weekly-filters" aria-label="Фильтр недельного отчёта">'+Object.entries(sections)
         .map(([key,[title,items]])=>button('weekly-filter',key,title+' · '+items.length,weeklyFilter)).join('')+'</div>'
-        +(selected.length?selected.map(renderRow).join(''):'<div class="kaw-note">В этой группе товаров нет.</div>');
+        +(selected.length?selected.map(renderRow).join(''):'<p class="kaw-note">В этой группе товаров нет.</p>');
       const unresolved=observed.filter(bid=>!rows.some(row=>row.bids.includes(bid)));
       const extra=unresolved.length?'<details class="kaw-bid-history"><summary>Ставки без привязки · '+unresolved.length+'</summary>'
-        +unresolved.map(bid=>'<div class="kaw-note">'+esc(bid.name||bid.sku)+' · '+cash(bid.bid)+'</div>').join('')+'</details>':'';
-      return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'+esc(report.from+' – '+report.to)+'</b></summary>'
-        +'<div class="kaw-note"><b>'+esc(labels[report.status]||'')+'</b>'+(reasons[report.reason]?' · '+esc(reasons[report.reason]):'')+'</div>'
-        +summary+stats+(report.preliminary||comparison?.preliminary?'<div class="kaw-note">Итоги предварительные.</div>':'')
-        +(actions.length?'<div class="kaw-note">Ставки · подтверждено '+applied+' из '+actions.length+'</div>':'')
-        +(priceTest?'<div class="kaw-note"><b>Тест цены · '+esc(prod(priceTest.productId)?.name||priceTest.name)
-          +'</b> · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</div>':'')
-        +grouped+extra+'</details>';
+        +unresolved.map(bid=>'<p class="kaw-note">'+esc(bid.name||bid.sku)+' · '+esc(weeklyRateText(bid))+'</p>').join('')+'</details>':'';
+      const summary=totals?'<p><b>Прибыль к прошлой неделе</b> · '+difference(delta(old?.profit,totals.profit))+'</p>'
+        +table(withCpc(old),withCpc(totals),prev,next,metrics):'';
+      const applied=actions.filter(bid=>bid.status==='applied').length;
+      return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'
+        +esc(next+' '+String(report.to).slice(0,4))+'</b><span class="kaw-caret">▾</span></summary><div class="kaw-weekly-body">'
+        +summary+(report.preliminary||comparison?.preliminary?'<p class="kaw-note">Итоги предварительные</p>':'')
+        +(statuses[report.status]||reasons[report.reason]?'<p class="kaw-note">'+[statuses[report.status],reasons[report.reason]].filter(Boolean).map(esc).join(' · ')+'</p>':'')
+        +(actions.length?'<p class="kaw-note">После недели Kaspi подтвердил ставки · '+applied+' из '+actions.length+'</p>':'')
+        +(priceTest?'<p class="kaw-note"><b>После недели запущен тест цены</b> · '+esc(prod(priceTest.productId)?.name||priceTest.name)
+          +' · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</p>':'')+grouped+extra+'</div></details>';
     }).join('');
   }
 
