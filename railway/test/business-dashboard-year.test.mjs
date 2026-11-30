@@ -123,6 +123,28 @@ test('combined year includes the same available days as the monthly report',()=>
  assert.equal((f.el('businessChart').innerHTML.match(/class="business-bar /g)||[]).length,11);
 });
 
+test('year chart shows available monthly profit while marketplace finance is incomplete',()=>{
+ const f=fixture({period:'year',metric:'buyoutProfit'});
+ const bounds=f.api.businessYearBounds(0),buckets=f.api.businessBuckets('year',bounds);
+ const incomplete=monthData(buckets[8]);
+ incomplete.pending=true;
+ incomplete.summary={revenue:120,qty:2,profit:null,knownProfit:42,missingMarkets:['WB2']};
+ const unknown=monthData(buckets[7]);
+ unknown.summary={revenue:null,qty:null,profit:null,missingMarkets:['WB2']};
+ const parts=[];
+ parts[7]=unknown;
+ parts[8]=incomplete;
+ const year=f.api.businessYearFromMonths(bounds,parts);
+ const previous=f.api.businessYearFromMonths(f.api.businessYearBounds(-1),[]);
+ assert.equal(year.summary.knownProfit,42);
+ assert.equal(year.buckets[8].buyoutProfit,42);
+ assert.equal(year.buckets[8].buyouts,120);
+ assert.equal(year.buckets[7].profitUnavailable,true);
+ f.api.businessPaint({...year,yesterday:previous,yesterdayCompare:previous});
+ assert.match(f.el('businessChart').innerHTML,/сен · 2026 ≈ 42 ₸/);
+ assert.match(f.el('businessChart').innerHTML,/авг · нет полной истории/);
+});
+
 test('February 29 aligns to February 28 at the same Almaty time in the previous year',async()=>{
  const f=fixture();f.setNow(Date.parse('2024-02-29T13:13:00+05:00'));
  const bounds={start:Date.parse('2023-02-01T00:00:00+05:00'),end:Date.parse('2023-03-01T00:00:00+05:00')};
