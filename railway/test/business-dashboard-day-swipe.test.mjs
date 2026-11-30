@@ -427,6 +427,9 @@ test('monthly comparison distinguishes a partial amount from a verified percent'
  const {api}=fixture();
  const partial=api.businessComparison(4811309,4218369,true).html;
  assert.match(partial,/Разница по доступным данным/);
+ assert.match(partial,/business-compare-delta up/);
+ assert.match(api.businessComparison(400,500,true).html,/business-compare-delta down/);
+ assert.match(api.businessComparison(500,500,true).html,/business-compare-delta flat/);
  assert.match(partial,/592940 ₸/);
  assert.doesNotMatch(partial,/%/);
  assert.match(api.businessComparison(4811309,4218369).html,/\+14%/);
