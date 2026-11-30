@@ -103,7 +103,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.ads,
     profit:ctx.reportProfitView(model).value,...funnel(adLines),products:[...products.values()]
    };
-   return {campaigns:campaigns.filter(campaign=>campaign.latest),weeklyTotals,incomplete:totals.incomplete,
+   return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,incomplete:totals.incomplete,
     metrics(row,campaign,current){
      const metrics=ctx.campaignMetrics(row,finance,claims);
      const history=ctx.bidHistory(row,campaign,finance,claims,from,to);

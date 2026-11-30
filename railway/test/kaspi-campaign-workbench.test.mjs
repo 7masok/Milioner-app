@@ -529,14 +529,18 @@ test('weekly bid suggestion uses the live bid and stops proposing changes after 
 test('weekly report shows measured results and distinguishes confirmed and skipped actions',()=>{
  const panel=mount([],{},[],{},{
   state:{kaspiAdExpenses:[],products:[product],settings:{kaspiWeeklyReports:{1:{
-    week:1,from:'2026-11-23',to:'2026-11-29',status:'done',totals:{qty:5,spend:400,profit:850},
+    week:1,from:'2026-11-23',to:'2026-11-29',status:'done',
+    comparison:{from:'2026-11-16',to:'2026-11-22',totals:{qty:3,profit:650,products:[{productId:'p',profit:100}]}},
+    totals:{qty:5,spend:400,profit:850,products:[{productId:'p',profit:300}]},
     actions:[{productId:'p',before:36,bid:33,status:'applied'},{productId:'p',before:30,bid:27,status:'skipped'}]
   }}}}
  });
  assert.match(panel.innerHTML,/Отчёт недели/);
  panel.click({kaMode:'weekly'});
  assert.match(panel.innerHTML,/2026-11-23 – 2026-11-29/);
- assert.match(panel.innerHTML,/Выкупы 5 шт./);
+ assert.match(panel.innerHTML,/выкупы 3 → 5/);
+ assert.match(panel.innerHTML,/Прибыль выросла у 1/);
+ assert.match(panel.innerHTML,/100 ₸ → ≈ 300 ₸ · <b>\+200 ₸/);
  assert.match(panel.innerHTML,/подтверждено 1 из 2/);
  assert.match(panel.innerHTML,/36 ₸ → 33 ₸ · Kaspi подтвердил/);
  assert.match(panel.innerHTML,/30 ₸ → 27 ₸ · Пропущено/);

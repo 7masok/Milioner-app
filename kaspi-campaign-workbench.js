@@ -361,7 +361,7 @@
   document.head.append(css);
 
   let days = 30, filter = 'all', mode = 'campaigns', rendered = false, history = false;
-  let sortKey = 'spend', sortDirection = 'desc';
+  let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='actions';
   const sortLabels = {spend:'Расход',clicks:'Клики',orders:'Заказы',bid:'Ставка',price:'Цена',profit:'Прибыль'};
   let data = null, pending = '', failure = false, linkVersion = 0;
   let reportCache = null, search = '', catalogLimit = 50, paint = null;
@@ -760,38 +760,95 @@
   function weeklyReportHtml() {
     const reports=Object.values(state.settings.kaspiWeeklyReports||{}).sort((a,b)=>b.week-a.week);
     if(!reports.length)return '<div class="empty">Первый недельный отчёт ещё готовится.</div>';
+    const display=(x,money=false)=>number(x)==null?'—':money?'≈ '+cash(x):value(x);
+    const pair=(before,after,money=false)=>display(before,money)+' → '+display(after,money);
+    const delta=(before,after)=>number(before)==null||number(after)==null?null:after-before;
+    const change=d=>d==null?'нет сравнения':(d>0?'+':'')+cash(d);
     return reports.map((report,index)=>{
-      const totals=report.totals, test=report.priceTest;
-      const labels={done:'Автоматика завершила проверку',running:'Автоматика проверяет ставки',
-        waiting:'Автоматика ждёт данные',missed:'Автоматика пропустила понедельник',
-        legacy:'Проверка прошла до появления журнала действий'};
+      const totals=report.totals, comparison=report.comparison, old=comparison?.totals;
+      const priceTest=report.priceTest, actions=report.actions||[], observed=report.observed||[];
+      const skuToProduct=new Map();
+      for(const item of state.products||[])for(const sku of kaspiSkus(item).map(sku=>String(sku||'').trim()).filter(Boolean)){
+        skuToProduct.set(sku,skuToProduct.has(sku)&&skuToProduct.get(sku)!==item.id?null:item.id);
+      }
+      const labels={done:'Проверка завершена',running:'Проверяем ставки',waiting:'Ждём данные',
+        missed:'Автоматика пропустила понедельник',legacy:'Проверка завершена · по старым записям видна подтверждённая ставка'};
       const reasons={connection:'Требуется подключить Kaspi Маркетинг.',coverage:'Подтверждены '+(7-(report.missing?.length||0))+' из 7 дней.',
-        finance:'Финансовые данные ещё сверяются.',retry:'Часть ставок ждёт повторной проверки Kaspi.'};
-      const actions=report.actions||[], applied=actions.filter(row=>row.status==='applied').length;
-      const metrics=totals?'<div class="kaw-note">Выкупы '+value(totals.qty,' шт.')+' · расход '+cash(totals.spend)
-        +' · прибыль ≈ '+cash(totals.profit)+'</div><div class="kaw-note">Показы '+value(totals.views)
-        +' · клики '+value(totals.clicks)+' · рекламные заказы '+value(totals.orders)+'</div>':'';
-      const changes=actions.map(row=>'<div class="kaw-note"><b>'+esc(prod(row.productId)?.name||row.name||row.sku)+'</b> · '
-        +cash(row.before)+' → '+cash(row.bid)+' · '+({applied:'Kaspi подтвердил',skipped:'Пропущено: исходная ставка изменилась или уже была правка',pending:'Ожидает'}[row.status]||'')
-        +(row.reason?'<div>'+esc(row.reason)+'</div>':'')+'</div>').join('');
-      const currentTest=test&&state.settings.kaspiPriceTests?.[test.productId];
-      const decision=test?.decision||(currentTest?.startedAt===test?.startedAt?currentTest?.decision:null);
-      const outcome=decision?.inconclusive?' · нет достоверного результата':decision?.applied?' · выиграла '+cash(decision.winner):'';
-      const price=test?'<div class="kaw-note"><b>Тест цены · '+esc(prod(test.productId)?.name||test.name||test.productId)+'</b> · '
-        +cash(test.before)+' → '+cash(test.after)+' в прайсе склада'+outcome+'</div>':'';
-      const observed=(report.observed||[]).map(row=>'<div class="kaw-note">'+esc(dateTime.format(row.at))
-        +' · '+esc(row.sku)+' · '+cash(row.bid)+'</div>').join('');
-      const details=(totals?.products||[]).map(row=>'<div class="kaw-note"><b>'+esc(prod(row.productId)?.name||row.name||row.productId)
-        +'</b> · '+value(row.qty,' шт.')+' · клики '+value(row.clicks)+' · заказы '+value(row.orders)+' · расход '+cash(row.spend)
-        +' · прибыль '+(row.profit==null?'—':'≈ '+cash(row.profit))+'</div>').join('');
+        finance:'Финансовые данные сверяются.',retry:'Часть ставок ждёт ответа Kaspi.'};
+      const bidStatus={applied:'Kaspi подтвердил',skipped:'Пропущено: ставка уже менялась или изменилась',pending:'Ожидает'};
+      const applied=actions.filter(row=>row.status==='applied').length;
+      const productMap=new Map();
+      function productRow(id,name){
+        if(!id)return null;
+        const key=String(id);
+        if(!productMap.has(key))productMap.set(key,{id:key,name,bids:[]});
+        return productMap.get(key);
+      }
+      for(const row of old?.products||[])productRow(row.productId,row.name).old=row;
+      for(const row of totals?.products||[])productRow(row.productId,row.name).current=row;
+      for(const plan of report.plans||[])productRow(plan.productId,plan.sku).plan=plan;
+      for(const row of [...actions,...observed]){
+        const item=productRow(row.productId||skuToProduct.get(String(row.sku)),row.name);
+        if(item)item.bids.push(row);
+      }
+      if(priceTest)productRow(priceTest.productId,priceTest.name).test=priceTest;
+      const rows=[...productMap.values()].map(row=>({...row,difference:delta(row.old?.profit,row.current?.profit)}));
+      const stats=totals?'<div class="kaw-note"><b>Прибыль '+pair(old?.profit,totals.profit,true)+' · '+change(delta(old?.profit,totals.profit))
+        +'</b><br>Расход '+pair(old?.spend,totals.spend,true)+' · выкупы '+pair(old?.qty,totals.qty)
+        +'<br>Показы '+pair(old?.views,totals.views)+' · клики '+pair(old?.clicks,totals.clicks)+' · рекл. заказы '+pair(old?.orders,totals.orders)+'</div>':'';
+      const sorted=rows.sort((a,b)=>(Number(Boolean(b.test||b.bids.length))-Number(Boolean(a.test||a.bids.length)))
+        ||Math.abs(b.difference||0)-Math.abs(a.difference||0));
+      const renderRow=row=>{
+        const plan=row.plan,test=row.test,item=prod(row.id),currentTest=test&&state.settings.kaspiPriceTests?.[row.id];
+        const lastBid=row.bids.filter(bid=>!bid.status||bid.status==='applied').sort((a,b)=>(b.at||0)-(a.at||0))[0]?.bid;
+        const bidNow=number(lastBid)??number(plan?.bid);
+        const decision=test?.decision||(currentTest?.startedAt===test?.startedAt?currentTest?.decision:null);
+        const result=decision?.inconclusive?' · результат не подтверждён':decision?.applied?' · выиграла '+cash(decision.winner):' · ждём итог';
+        const price=test?'Цена '+cash(test.before)+' → '+cash(test.after)+' · тест в прайсе'+result
+          : 'Цена '+cash(plan?.price??report.prices?.[row.id])+' · тест не запущен';
+        const bids=row.bids.map(bid=>'<div>Ставка '+cash(bid.before)+' → '+cash(bid.bid)+' · '+(bidStatus[bid.status]||'подтверждена')
+           +(bid.beforeDate?' · было по выгрузке '+esc(bid.beforeDate):'')+(bid.reason?' · '+esc(bid.reason):'')+'</div>').join('');
+        const next=test?'Ставка и цена оцениваются по итогам теста.'
+          : number(plan?.cost)===0||item&&warehouseUnitCost(item)==null?'Для теста цены нужна себестоимость.'
+          : bidNow===3?'Ставка на минимуме. При слабых продажах проверяем условия теста цены.'
+          : Number(row.current?.profit)<0
+          ? 'При подтверждённом убытке на следующей проверке сначала пересматриваем ставку.'
+            +(bidNow>3?' Обычный шаг '+cash(bidNow)+' → '+cash(Math.max(3,bidNow-3))+'.':'')
+          : '';
+        return '<details class="kaw-bid-history"><summary><b>'+esc(item?.name||row.name||row.id)+'</b> · '
+          +display(row.old?.profit,true)+' → '+display(row.current?.profit,true)+' · <b>'+change(row.difference)+'</b>'
+          +(test?'<br>Цена '+cash(test.before)+' → '+cash(test.after):row.bids.length===1
+            ?'<br>Ставка '+cash(row.bids[0].before)+' → '+cash(row.bids[0].bid):row.bids.length?' · ставок '+row.bids.length:'')+'</summary>'
+          +'<div class="kaw-note">Выкупы '+pair(row.old?.qty,row.current?.qty)+' · клики '+pair(row.old?.clicks,row.current?.clicks)
+          +' · заказы '+pair(row.old?.orders,row.current?.orders)+' · расход '+pair(row.old?.spend,row.current?.spend,true)
+          +'<br>'+esc(price)+(bids||'<div>Ставка '+cash(plan?.bid)+' · '+(report.status==='done'?'без изменения':'сведений об изменении нет')+'</div>')
+          +(next?'<div>'+esc(next)+'</div>':'')+'</div></details>';
+      };
+      const gained=rows.filter(row=>row.difference>0).length, lost=rows.filter(row=>row.difference<0).length;
+      const unknown=rows.filter(row=>row.difference==null).length;
+      const summary=comparison?'<div class="kaw-note">'+esc(comparison.from+' – '+comparison.to)+' → '+esc(report.from+' – '+report.to)
+        +'<br>Прибыль выросла у '+gained+' · упала у '+lost+' · нет сравнения у '+unknown+'</div>':'';
+      const sections={
+        actions:['Ставки и цены',sorted.filter(row=>row.bids.length||row.test)],
+        lower:['Прибыль упала',sorted.filter(row=>row.difference<0)],
+        higher:['Прибыль выросла',sorted.filter(row=>row.difference>0)],
+        loss:['В минусе',sorted.filter(row=>row.current?.profit<0)],
+        all:['Все товары',sorted]
+      };
+      const selected=sections[weeklyFilter][1];
+      const grouped='<div class="kaw-toolbar" aria-label="Фильтр недельного отчёта">'+Object.entries(sections)
+        .map(([key,[title,items]])=>button('weekly-filter',key,title+' · '+items.length,weeklyFilter)).join('')+'</div>'
+        +(selected.length?selected.map(renderRow).join(''):'<div class="kaw-note">В этой группе товаров нет.</div>');
+      const unresolved=observed.filter(bid=>!rows.some(row=>row.bids.includes(bid)));
+      const extra=unresolved.length?'<details class="kaw-bid-history"><summary>Ставки без привязки · '+unresolved.length+'</summary>'
+        +unresolved.map(bid=>'<div class="kaw-note">'+esc(bid.name||bid.sku)+' · '+cash(bid.bid)+'</div>').join('')+'</details>':'';
       return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'+esc(report.from+' – '+report.to)+'</b></summary>'
-        +'<div class="kaw-note"><b>'+esc(labels[report.status]||'')+'</b>'+ (reasons[report.reason]?' · '+esc(reasons[report.reason]):'')
-        +(report.missing?.length?' '+esc(report.missing.join(', ')):'')+'</div>'+metrics
-        +(report.preliminary?'<div class="kaw-note">Итоги предварительные.</div>':'')
-        +(actions.length?'<details class="kaw-bid-history"><summary>Ставки · подтверждено '+applied+' из '+actions.length+'</summary>'+changes+'</details>'
-          :report.status==='done'?'<div class="kaw-note">Ставки оставлены без изменений.</div>':'')
-        +(observed?'<details class="kaw-bid-history"><summary>Подтверждённые ставки · источник изменения неизвестен</summary>'+observed+'</details>':'')
-        +price+(details?'<details class="kaw-bid-history"><summary>По товарам</summary>'+details+'</details>':'')+'</details>';
+        +'<div class="kaw-note"><b>'+esc(labels[report.status]||'')+'</b>'+(reasons[report.reason]?' · '+esc(reasons[report.reason]):'')+'</div>'
+        +summary+stats+(report.preliminary||comparison?.preliminary?'<div class="kaw-note">Итоги предварительные.</div>':'')
+        +(actions.length?'<div class="kaw-note">Ставки · подтверждено '+applied+' из '+actions.length+'</div>':'')
+        +(priceTest?'<div class="kaw-note"><b>Тест цены · '+esc(prod(priceTest.productId)?.name||priceTest.name)
+          +'</b> · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</div>':'')
+        +grouped+extra+'</details>';
     }).join('');
   }
 
@@ -1053,6 +1110,7 @@
         if (k.kaDays) { days = Number(k.kaDays); refresh = true; }
         else if (k.kaMode) { mode = k.kaMode; filter = 'all'; history = false; refresh = mode==='campaigns' || mode==='tests'; }
         else if (k.kaHistory) { mode = 'campaigns'; history = true; filter = 'all'; refresh = true; }
+        else if (k.kaWeeklyFilter) weeklyFilter=k.kaWeeklyFilter;
         else if (k.kaFilter) filter = k.kaFilter;
         else if (k.kaOpenTest) forms.has(k.kaOpenTest) ? forms.delete(k.kaOpenTest) : forms.add(k.kaOpenTest);
         else if (k.kaFinish) {
