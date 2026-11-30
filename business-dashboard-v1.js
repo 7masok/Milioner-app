@@ -828,7 +828,7 @@ function businessProgressStats(){
 function businessProgressInfo(){
  let stats=businessProgressStats();const stored=businessProgressSnapshots.get(businessMarket),snapshot=stored?.rangeKey&&stored.rangeKey!==businessProgressKey()?null:stored,preparation=businessPreparation.get(businessScope),run=preparation&&(!preparation.key||preparation.key===businessWarmKey())&&(!preparation.from||preparation.from<stats.end&&preparation.to>stats.from)?preparation:null,sources=(snapshot?.sources||[]).filter(s=>s.kind===stats.kind),fresh=snapshot&&Date.now()-snapshot.checkedAt<60000,issue=sources.find(s=>s.error),waiting=sources.filter(s=>s.nextAt>Date.now()&&['paused','waiting'].includes(s.status)).sort((a,b)=>a.nextAt-b.nextAt)[0],loading=fresh&&sources.some(s=>s.status==='loading'),label=(stats.kind==='orders'?'Заказы':'Финансы')+' · подготовлено '+stats.ready+' из '+stats.total+' дней';
  if(snapshot?.serverManaged&&snapshot.preparation){
-  const p=snapshot.preparation,confirmed=stats.kind==='orders'?p.orders:p.finance,saved=p.saved??confirmed,waiting=p.status!=='loading'&&saved>=p.total&&confirmed<p.total;
+  const p=snapshot.preparation,confirmed=stats.kind==='orders'?p.orders:p.finance,saved=p.saved??confirmed,waiting=saved>=p.total&&confirmed<p.total;
   const state=p.status==='retry'?'paused':waiting?'waiting':p.status==='loading'||saved<p.total?'loading':'ready';
   const title=p.status==='retry'?'Сервер повторит расчёт':waiting?'Ожидается история площадок':saved<p.total?'Отчёт готовится на сервере':'Отчёт сохранён на сервере';
   const byMarket=(p.byMarket||[]).filter(row=>row[stats.kind]==null||row[stats.kind]<p.total);
