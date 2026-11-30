@@ -25,7 +25,7 @@ function fixture(saved={},loader=null){
  }};
  const ctx={window,Date:Clock,Intl,Map,Set,console,state,financialSales:()=>sales,groupMarketplaceOrders:rows=>rows,marketplaceLifecycleStage:()=>'',MILLIONER_API:'https://fixture.invalid',apiJson:async url=>{requests.push({orderHistoryUrl:url});return {ok:true,orders:state.kaspiOrderFeed.map((row,i)=>({...row,entryId:String(i),orderId:String(i)}))}},fmt:n=>String(n)+' ₸',localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{readyState:'loading',getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[],addEventListener(){}},setTimeout() {}};
  vm.createContext(ctx);
- vm.runInContext(source.replace(/\}\)\(\);\s*$/, "window.testApi={businessDayBounds,businessSelectedDayOffset,businessWeekBounds,businessSelectedWeekOffset,businessMonthBounds,businessSelectedMonthOffset,businessBuildModel,businessInstallDaySwipe,businessModels,businessPaintTabs,businessRememberModel,businessModelMeta,businessModelFromDays,businessDays,businessAwait,businessSyncMarket,businessLoadWeekOrderHistory,businessEnsureUi,businessMakeDay,businessLoadDayBase,businessStartAnnualWarm,businessOrderRepairAt,businessKaspiGap,setKaspiHistory:value=>{businessKaspiHistory=value}};})();"),ctx);
+ vm.runInContext(source.replace(/\}\)\(\);\s*$/, "window.testApi={businessComparison,businessDayBounds,businessSelectedDayOffset,businessWeekBounds,businessSelectedWeekOffset,businessMonthBounds,businessSelectedMonthOffset,businessBuildModel,businessInstallDaySwipe,businessModels,businessPaintTabs,businessRememberModel,businessModelMeta,businessModelFromDays,businessDays,businessAwait,businessSyncMarket,businessLoadWeekOrderHistory,businessEnsureUi,businessMakeDay,businessLoadDayBase,businessStartAnnualWarm,businessOrderRepairAt,businessKaspiGap,setKaspiHistory:value=>{businessKaspiHistory=value}};})();"),ctx);
  const chart=element('businessChart');window.testApi.businessInstallDaySwipe();
  const touch=(x,y,id=1)=>({clientX:x,clientY:y,identifier:id});
  function event(type,touches,changedTouches=[]){let prevented=false;chart.listeners.get(type)({touches,changedTouches,cancelable:true,preventDefault(){prevented=true}});return prevented}
@@ -421,4 +421,14 @@ test('an unavailable server preparation endpoint never falls back to browser com
  const f=sharedFixture();let reads=0;f.ctx.apiJson=async()=>assert.fail('no source history in server mode');f.window.loadBusinessMarketplaceDaily=async()=>assert.fail('no browser finance fallback');
  f.ctx.fetch=async url=>{reads++;if(url.includes('/business-dashboard-days?'))throw Error('offline');return{ok:true,json:async()=>({ok:true,serverManaged:true,version:'calendar-v2',sourceRevision:'a'.repeat(64),snapshot:null})}};
  await f.window.renderBusinessDashboard();assert.equal(f.loads,0);assert.ok(reads>0);
+});
+
+test('monthly comparison distinguishes a partial amount from a verified percent',()=>{
+ const {api}=fixture();
+ const partial=api.businessComparison(4811309,4218369,true).html;
+ assert.match(partial,/Разница по доступным данным/);
+ assert.match(partial,/592940 ₸/);
+ assert.doesNotMatch(partial,/%/);
+ assert.match(api.businessComparison(4811309,4218369).html,/\+14%/);
+ assert.equal(api.businessComparison(null,4218369,true).html,'');
 });
