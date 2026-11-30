@@ -674,7 +674,7 @@ function businessComparison(current,previous,incomplete=false){
  if(current===null||current===undefined||previous===null||previous===undefined||!Number.isFinite(Number(current))||!Number.isFinite(Number(previous)))return {html:''};
  const now=Number(current),prev=Number(previous),delta=now-prev,cls=Math.abs(delta)<.005?'flat':delta>0?'up':'down',sign=delta>0?'+':'',pct=prev!==0?delta/Math.abs(prev)*100:null,pctText=pct===null?'':(' · '+(pct>0?'+':'')+Math.round(pct)+'%');
  const label=incomplete?'Разница по доступным данным':'разница';
- return {html:'<span class="business-compare-label">'+label+'</span><span class="business-compare-delta '+(incomplete?'flat':cls)+'">'+(incomplete?'≈ ':'')+sign+businessMoney(delta)+(incomplete?'':pctText)+'</span>'};
+ return {html:'<span class="business-compare-label">'+label+'</span><span class="business-compare-delta '+cls+'">'+(incomplete?'≈ ':'')+sign+businessMoney(delta)+(incomplete?'':pctText)+'</span>'};
 }
 function businessPaint(model){
  if(!businessScopeMatches(model)||businessSnapshotKey(model)!==businessModelKey())return;
