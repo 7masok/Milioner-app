@@ -13,10 +13,11 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
   localStorage:{getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v)},sessionStorage:{getItem:()=>null},APP_FRESH_LOGIN_KEY:'fresh',
   document:{getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[]},
   state:{products:[{id:'main',wb:'MAIN',stock:6},{id:'inferno:child',wb3:'CHILD',stock:6,wbVariant:{nmId:'123',chrtId:456}}],settings:{},purchases:[],movements:[],wbOrderFeed:[]},
-  MILLIONER_API:'https://warehouse.test',selectedOrderMarket:'all',selectedWbAccount:'all',orderPage:1,productPage:1,productFboOnly:false,
+  MILLIONER_API:'https://warehouse.test',selectedOrderMarket:'all',selectedWbAccount:'all',orderPage:1,productPage:1,productFboOnly:false,productUnlinkedOnly:false,
   fetch:async(url,options)=>{requests.push({url,options});const data={ok:true,fetchedAt:1,sizes:{'123:456':{quantity:12}},items:{}};if(url.includes('/card-groups'))data.cards=photoCards?.[new URL(url).searchParams.get('market')]||[];return Response.json(data);},
   productCard:()=>'<div class="item row"><div class="grow"><div class="name">Товар</div></div></div>',
   esc:value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;'),
+  normalizeName:x=>String(x??'').trim().toLowerCase(),rememberProductUi(){},
   normalizeWarehouseSnapshot:s=>({...s}),renderMarketplaceOrders(){calls.renders++;},renderIntegrationStatus(){},renderProducts(){},renderPurchases(){},renderPurchasePlan(){},renderMovement(){},
   purchaseShipmentGroups:()=>[],purchaseRecommendations:()=>[],productForm:()=>'<h3>Добавить товар</h3>',validateProductMarketplaceSkus:()=>true,
   startAppRuntime(){},applyWarehouseSnapshot:s=>{ctx.state=s;},save(){throw Error('selection must not save warehouse');},
@@ -25,7 +26,9 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
   productAvailableStock:p=>p.stock-(p.reserved||0),purchaseInboundTimeline:id=>ctx.state.purchases.filter(p=>p.productId===id).map(row=>({row,qty:row.qty,status:row.status,days:1})),purchaseWorkflowStage:r=>r.workflowStageId,purchaseWarehouseQty:r=>r.qty,purchaseLastUnitCost:()=>100,
   alert:m=>{throw Error(m);},setTimeout,clearTimeout,setInterval:()=>1,
  };
- ctx.window=ctx;vm.createContext(ctx);vm.runInContext(code,ctx);
+ ctx.window=ctx;vm.createContext(ctx);
+ vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function refreshProductLinkControls(')),ctx);
+ vm.runInContext(code,ctx);
  return {ctx,elements,requests,calls,saved};
 }
 test('five independent store buttons toggle without a navigation, parent WB category or All button',()=>{
@@ -144,4 +147,12 @@ test('legacy manual empty cards and confirmed WB cards survive introduction of o
  for(const p of [manual,linked]){const before=JSON.stringify(p);assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),true);assert.equal(JSON.stringify(p),before);}
  const onlyWb=fixture(new Map([['sklad_stores_v2_products','["WB"]']]));assert.equal(onlyWb.ctx.productMatchesSelectedStores(linked,'products'),true);assert.equal(onlyWb.ctx.productMatchesSelectedStores(manual,'products'),false);
  for(const p of [{...linked,id:'recovered-wb1-123'}, {...manual,wbVariant:{nmId:'123'}}, {...linked,wbRelinkRequired:{oldSku:'old'}}, {...manual,warehouseAdded:false}, {...linked,wbIdentity:{nmId:'123',chrtId:456,vendorCode:'other'}}])assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),false);
+});
+
+test('unlinked-only mode includes owned cards with an obsolete SKU independently of enabled stores',()=>{
+ const {ctx}=fixture();
+ ctx.productUnlinkedOnly=true;
+ assert.equal(ctx.productMatchesSelectedStores({id:'owned',warehouseAdded:true,wbRelinkRequired:{oldSku:'old'}},'products'),true);
+ assert.equal(ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,wb:'new'},'products'),false);
+ ctx.toggleStoreSelection('products','Ozon');assert.equal(ctx.productUnlinkedOnly,false);
 });
