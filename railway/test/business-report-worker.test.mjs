@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {pool,withDatabaseReadClient} from '../src/db.js';
 import {createBusinessReportRuntime} from '../src/business-report-runtime.js';
-import {runBusinessReportWorker,businessOzonFeed} from '../src/business-report-worker.js';
-import {readBusinessPreparation,queueBusinessReports} from '../src/business-report-jobs.js';
+import {runBusinessReportWorker,businessOzonFeed,reportOrderForecast} from '../src/business-report-worker.js';
+import {readBusinessPreparation,queueBusinessReports,wakeBusinessReportRepairs} from '../src/business-report-jobs.js';
 import {sourceRevision,composeBusinessSelection} from '../src/business-dashboard-cache.js';
 const DAY=86400000,FROM=Date.parse('2026-07-01T00:00:00+05:00');
 const state=()=>({settings:{},products:[{id:'p',name:'Toy',kaspi:'s',wb:'s',wb2:'s',ozon:'s',cost:100}],sales:[],purchases:[],kaspiOrderFeed:[],kaspiAdExpenses:[]});
@@ -47,7 +47,7 @@ test('database read contexts are isolated between concurrent calculations',async
 });
 async function database(){
  const db=new PGlite();await db.exec(`CREATE TABLE warehouse_state(id int,revision bigint,payload text);INSERT INTO warehouse_state VALUES(1,1,'{}');
- CREATE TABLE marketplace_credentials(provider text,updated_at bigint);CREATE TABLE sync_runs(finished_at bigint,ok int);CREATE TABLE wb_finance_sync_runs(finished_at bigint,finance_ok int);CREATE TABLE wb_ad_costs(updated_at bigint);CREATE TABLE warehouse_sales(updated_at bigint);CREATE TABLE product_links(updated_at bigint);CREATE TABLE ozon_fbo_cache(updated_at bigint);CREATE TABLE wb_sales_live_state(last_success_at bigint);CREATE TABLE wb_order_history(updated_at bigint);CREATE TABLE kaspi_order_history(updated_at bigint);CREATE TABLE kaspi_order_history_state(payload jsonb);
+ CREATE TABLE marketplace_credentials(provider text,updated_at bigint);CREATE TABLE sync_runs(finished_at bigint,ok int);CREATE TABLE wb_finance_sync_runs(finished_at bigint,finance_ok int);CREATE TABLE wb_ad_costs(updated_at bigint);CREATE TABLE warehouse_sales(updated_at bigint);CREATE TABLE product_links(updated_at bigint);CREATE TABLE ozon_fbo_cache(updated_at bigint,payload jsonb);CREATE TABLE wb_sales_live_state(last_success_at bigint);CREATE TABLE wb_order_history(updated_at bigint);CREATE TABLE kaspi_order_history(updated_at bigint);CREATE TABLE kaspi_order_history_state(id int,payload jsonb);
  CREATE TABLE business_dashboard_cache(cache_key text primary key,version text,source_revision text,payload jsonb,generated_at bigint);
  CREATE TABLE business_report_jobs(job_key text primary key,market text,range_from bigint,range_to bigint,priority int default 0,next_at bigint default 0,started_at bigint default 0,completed_at bigint default 0,source_revision text default '',last_error text default '');`);
  await db.query('INSERT INTO business_report_jobs(job_key,market,range_from,range_to) VALUES($1,$2,$3,$4)',['job','Kaspi',FROM,FROM+DAY]);return db;
@@ -61,10 +61,50 @@ test('closed-browser worker saves a consistent result despite a concurrent input
   assert.equal(out.days,1);assert.equal(reads,1);assert.equal(released,true);
   const saved=(await db.query('SELECT * FROM business_dashboard_cache')).rows;assert.equal(saved.length,1);assert.equal(saved[0].payload.orders.amount,1000);assert.notEqual(saved[0].source_revision,await sourceRevision());
   const prepared=await readBusinessPreparation(pool,'Kaspi',{from:FROM,to:FROM+DAY});assert.equal(prepared.saved,1);assert.equal(prepared.orders,1);assert.equal(prepared.finance,1);assert.deepEqual(prepared.byMarket,[{market:'Kaspi',orders:1,finance:1}]);
-  const job=(await db.query('SELECT * FROM business_report_jobs')).rows[0];assert.equal(job.last_error,'');assert.equal(Number(job.next_at)-Number(job.completed_at),DAY);
+  const job=(await db.query('SELECT * FROM business_report_jobs')).rows[0];assert.equal(job.last_error,'');assert.equal(Number(job.next_at)-Number(job.completed_at),7*DAY);
   assert.ok(sql.every(q=>!/^(UPDATE|INSERT INTO|DELETE FROM) (warehouse_state|warehouse_products|warehouse_sales|warehouse_purchases|marketplace_order_lines|reservations)/.test(q)));
  }finally{pool.query=original;await db.close()}
 });
+test('saved archive is reused and source repairs wake only affected markets and dates',async()=>{
+ const db=await database(),original=pool.query,now=FROM+15*DAY,completed=now-DAY;
+ pool.query=(...args)=>db.query(...args);
+ const client={release(){},async query(q,args){if(q.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};if(q.includes('pg_advisory_unlock'))return {rows:[]};return db.query(q,args)}};
+ try{
+  const day={...await knownDay(),serverPrepared:true};
+  await db.query('INSERT INTO business_dashboard_cache VALUES($1,$2,$3,$4,$5)',['base:'+FROM+':Kaspi','calendar-v2','prior',JSON.stringify(day),completed]);
+  await db.query('UPDATE business_report_jobs SET started_at=$1,completed_at=$1',[completed]);
+  let calculations=0;
+  const run=()=>runBusinessReportWorker({clientPool:{connect:async()=>client},now,calculate:async()=>{calculations++;return [day]}});
+  await run();
+  assert.equal(calculations,0);
+  assert.equal(Number((await db.query("SELECT next_at FROM business_report_jobs WHERE job_key='job'")).rows[0].next_at),completed+7*DAY);
+  await db.query('INSERT INTO business_report_jobs(job_key,market,range_from,range_to,next_at) VALUES ($1,$2,$3,$4,$5),($6,$7,$8,$9,$5),($10,$11,$3,$4,$5)',
+   ['ozon','Ozon',FROM,FROM+DAY,now+DAY,'other','Kaspi',FROM+DAY,FROM+2*DAY,'wb','WB']);
+  await db.query('INSERT INTO kaspi_order_history_state(id,payload) VALUES (1,$1)',[JSON.stringify({repairRevisions:[{from:FROM,to:FROM+DAY,at:now-1000}]})]);
+  await db.query('INSERT INTO ozon_fbo_cache(updated_at,payload) VALUES ($1,$2)',[now,JSON.stringify({postings:{reconciliation:{repairedDays:{'2026-07-01':now-500}}}})]);
+  await wakeBusinessReportRepairs(db,now);
+  const {rows}=await db.query('SELECT job_key FROM business_report_jobs WHERE next_at<=$1 ORDER BY job_key',[now]);
+  assert.deepEqual(rows.map(row=>row.job_key),['job','ozon']);
+  await db.query("UPDATE business_report_jobs SET next_at=$1 WHERE job_key='ozon'",[now+DAY]);
+  await run();
+  assert.equal(calculations,1);
+  await wakeBusinessReportRepairs(db,now);
+  assert.equal((await db.query("SELECT priority FROM business_report_jobs WHERE job_key='job'")).rows[0].priority,0);
+ }finally{pool.query=original;await db.close()}
+});
+
+test('order forecasts share one result per short interval and refresh partial results sooner',async()=>{
+ let reads=0;
+ const runtime={forecast:async()=>{reads++;return Object.assign(new Map(),{incompleteSources:reads===2?['Ozon']:[]})}};
+ const first=await reportOrderForecast(runtime,FROM);
+ assert.equal(await reportOrderForecast(runtime,FROM+60_000),first);
+ const partial=await reportOrderForecast(runtime,FROM+15*60_000);
+ assert.deepEqual(partial.incompleteSources,['Ozon']);
+ assert.equal(await reportOrderForecast(runtime,FROM+16*60_000),partial);
+ assert.notEqual(await reportOrderForecast(runtime,FROM+17*60_000),partial);
+ assert.equal(reads,3);
+});
+
 test('failed persistence rolls back the whole batch, retains the prior report and leaves a retry on the server',async()=>{
  const db=await database(),original=pool.query;let fail=true;const prior=await knownDay();prior.orders.amount=77;
  await db.query('INSERT INTO business_dashboard_cache VALUES($1,$2,$3,$4,$5)',['base:'+FROM+':Kaspi','calendar-v2','prior',JSON.stringify(prior),1]);

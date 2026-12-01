@@ -2,22 +2,45 @@ import {pool,withDatabaseReadClient} from './db.js';
 import {config} from './config.js';
 import {readBusinessProgress} from './business-dashboard-progress.js';
 import {REPORT_HISTORY_FROM} from './report-history-range.js';
-import {ensureCache,sourceRevision,validBusinessDay,BUSINESS_CACHE_VERSION} from './business-dashboard-cache.js';
-import {ensureBusinessReportJobs,queueBusinessReports,REPORT_DAY,REPORT_MARKETS} from './business-report-jobs.js';
+import {ensureCache,sourceRevision,validBusinessDay,reusableBusinessSnapshot,BUSINESS_CACHE_VERSION} from './business-dashboard-cache.js';
+import {ensureBusinessReportJobs,queueBusinessReports,wakeBusinessReportRepairs,REPORT_DAY,REPORT_MARKETS} from './business-report-jobs.js';
 import {createBusinessReportRuntime} from './business-report-runtime.js';
 import {readBusinessReportApi} from './business-report-reader.js';
 import {hydrateWarehouseProducts} from './warehouse-products.js';
 import {hydrateWarehousePurchases} from './warehouse-purchases.js';
 import {hydrateWarehouseSales} from './warehouse-sales.js';
 import {hydrateKaspiAdExpenses} from './warehouse-kaspi-ads.js';
-const forecasts=new Map();
 const midnight=t=>Math.floor((t+18000000)/REPORT_DAY)*REPORT_DAY-18000000;
 const MINUTE=60000;
+const ARCHIVE_RECHECK=7*REPORT_DAY;
+let forecastCache;
+
+export async function reportOrderForecast(runtime,now){
+ const day=midnight(now);
+ if(forecastCache?.day===day&&forecastCache.at<=now&&now<forecastCache.nextAt)return forecastCache.value;
+ const value=await runtime.forecast();
+ forecastCache={day,at:now,value,nextAt:now+(value.incompleteSources?.length?2:15)*MINUTE};
+ return value;
+}
+
 function reportRefreshDelay(rangeEnd,at,partial){
  const today=midnight(at);
  if(rangeEnd>today)return 5*MINUTE;
  if(rangeEnd>today-7*REPORT_DAY)return (partial?60:30)*MINUTE;
- return partial?6*60*MINUTE:REPORT_DAY;
+ return partial?6*60*MINUTE:ARCHIVE_RECHECK;
+}
+
+async function deferPreparedArchive(client,job,now){
+ const from=Number(job.range_from),to=Number(job.range_to),completed=Number(job.completed_at);
+ if(Number(job.priority)>=3||job.last_error||!completed||to>midnight(now)-7*REPORT_DAY||completed+ARCHIVE_RECHECK<=now)return false;
+ const keys=[];
+ for(let day=from;day<to;day+=REPORT_DAY)keys.push('base:'+day+':'+job.market);
+ const {rows}=await client.query('SELECT payload,generated_at FROM business_dashboard_cache WHERE cache_key=ANY($1::text[]) AND version=$2',[keys,BUSINESS_CACHE_VERSION]);
+ if(rows.length!==keys.length||rows.some(row=>!row.payload?.serverPrepared||!validBusinessDay(row.payload)
+    ||!reusableBusinessSnapshot(row.payload,Number(row.generated_at),now)))return false;
+ const updated=await client.query('UPDATE business_report_jobs SET next_at=$2 WHERE job_key=$1 AND range_to=$3 AND priority<3',
+  [job.job_key,completed+ARCHIVE_RECHECK,to]);
+ return updated.rowCount===1;
 }
 export function businessOzonFeed(payload,products){
  const aliases=new Map();for(const p of products||[])for(const key of [p.ozon,...(Array.isArray(p.ozonAliases)?p.ozonAliases:[])].filter(Boolean)){const k=String(key),old=aliases.get(k);aliases.set(k,old===undefined?p.id:old===p.id?old:null)}
@@ -40,8 +63,8 @@ export async function calculateBusinessReportJob(job,{client,readApi=readBusines
  const orders=result.orders.filter(r=>Number(r.creationDate)>=from&&Number(r.creationDate)<to).map(r=>config.storeProfile==='WB3'?{...r,market:'WB',status:['RETURN','RETURNDEFECTIVE'].includes(String(r.status).toUpperCase())?'CANCELLED':r.status}:r);
  state.kaspiOrderFeed=orders.filter(r=>r.market==='Kaspi');state.wbOrderFeed=orders.filter(r=>r.market==='WB'||r.market==='WB2');
  const ozon=market==='Ozon'?await readApi('/api/ozon-fbo?compact=1'):{accounts:[]},feed=businessOzonFeed(ozon,state.products);
- const runtime=createBusinessReportRuntime({state,market,readApi,now,forecastMarkets:config.storeProfile==='WB3'?['WB']:REPORT_MARKETS}),key=revision?revision+':'+midnight(now):'uncached';
- let unitProfit=revision?forecasts.get(key):null;if(!unitProfit){unitProfit=await runtime.forecast();if(revision&&!unitProfit.incompleteSources?.length){forecasts.clear();forecasts.set(key,unitProfit)}}
+ const runtime=createBusinessReportRuntime({state,market,readApi,now,forecastMarkets:config.storeProfile==='WB3'?['WB']:REPORT_MARKETS});
+ const unitProfit=revision?await reportOrderForecast(runtime,now):await runtime.forecast();
  const days=await runtime.calculate({from,to,orders:[...orders,...feed],ozonFeed:feed,unitProfit});
  const isWb=market==='WB'||market==='WB2';
  const wbCoverage=isWb?(await readBusinessProgress(client,market,now,{from,to})).sources.find(s=>s.kind==='finance')?.coverage||[]:[];
@@ -78,13 +101,14 @@ export async function logWbBuyerTransitAudit(){
  }finally{client.release()}
 }
 
-let lastSeed=0,lastHistorySeed=0;
+let lastSeed=0,lastHistorySeed=0,lastRepairScan=0;
 export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob}={}){
  await ensureCache();await ensureBusinessReportJobs();
  const client=await clientPool.connect();let locked=false,job;
  try{
   locked=Boolean((await client.query('SELECT pg_try_advisory_lock(730150,1) AS locked')).rows[0]?.locked);if(!locked)return;
   job=(await client.query('SELECT * FROM business_report_jobs WHERE next_at<=$1 ORDER BY priority DESC,(started_at=0) DESC,started_at,range_to DESC LIMIT 1',[now])).rows[0];if(!job)return;
+  if(await deferPreparedArchive(client,job,now))return;
   await client.query('UPDATE business_report_jobs SET started_at=$2,next_at=$2::bigint+120000,last_error=\'\' WHERE job_key=$1',[job.job_key,now]);
   let days,revision;
   // The same database connection is inherited by existing report GET handlers.
@@ -134,6 +158,10 @@ export function startBusinessReportLoop(){
   if(lastHistorySeed!==today){
    for(const market of markets)await queueBusinessReports(market,REPORT_HISTORY_FROM,today+REPORT_DAY,{priority:0,now});
    lastHistorySeed=today;
+  }
+  if(config.storeProfile!=='WB3'&&now-lastRepairScan>=5*MINUTE){
+   lastRepairScan=now;
+   await wakeBusinessReportRepairs(pool,now).catch(error=>console.warn('BUSINESS_REPORT_REPAIR_SCAN',String(error.message).slice(0,200)));
   }
   await runBusinessReportWorker();
  }catch(error){console.warn('BUSINESS_REPORT_LOOP',String(error.message).slice(0,200))}finally{running=false}};

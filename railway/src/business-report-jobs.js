@@ -20,6 +20,28 @@ export async function queueBusinessReports(market,from,to,{client=pool,now=Date.
   }
  }
 }
+export async function wakeBusinessReportRepairs(client,now){
+ const [kaspi,ozon]=await Promise.all([
+  client.query("SELECT payload->'repairRevisions' AS repairs FROM kaspi_order_history_state WHERE id=1"),
+  client.query("SELECT payload->'postings'->'reconciliation' AS repairs FROM ozon_fbo_cache")
+ ]);
+ const changes=(kaspi.rows[0]?.repairs||[]).map(repair=>({...repair,market:'Kaspi'}));
+ for(const {repairs} of ozon.rows)for(const days of [repairs?.repairedDays,repairs?.recalculatedDays]){
+  for(const [day,at] of Object.entries(days||{})){
+   const from=Date.parse(day+'T00:00:00+05:00');
+   changes.push({market:'Ozon',from,to:from+REPORT_DAY,at});
+  }
+ }
+ const ranges=changes.map(r=>({...r,from:Number(r.from),to:Number(r.to),at:Number(r.at)}))
+  .filter(r=>r.from>0&&r.to>r.from&&r.at>0&&r.at<=now);
+ if(!ranges.length)return;
+ await client.query(`UPDATE business_report_jobs job SET next_at=LEAST(job.next_at,$2),priority=3
+  WHERE priority<3 AND EXISTS (
+   SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS repair(market text,"from" bigint,"to" bigint,at bigint)
+   WHERE job.market=repair.market AND job.range_from<repair."to" AND job.range_to>repair."from"
+     AND GREATEST(job.started_at,job.completed_at)<repair.at
+  )`,[JSON.stringify(ranges),now]);
+}
 export async function readBusinessPreparation(client,market,range){
  await ensureBusinessReportJobs();
  const markets=market==='all'?REPORT_MARKETS:[market],from=range.from,to=range.to;
