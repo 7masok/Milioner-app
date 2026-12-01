@@ -94,10 +94,10 @@
  };
  window.productMatchesSelectedStores=function(p,section){
   if(section==='products'&&!isWarehouseCatalogProduct(p))return false;
+  if(section==='products'&&activeProductUnlinkedOnly())return productLinkedMarkets(p).length===0;
   const ids=selectedStoreIds(section),child=String(p.id||'').startsWith('inferno:');
   if(!child&&defaults.every(m=>ids.includes(m)))return true;
   const rows=p.kind==='variant-group'?[p,...(state.products||[]).filter(row=>String(row.variantGroupId||'')===String(p.id))]:[p];
-  if(section==='products'&&!ids.length)return !rows.some(row=>Object.values(fields).some(field=>Boolean(row[field]||(row[field+'Aliases']||[]).length||row[field+'RelinkRequired']?.oldSku))||row.kind==='variant-group'&&row.variantMarket);
   return ids.some(m=>m==='WB3'?child:!child&&rows.some(row=>Boolean(row[fields[m]]||(row[fields[m]+'Aliases']||[]).length||row[fields[m]+'RelinkRequired']?.oldSku||row.kind==='variant-group'&&row.variantMarket===m)));
  };
  window.paintStoreSelection=function(section,box){
@@ -105,11 +105,19 @@
   const selected=new Set(selectedStoreIds(section));
   box.innerHTML=stores.map(m=>'<button type="button" class="market-tab '+(selected.has(m)?'active':'')+'" aria-pressed="'+selected.has(m)+'" data-store-select="'+m+'" '+(section==='home'?'data-market="'+m+'"':section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
  };
+ window.restoreProductStoreSelection=function(){
+  selection.set('products',new Set(defaults));
+  localStorage.setItem('sklad_stores_v2_products',JSON.stringify(defaults));
+ };
  window.toggleStoreSelection=function(section,market){
   if(!stores.includes(market))return;selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
   localStorage.setItem('sklad_stores_v2_'+section,JSON.stringify([...set]));
   if(section==='home'){selectedOrderMarket='all';selectedWbAccount='all';orderPage=1;renderMarketplaceOrders();}
-  if(section==='products'){if(!set.has('Ozon'))productFboOnly=false;productPage=1;renderProducts(false);}
+  if(section==='products'){
+   productUnlinkedOnly=false;
+   rememberProductUi({unlinkedOnly:false});
+   if(!set.has('Ozon'))productFboOnly=false;productPage=1;renderProducts(false);
+  }
   if(section==='reports'){window.renderSelectedStoreReports?.();}
   if(section==='purchases')renderPurchases();
   if(section==='movement')renderMovement();
