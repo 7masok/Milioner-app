@@ -15,7 +15,8 @@ export async function queueBusinessReports(market,from,to,{client=pool,now=Date.
   for(let start=first;start<to;start+=28*REPORT_DAY){const end=Math.min(to,start+28*REPORT_DAY);
    await client.query(`INSERT INTO business_report_jobs(job_key,market,range_from,range_to,priority,next_at) VALUES($1,$2,$3,$4,$5,$6)
     ON CONFLICT(job_key) DO UPDATE SET range_to=GREATEST(business_report_jobs.range_to,excluded.range_to),priority=GREATEST(business_report_jobs.priority,excluded.priority),
-    next_at=CASE WHEN business_report_jobs.completed_at<$6::bigint-60000 AND business_report_jobs.started_at<$6::bigint-60000 THEN LEAST(business_report_jobs.next_at,$6) ELSE business_report_jobs.next_at END`,[m+':'+start,m,start,end,priority,now]);
+    next_at=CASE WHEN excluded.range_to>business_report_jobs.range_to THEN LEAST(business_report_jobs.next_at,excluded.next_at) ELSE business_report_jobs.next_at END
+    WHERE excluded.range_to>business_report_jobs.range_to OR excluded.priority>business_report_jobs.priority`,[m+':'+start,m,start,end,priority,now]);
   }
  }
 }
