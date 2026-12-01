@@ -879,6 +879,15 @@
   function weeklyReportHtml() {
     const reports=Object.values(state.settings.kaspiWeeklyReports||{}).sort((a,b)=>b.week-a.week);
     if(!reports.length)return '<div class="empty">Первый недельный отчёт ещё готовится.</div>';
+    const savedWeeks=new Map();
+    for(const report of [...reports,...reports.map(report=>report.comparison)]){
+      if(!report?.from||report.missing?.length===7)continue;
+      if(dayStart(report.to)-dayStart(report.from)!==6*DAY||!Array.isArray(report.totals?.products))continue;
+      const existing=savedWeeks.get(report.from);
+      if(existing&&(!existing.preliminary||report.preliminary))continue;
+      savedWeeks.set(report.from,{preliminary:!!report.preliminary,
+        products:new Map(report.totals.products.map(row=>[String(row.productId),number(row.profit)]))});
+    }
     const money=x=>number(x)==null?'—':'≈ '+cash(x);
     const span=period=>period ? weekDate.formatRange(dayStart(period.from),dayStart(period.to)) : 'Прошлая неделя';
     const delta=(before,after)=>number(before)==null||number(after)==null?null:Math.round((after-before)*100)/100;
@@ -896,6 +905,10 @@
     const hasRateChange=bid=>bid.status==='applied'||!bid.status&&number(bid.before)!=null&&number(bid.before)!==number(bid.bid);
     return reports.map((report,index)=>{
       const totals=report.totals,comparison=report.comparison,old=comparison?.totals;
+      const from=dayStart(report.from);
+      const averageWeeks=Number.isFinite(from)
+        ? Array.from({length:4},(_,i)=>savedWeeks.get(iso(from-(i+1)*7*DAY)))
+        : [];
       const priceTest=report.priceTest,actions=report.actions||[],observed=report.observed||[];
       const skuToProduct=new Map();
       for(const item of state.products||[])for(const sku of kaspiSkus(item).map(sku=>String(sku||'').trim()).filter(Boolean)){
@@ -922,6 +935,12 @@
       const prev=span(comparison),next=span(report);
       const renderRow=row=>{
         const test=row.test,item=prod(row.id),name=item?.name||row.name||row.id;
+        const history=averageWeeks.map(week=>week?.products.get(row.id)).filter(profit=>profit!=null);
+        const average=history.length>=2?history.reduce((total,profit)=>total+profit,0)/history.length:null;
+        const averageLabel=history.length===4?'К средней за 4 недели':'К средней по '+history.length+' из 4 недель';
+        const averageLine=average!=null&&number(row.current?.profit)!=null
+          ? averageLabel+' · '+money(average)+' → '+money(row.current.profit)+' · '+difference(delta(average,row.current.profit))
+          : 'К средней за 4 недели · '+(average==null?'мало данных':'нет прибыли за неделю');
         const currentTest=test&&state.settings.kaspiPriceTests?.[row.id];
         const sameTest=currentTest?.startedAt===test?.startedAt?currentTest:null;
         const result=test?.decision||sameTest?.decision;
@@ -943,7 +962,8 @@
           :rate||'Решение по ставке не записано';
         return '<section class="kaw-weekly-item"><div class="kaw-weekly-title"><b>'+esc(name)+'</b>'
           +weeklyProductButton(row.id,'История',name)+'</div>'
-          +'<p>Прибыль '+money(row.old?.profit)+' → '+money(row.current?.profit)+' · '+difference(row.delta)+'</p>'
+          +'<p>'+averageLine+'</p>'
+          +'<p>К прошлой неделе · '+money(row.old?.profit)+' → '+money(row.current?.profit)+' · '+difference(row.delta)+'</p>'
           +'<p class="kaw-note">'+esc(decision)+'</p><details class="kaw-weekly-decision"><summary>Сравнить показатели и решения ▾</summary>'
           +table(withCpc(row.old),withCpc(row.current),prev,next,metrics.slice(1))
           +(during?'<div class="kaw-note"><b>Ставки в течение недели</b>'+during+'</div>':'')
