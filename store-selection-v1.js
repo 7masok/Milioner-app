@@ -94,10 +94,11 @@
  };
  window.productMatchesSelectedStores=function(p,section){
   if(section==='products'&&!isWarehouseCatalogProduct(p))return false;
-  if(section==='products'&&activeProductUnlinkedOnly())return productLinkedMarkets(p).length===0;
+  if(section==='products'&&productUnlinkedOnly)return productLinkedMarkets(p).length===0;
   const ids=selectedStoreIds(section),child=String(p.id||'').startsWith('inferno:');
   if(!child&&defaults.every(m=>ids.includes(m)))return true;
   const rows=p.kind==='variant-group'?[p,...(state.products||[]).filter(row=>String(row.variantGroupId||'')===String(p.id))]:[p];
+  if(section==='products'&&!ids.length)return !rows.some(row=>Object.values(fields).some(field=>Boolean(row[field]||(row[field+'Aliases']||[]).length||row[field+'RelinkRequired']?.oldSku))||row.kind==='variant-group'&&row.variantMarket);
   return ids.some(m=>m==='WB3'?child:!child&&rows.some(row=>Boolean(row[fields[m]]||(row[fields[m]+'Aliases']||[]).length||row[fields[m]+'RelinkRequired']?.oldSku||row.kind==='variant-group'&&row.variantMarket===m)));
  };
  window.paintStoreSelection=function(section,box){
