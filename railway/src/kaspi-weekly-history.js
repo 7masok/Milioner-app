@@ -30,6 +30,14 @@ export async function archiveKaspiPrices(client, changes, revision, at) {
   [PRICE_PREFIX+revision,JSON.stringify(changes),at]);
 }
 
+export async function readKaspiWeekPriceChanges(db,from,to) {
+  await ensureCache();
+  const {rows}=await db.query(`SELECT payload,generated_at FROM business_dashboard_cache
+    WHERE cache_key LIKE $1 AND generated_at >= $2 AND generated_at < $3 ORDER BY generated_at`,
+    [PRICE_PREFIX+'%',from,to]);
+  return rows.flatMap(row=>row.payload.map(change=>({...change,at:Number(row.generated_at)})));
+}
+
 export async function archiveKaspiWeeks(client, weeks) {
   if (!weeks.length) return;
   await client.query(`INSERT INTO business_dashboard_cache(cache_key,version,source_revision,payload,generated_at)
@@ -48,9 +56,12 @@ export function kaspiProductWeeks(reports, productId, activeTest) {
     const row = totals?.products?.find(matches);
     if (!row) return;
     const existing = weeks.get(report.from);
-    if (existing && (!primary || existing.primary)) return;
-    const {profit, qty, spend, views, clicks, orders, bids} = row;
-    weeks.set(report.from, {from:report.from,to:report.to,profit,qty,spend,views,clicks,orders,bids,
+    if (existing) {
+      const fromOrders=totals.basis==='orders', existingFromOrders=existing.basis==='orders';
+      if (fromOrders!==existingFromOrders ? existingFromOrders : !primary||existing.primary) return;
+    }
+    const {profit, qty, orderCount, spend, views, clicks, orders, bids} = row;
+    weeks.set(report.from, {from:report.from,to:report.to,basis:totals.basis,profit,qty,orderCount,spend,views,clicks,orders,bids,
       preliminary:!!preliminary,primary});
   }
   const prices = [];

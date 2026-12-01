@@ -163,11 +163,19 @@ test('weekly Kaspi server calculation reuses warehouse links and the bid and pri
  s.kaspiAdExpenses=[{id:'kaspi-auto-11-22-2026-07-01',fromDate:'2026-07-01',toDate:'2026-07-01',importedAt:1,
   lines:[{date:'2026-07-01',amount:20,sku:'s',productId:'p',views:600,clicks:35,orders:1,orderCodes:['a'],score:8,bid:24}]}];
  const runtime=createBusinessReportRuntime({state:s,market:'Kaspi',now:FROM+DAY,
-  readApi:async()=>({ok:true,orders:[completed],returns:[]})});
+  readApi:async path=>{
+   assert.match(path,/^\/api\/orders\?/);
+   return {ok:true,orders:[{...order,status:'APPROVED_BY_BANK'},{...order,orderId:'cancel',status:'CANCELLED'}],
+    historyCoverage:[{market:'Kaspi',from:FROM-31*DAY,to:FROM,liveTo:FROM+DAY}]};
+  }});
  const report=await runtime.kaspiAdvertising({from:'2026-07-01',to:'2026-07-01',confirmedDays:['2026-07-01'],bidChanges:[]});
  const [campaign]=report.campaigns;
  const [row]=campaign.products.values();
  assert.equal(row.productId,'p');
+ assert.equal(report.weeklyTotals.basis,'orders');
+ assert.equal(report.weeklyTotals.orderCount,1);
+ assert.equal(report.weeklyTotals.qty,2);
+ assert.ok(Math.abs(report.weeklyTotals.profit-510.114)<.0001);
  assert.equal(report.weeklyTotals.clicks,35);
  assert.equal(report.weeklyTotals.views,600);
  assert.equal(report.weeklyTotals.products[0].orders,1);
@@ -177,11 +185,30 @@ test('weekly Kaspi server calculation reuses warehouse links and the bid and pri
  assert.equal(report.metrics(row,campaign,{...observations,bid:36}).bidProposal.bid,33);
  assert.equal(report.metrics(row,campaign,{...observations,bid:4}).bidProposal.bid,3);
 
+ assert.equal(metrics.matchedOrders,1);
  assert.equal(metrics.cost,100);
  assert.equal(metrics.testPriceFloor,305);
  assert.equal(report.metrics(row,campaign,{bid:3,score:8,views:600,clicks:35,orders:1,spend:20}).bidProposal,null);
  row.lines[0].amount=row.spend=10000;
  assert.equal(report.metrics(row,campaign,{...observations,bid:36,spend:10000}).bidProposal.bid,33);
+});
+
+test('Kaspi price test decides from pending orders and excludes the price change day',async()=>{
+ const end=FROM+15*DAY;
+ const test={productId:'p',weekly:true,days:7,startedAt:FROM+7*DAY+9*3600000};
+ const runtime=createBusinessReportRuntime({state:state(),market:'Kaspi',now:end,readApi:async path=>{
+  assert.match(path,/^\/api\/orders\?/);
+  return {orders:[
+   {...order,orderId:'before',status:'APPROVED_BY_BANK',qty:1,totalPrice:500},
+   {...order,orderId:'switch',status:'APPROVED_BY_BANK',creationDate:FROM+7*DAY,totalPrice:10000},
+   {...order,orderId:'after',status:'ACCEPTED_BY_MERCHANT',creationDate:end-DAY,totalPrice:800},
+   {...order,orderId:'cancelled',status:'CANCELLED',creationDate:end-DAY,totalPrice:10000}
+  ],historyCoverage:[{market:'Kaspi',from:FROM,to:FROM+DAY,liveTo:end}]};
+ }});
+ const confirmedDays=Array.from({length:15},(_,i)=>'2026-07-'+String(i+1).padStart(2,'0')).filter(day=>day!=='2026-07-08');
+ const result=await runtime.kaspiAdvertising({from:'2026-07-01',to:'2026-07-15',confirmedDays,bidChanges:[],test});
+ assert.equal(result.basis,'orders');
+ assert.ok(result.before>0 && result.after>result.before && result.after<100);
 });
 
 test('a Kaspi gap only marks the affected day inside a calculated range',async()=>{

@@ -40,8 +40,12 @@
 
   function coverageIncludes(data, from, to) {
     const c = data?.historyCoverage?.find(row => row.market === 'Kaspi');
-    return !!c && Number(c.from) > 0 && c.from <= from && c.to >= to
+    return !!c && Number(c.from) > 0 && c.from <= from && Math.max(c.to||0,c.liveTo||0)>=to
       && ![...(c.gaps || []), ...(c.repairs || [])].some(g => g.from < to && g.to > from);
+  }
+
+  function cancelledAdOrder(row) {
+    return ['CANCELLED','CANCELLING','RETURNED','KASPI_DELIVERY_RETURN_REQUESTED'].includes(String(row.status).toUpperCase());
   }
 
   function experiment(t, snapshot, at) {
@@ -50,7 +54,7 @@
     const baselineEnd = baseline + end - t.startedAt;
     const before = new Set(), after = new Set();
     for (const row of snapshot?.orders || []) {
-      if (row.market !== 'Kaspi' || String(row.orderedProductId || row.productId || '') !== t.productId) continue;
+      if (row.market !== 'Kaspi' || cancelledAdOrder(row) || String(row.orderedProductId || row.productId || '') !== t.productId) continue;
       const when = Number(row.creationDate);
       const key = String(row.orderId || row.code || '');
       if (!key) continue;
@@ -162,32 +166,32 @@
     const codes = [...new Set(row.lines.flatMap(line => line.orderCodes || []))];
     if (!withRefs || !row.productId || !finance || codes.some(code => claims.get(code + '|' + row.productId) !== 1)) return out;
 
-    let margin = 0, buyouts = 0;
+    let margin = 0, matchedOrders = 0;
     for (const code of codes) {
-      if (finance.returned.has(code)) return out;
+      if (!finance.byCode.has(code)) return out;
       const order = finance.byCode.get(code);
-      if (!order) return out;
+      if (order===null) continue;
       const lines = order.lines.filter(line => String(line.productId) === row.productId);
       if (!lines.length || lines.some(line => line.unknownCost)) return out;
       margin += lines.reduce((total, line) => total + line.profit, 0);
-      buyouts++;
+      matchedOrders++;
     }
-    out.buyouts = buyouts;
+    out.matchedOrders = matchedOrders;
     out.profit = margin - row.spend;
-    if (buyouts > 0 && out.clicks > 0) out.maxCpc = Math.max(0, margin / out.clicks);
+    if (matchedOrders > 0 && out.clicks > 0) out.maxCpc = Math.max(0, margin / out.clicks);
     return out;
   }
 
   function productTotal(productId, totals) {
     if (!productId) return {profitReason:'Привяжи товар склада, чтобы увидеть его прибыль.'};
-    if (!totals) return {profitReason:'Финансовые данные Kaspi пока недоступны.'};
+    if (!totals) return {profitReason:'История заказов Kaspi пока недоступна.'};
     const row=totals.byProduct.get(String(productId));
-    if (row?.unknownCost) return {totalQty:number(row.qty),profitReason:'У части выкупов нет себестоимости. Проверь себестоимость проданных партий.'};
-    if (totals.historyIncomplete && !(number(row?.qty)>0)) return {profitReason:'История выкупов за этот период неполная.'};
-    if (!row) return totals.incomplete ? {profitReason:'Есть выкупы или рекламные расходы без привязки к товару.'} : {totalProfit:0,totalQty:0};
+    if (row?.unknownCost) return {totalQty:number(row.orderCount??row.qty),profitReason:'Для части заказов неизвестна себестоимость товара.'};
+    if (totals.historyIncomplete && !(number(row?.qty)>0)) return {profitReason:'История заказов за этот период неполная.'};
+    if (!row) return totals.incomplete ? {profitReason:'Есть заказы или рекламные расходы без привязки к товару.'} : {totalProfit:0,totalQty:0};
     const qty=number(row.qty), revenue=number(row.revenue), costs=number(row.cost), fees=number(row.fees);
     const delivery=number(row.delivery), ads=number(row.ads);
-    const result={totalProfit:number(row.profit),totalQty:qty,totalPreliminary:totals.incomplete,
+    const result={totalProfit:number(row.profit),totalQty:number(row.orderCount??qty),totalPreliminary:totals.incomplete,
       historyIncomplete:totals.historyIncomplete, ads};
     if (!(qty>0&&revenue>0&&costs>0&&fees>=delivery&&delivery>=0&&ads>=0)
       || fees===null || delivery===null || ads===null) return result;
@@ -217,12 +221,12 @@
     if (active(test, at)) return 'test';
     if (!item || !row.lines.length) return 'unknown';
     if (m.baseFloor != null && (m.beforeAds <= 0 || m.price > 0 && m.price <= m.baseFloor)) return 'margin';
-    if (m.clicks >= 30 && m.profit != null && m.profit < 0 && m.buyouts > 0) return 'lower';
+    if (m.clicks >= 30 && m.profit != null && m.profit < 0 && m.matchedOrders > 0) return 'lower';
     if (row.spend > 0 && m.orders === 0 && (m.clicks >= 30 || m.beforeAds > 0 && row.spend >= 3*m.beforeAds)) return 'lower';
     if (m.views >= 500 && m.clicks != null && m.clicks / m.views < 0.01) return 'card';
     if (!m.historyIncomplete && m.clicks >= 30 && m.orders > 0 && m.orders/m.clicks < .02 && lowScore(m) && m.adFloor != null && m.adFloor+1 < m.price) return 'price';
     if (m.totalProfit < 0 || row.spend > 0 && m.orders === 0) return 'watch';
-    if (!m.totalPreliminary && m.score >= 7 && m.buyouts >= 5 && m.profit > 0 && targetCpc(m) > m.bid
+    if (!m.totalPreliminary && m.score >= 7 && m.matchedOrders >= 5 && m.profit > 0 && targetCpc(m) > m.bid
       && m.bid >= minBid && m.averageBid > m.bid && m.views > 0 && m.views < 500 && productAvailableStock(item) > 0) return 'raise';
     return m.clicks >= 30 && m.profit != null && m.profit >= 0 ? 'keep' : 'unknown';
   }
@@ -253,9 +257,9 @@
       const spend=sum(lines,'amount'), clicks=sum(lines,'clicks'), views=sum(lines,'views');
       const metrics=spend==null ? {} : campaignMetrics({...row,lines,spend},finance,claims);
       return {bid,days:lines.length,spend,clicks,views,cpc:clicks>0 && spend!=null ? spend/clicks : null,
-        buyouts:metrics.buyouts,profitDay:metrics.profit==null ? null : metrics.profit/lines.length};
+        matchedOrders:metrics.matchedOrders,profitDay:metrics.profit==null ? null : metrics.profit/lines.length};
     });
-    const best=rows.filter(x=>x.days>=7 && x.buyouts>=5 && x.profitDay>0)
+    const best=rows.filter(x=>x.days>=7 && x.matchedOrders>=5 && x.profitDay>0)
       .sort((a,b)=>b.profitDay-a.profitDay || a.bid-b.bid)[0];
     return {rows,excluded,best,changes};
   }
@@ -267,7 +271,7 @@
       + (rows.length ? rows.sort((a,b)=>a.bid-b.bid).map(x=>'<div class="kaw-note"><b>'+cash(x.bid)
         + (x===best?' · лучшая по доступным данным':'')+'</b> · дней '+x.days
         +' · показы/день '+value(x.views==null?null:x.views/x.days)+' · клики/день '+value(x.clicks==null?null:x.clicks/x.days)
-        +' · расход '+cash(x.spend)+' · клик '+cash(x.cpc)+' · выкупы '+value(x.buyouts)+' · прибыль/день '+cash(x.profitDay)+'</div>').join('')
+        +' · расход '+cash(x.spend)+' · клик '+cash(x.cpc)+' · заказы '+value(x.matchedOrders)+' · прибыль/день '+cash(x.profitDay)+'</div>').join('')
         : '<div class="kaw-note">За этот период нет дневных отчётов с указанной ставкой.</div>')
       + (excluded?'<div class="kaw-note">Дней вне сравнения (тест цены, смена или неизвестная ставка): '+excluded+'.</div>':'')
       + changes.slice(-5).reverse().map(x=>'<div class="kaw-note">'+dateTime.format(x.at)+' · подтверждена ставка '+cash(x.bid)+'</div>').join('')
@@ -284,15 +288,15 @@
       const next=Math.max(minBid,Math.round((m.bid-3)*100)/100);
       const bid=scoreBelowTarget ? next : rollback>=minBid && rollback<m.bid && rollback<=Math.min(cap ?? 0,bidLimit())
         ? rollback : Math.min(next,bidLimit());
-      return {bid,text:(m.profit<0?'Убыток по рекламным выкупам.':'Оценка ниже 10.')+' Ставка '+cash(m.bid)+' → '+cash(bid)+'.'};
+      return {bid,text:(m.profit<0?'Расчётный убыток по рекламным заказам.':'Оценка ниже 10.')+' Ставка '+cash(m.bid)+' → '+cash(bid)+'.'};
     }
-    if (!(m.profit>0 && m.buyouts>=5 && m.score===10)) return null;
+    if (!(m.profit>0 && m.matchedOrders>=5 && m.score===10)) return null;
     const ceiling=Math.min(targetCpc(m) ?? 0, bidLimit());
     if (!(ceiling>=minBid)) return null;
     const tried30=m.bid>=30 || history.changes.some(x=>x.bid===30) || history.rows.some(x=>x.bid===30);
     let bid=Math.min(ceiling,tried30?m.bid+3:30);
     if (bid===m.bid || (tried30 && bid>m.bid && !(m.views>0 && m.views<500))) return null;
-    return {bid,text:'Оценка 10, рекламные выкупы в плюсе. Ставка '+cash(m.bid)+' → '+cash(bid)+'. Потолок '+cash(ceiling)+'.'};
+    return {bid,text:'Оценка 10, рекламные заказы в плюсе по расчёту. Ставка '+cash(m.bid)+' → '+cash(bid)+'. Потолок '+cash(ceiling)+'.'};
   }
 
   const css = document.createElement('style');
@@ -456,45 +460,26 @@
 
   function readAnalytics(from, to, list, at) {
     const activeOrRecent = Object.values(list).filter(t => t?.startedAt > 0 && at - t.startedAt < 90 * DAY);
-    const earliest = Math.min(dayStart(from), ...activeOrRecent.map(baselineStart));
-    const financeFrom = iso(earliest);
-    const key = JSON.stringify([from, to, earliest, Math.floor(at / 60000), linkVersion]);
+    const earliest = Math.min(dayStart(from), ...activeOrRecent.map(test=>dayStart(iso(baselineStart(test)))));
+    const key = JSON.stringify([from, to, earliest, Math.floor(at / 300000), linkVersion]);
     if (pending === key || data?.key === key) return;
     pending = key;
-    const query = new URLSearchParams({ market: 'Kaspi', after: Math.floor(earliest), before: Math.floor(at), limit: LIMIT, history: 1 });
-    const analytics = state.kaspiAdExpenses?.some(batch => batch.lines?.some(line => line.date >= from && line.date <= to && line.orderCodes?.length));
-    const totalRequest=typeof window.loadKaspiCampaignFinance==='function'
-      ? window.loadKaspiCampaignFinance({from,to}) : Promise.resolve(null);
-    const requests = [
-      activeOrRecent.length ? apiJson(MILLIONER_API + '/api/orders?' + query) : Promise.resolve(null),
-      (analytics || activeOrRecent.length) && typeof window.loadKaspiCampaignFinance === 'function'
-        ? window.loadKaspiCampaignFinance({from:financeFrom,to:iso(at)}) : Promise.resolve(null),
-      totalRequest,
-    ];
-    Promise.allSettled(requests).then(([orders, snapshot, productSnapshot]) => {
+    const end=activeOrRecent.length?at:dayStart(to)+DAY;
+    const query = new URLSearchParams({market:'Kaspi',after:Math.floor(earliest),before:Math.floor(end),limit:LIMIT,history:1,adOrderCoverage:1});
+    Promise.resolve().then(async()=>{
+      const orders=await apiJson(MILLIONER_API+'/api/orders?'+query);
+      const model=await window.kaspiAdOrderModel?.(orders,{from,to});
       if (pending !== key) return;
-      const snap = snapshot.status === 'fulfilled' ? snapshot.value : null;
-      let finance = null;
-      if (snap && !snap.historyIncomplete) {
-        try {
-          const byCode = new Map();
-          for (const order of snap.buyouts || []) {
-            for (const code of [order.code, order.id].filter(Boolean)) byCode.set(String(code), order);
-          }
-          const returned = new Set((snap.returns || []).flatMap(x => [x.code,x.id,x.orderCode,x.orderId].filter(Boolean)).map(String));
-          if (!(snap.returns || []).some(x => !x.code && !x.id && !x.orderCode && !x.orderId)) finance = {byCode,returned};
-        } catch {}
-      }
-      const summary=productSnapshot.status==='fulfilled'?productSnapshot.value:null;
-      const totals=summary && Array.isArray(summary.products)
-        ? {byProduct:new Map(summary.products.filter(row=>row.productId).map(row=>[String(row.productId),row])),
-          historyIncomplete:!!summary.historyIncomplete,
-          incomplete:!!(summary.historyIncomplete || summary.pendingOrders || summary.adsDateMissing || summary.returns?.length
-            || summary.products.some(row=>!row.productId && (Number(row.revenue)!==0 || Number(row.ads)>0)))} : null;
-      data = {key, from, to, orders:orders.status === 'fulfilled' ? orders.value : null, finance,totals};
-      failure = orders.status === 'rejected' || snapshot.status === 'rejected' || productSnapshot.status==='rejected';
-      pending = '';
-      draw(false);
+      const finance=model&&!model.historyIncomplete?{byCode:model.byCode}:null;
+      const totals=model&&{...model,byProduct:new Map(model.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
+      data={key,from,to,orders,finance,totals};
+      failure=false;
+    }).catch(()=>{
+      if(pending!==key)return;
+      data={key,from,to,orders:null,finance:null,totals:null};
+      failure=true;
+    }).finally(()=>{
+      if(pending===key){pending='';draw(false)}
     });
   }
 
@@ -505,38 +490,23 @@
   }
 
   function testProfit(t, at) {
-    if (!data?.finance || !data.orders || data.orders.orders.length >= LIMIT) return null;
-    const testStart = Math.ceil((t.startedAt + OFFSET) / DAY) * DAY - OFFSET;
-    const end = Math.min(dayStart(iso(at)), t.weekly && !t.stoppedAt ? testStart + t.days * DAY : dayStart(iso(testEnd(t))));
-    if (end <= testStart) return null;
-    const beforeStart = testStart - (t.startedAt - baselineStart(t));
-    const beforeEnd = beforeStart + end - testStart;
-    function profit(from, until) {
-      if (!coverageIncludes(data.orders, from, until)) return null;
-      for (let d=from; d<until; d+=DAY) if (!confirmedAdDays.has(iso(d))) return null;
-      const rows = data.orders.orders.filter(row => row.market==='Kaspi' && Number(row.creationDate)>=from
-        && Number(row.creationDate)<until && String(row.orderedProductId || row.productId || '')===t.productId);
-      const counted = new Set();
-      let margin = 0;
-      for (const row of rows) {
-        const code = String(row.code || row.orderId || '');
-        if (!code) return null;
-        if (counted.has(code)) continue;
-        counted.add(code);
-        if (['CANCELLED','RETURNED'].includes(String(row.status).toUpperCase())
-          || data.finance.returned.has(code) || data.finance.returned.has(String(row.orderId))) continue;
-        const buyout = data.finance.byCode.get(code) || data.finance.byCode.get(String(row.orderId));
-        const lines = buyout?.lines.filter(line=>String(line.productId)===t.productId);
-        if (!lines?.length || lines.some(line=>line.unknownCost)) return null;
-        margin += lines.reduce((total,line)=>total+line.profit,0);
-      }
-      const campaigns = campaignRows(state.kaspiAdExpenses || [], iso(from), iso(until - 1), kaspiAdsMatchProduct);
-      if (campaigns.some(c=>c.hasUnallocated || [...c.products.values()].some(x=>x.spend > 0 && !x.productId))) return null;
-      for (const c of campaigns) for (const row of c.products.values()) if (row.productId === t.productId) margin -= row.spend || 0;
-      return margin / ((until - from) / DAY);
+    const snapshot=data?.orders;
+    if (!snapshot?.orders || snapshot.orders.length>=LIMIT || typeof window.kaspiAdOrderModel!=='function') return null;
+    const testStart=Math.ceil((t.startedAt+OFFSET)/DAY)*DAY-OFFSET;
+    const end=Math.min(dayStart(iso(at)),t.weekly&&!t.stoppedAt?testStart+t.days*DAY:dayStart(iso(testEnd(t))));
+    if(end<=testStart)return null;
+    const beforeStart=dayStart(iso(baselineStart(t)));
+    function profit(from,until){
+      if(!coverageIncludes(snapshot,from,until))return null;
+      for(let d=from;d<until;d+=DAY)if(!confirmedAdDays.has(iso(d)))return null;
+      const model=window.kaspiAdOrderModel(snapshot,{from:iso(from),to:iso(until-DAY)});
+      if(!model||model.incomplete)return null;
+      const row=model.products.find(row=>String(row.productId)===String(t.productId));
+      if(row?.unknownCost)return null;
+      return (row?row.profit:0)/((until-from)/DAY);
     }
-    const before = profit(beforeStart,beforeEnd), after = profit(testStart,end);
-    return before == null || after == null ? null : {before,after};
+    const before=profit(beforeStart,beforeStart+end-testStart),after=profit(testStart,end);
+    return before==null||after==null?null:{before,after,basis:'orders'};
   }
 
   function linkCandidates(query) {
@@ -579,8 +549,8 @@
     if (!row.spend && m.clicks === 0) return 'За выбранный период у этой рекламы нет расхода и кликов. Минус в общей прибыли сам по себе не говорит, что нужно менять ставку.';
     if (m.orders == null) return 'В выгрузке за выбранный период нет полного числа рекламных заказов. После обновления статистики рекомендация пересчитается.';
     if (m.orders === 0) return 'Рекламных заказов пока нет. По текущему расходу и кликам ещё рано менять ставку или цену.';
-    if (m.profit == null) return 'Пока не удалось связать рекламные заказы с выкупами и их себестоимостью. Прибыль всех продаж товара не показывает, окупилась ли реклама.';
-    return 'Подтверждённых кликов и выкупов пока мало для рекомендации по цене или ставке.';
+    if (m.profit == null) return 'Пока не удалось связать рекламные заказы с товарами и их себестоимостью.';
+    return 'Подтверждённых кликов и заказов пока мало для рекомендации по цене или ставке.';
   }
 
   function weeklyProductButton(id, label='История по неделям', name='') {
@@ -593,11 +563,11 @@
     const metrics = [
       ['Расход', cash(row.lines.length ? row.spend : null)], ['Показы', metric('views')],
       ['Клики', metric('clicks')], ['Корзины', metric('carts')], ['Рекл. заказы', metric('orders')],
-      ['В выкупе', value(m.buyouts)], ['Цена клика', cash(m.cpc)], ['Окупается до', cash(m.maxCpc)], ['Оценка Kaspi', value(m.score)],
+      ['Заказы сверены', value(m.matchedOrders)], ['Цена клика', cash(m.cpc)], ['Окупается до', cash(m.maxCpc)], ['Оценка Kaspi', value(m.score)],
     ];
-    if (m.totalProfit != null) metrics.push(['Общая прибыль Kaspi','≈ '+cash(m.totalProfit)]);
-    if (m.totalQty != null) metrics.push(['Продано, шт.',value(m.totalQty)]);
-    if (m.profit != null) metrics.push(['От рекламных выкупов',cash(m.profit)]);
+    if (m.totalProfit != null) metrics.push(['Расчёт по всем заказам Kaspi','≈ '+cash(m.totalProfit)]);
+    if (m.totalQty != null) metrics.push(['Все заказы',value(m.totalQty)]);
+    if (m.profit != null) metrics.push(['Расчёт по рекламным заказам',cash(m.profit)]);
     if (m.bid != null) metrics.push(['Ставка', cash(m.bid)]);
     if (m.costUnit != null) metrics.push(['Себестоимость / шт.',cash(m.costUnit)],
       ['Комиссии и доставка / шт.',cash(m.feeUnit)],['Реклама / шт.',cash(m.adUnit)],
@@ -605,14 +575,14 @@
     const target=targetCpc(m);
     const reason = {
       lower: m.orders === 0
-        ? 'Расход уже есть, рекламных заказов — 0. Сначала снизь ставку или поставь товар на паузу. Окупаемую цену клика можно оценить после выкупов.'
-        : target==null ? 'Расход выше прибыли от рекламных выкупов. Снизь ставку небольшим шагом и сравни выкупы и расход.'
+        ? 'Расход уже есть, рекламных заказов — 0. Сначала снизь ставку или поставь товар на паузу. Для расчёта окупаемости нужны рекламные заказы.'
+        : target==null ? 'Расход выше расчётной маржи рекламных заказов. Снизь ставку небольшим шагом и сравни заказы и расход.'
         : target>=minBid ? (m.bid > target
-          ? 'Протестируй ставку до '+cash(target)+'. Сравни фактическую цену клика и число выкупов после изменения.'
-          : 'Текущая ставка уже в расчётном диапазоне. Проверь расход и выкупы за период после последнего изменения ставки.')
+          ? 'Протестируй ставку до '+cash(target)+'. Сравни фактическую цену клика и число заказов после изменения.'
+          : 'Текущая ставка уже в расчётном диапазоне. Проверь расход и заказы за период после последнего изменения ставки.')
         : 'Расчётный порог ниже минимальной ставки Kaspi. Рассмотри паузу и проверь маржу.',
-      raise: 'Можно протестировать ставку до '+cash(Math.min(Math.floor(m.bid*1.1*100)/100,target))+'. Следи за фактической ценой клика и выкупами.',
-      margin: 'Проверь себестоимость, доставку и цену. Маржа до рекламы исчерпана на выкупах или при текущей цене. Снижение цены усилит убыток.',
+      raise: 'Можно протестировать ставку до '+cash(Math.min(Math.floor(m.bid*1.1*100)/100,target))+'. Следи за фактической ценой клика и заказами.',
+      margin: 'Проверь себестоимость, доставку и цену. Маржа до рекламы исчерпана по заказам или при текущей цене. Снижение цены усилит убыток.',
       price: 'Сравни цену с конкурентами. Если она выше рынка, можно протестировать снижение с запасом выше расчётной цены без убытка.',
       card: 'Товар часто видят, но редко открывают. Начни с главного фото и цены в выдаче.',
       watch: insufficientAdvice(m,row),
@@ -634,8 +604,8 @@
     const testInfo = t
       ? '<div class="kaw-note"><b>'+ (running ? 'День '+experiment(t,data?.orders,at).day+'/'+t.days+' · Тест цены' : 'Тест завершён') + ' · '+ cash(t.before) + ' → ' + cash(t.after) + '</b> · ' + esc(experimentLabel(t, at))
         + ' · все заказы Kaspi, предварительно</div><div class="kaw-note">До: '+iso(baselineStart(t))+' — '+iso(baselineStart(t)+Math.max(0,Math.min(testEnd(t),at)-t.startedAt)-1)+' · После: '+iso(t.startedAt)+' — '+iso(Math.min(testEnd(t),at)-1)+'</div><div class="kaw-note">'+(outcome
-          ? 'Прибыль после рекламы в день · ≈ '+cash(outcome.before)+' → ≈ '+cash(outcome.after)+' (полные дни). Изменение: '+(outcome.after-outcome.before>0?'+':'')+cash(outcome.after-outcome.before)+'/день'
-          : 'Сравнение прибыли появится после сверки полных дней, расходов и выкупов.')+'</div>' : '';
+          ? 'Прогноз по заказам после рекламы в день · ≈ '+cash(outcome.before)+' → ≈ '+cash(outcome.after)+' (полные дни). Изменение: '+(outcome.after-outcome.before>0?'+':'')+cash(outcome.after-outcome.before)+'/день'
+          : 'Сравнение появится после сверки полных дней заказов и расходов.')+'</div>' : '';
     const priceMismatch=running && number(m.price)>0 && Math.abs(m.price-t.after)>.005
       ? '<div class="kaw-note" role="status">В прайсе склада '+cash(m.price)+', в тесте '+cash(t.after)+'. Проверь цену в Kaspi. Если она ещё не изменилась, заверши тест и начни заново после применения новой цены.</div>' : '';
     const change=priceChange(row.productId);
@@ -652,8 +622,8 @@
       +(!item?'<div class="kaw-note">Нет совпадения со складским товаром. Название в выгрузке · '+esc(row.sourceName || 'не указано')+'</div>':'') : '';
     return identity+linkEditor(row,item)+(row.lines.length ? '<div class="kaw-metrics">'+metrics.map(([label, x])=>'<span>'+label+' <b>'+x+'</b></span>').join('')
       + '</div>' : '')+(Object.keys(m.partial || {}).length ? '<div class="kaw-note">* Сумма по дням с доступными данными.</div>' : '')
-      +(m.totalPreliminary?'<div class="kaw-note">Прибыль предварительная: часть операций, выкупов или дней рекламы ещё не учтена.</div>':'')
-      +(m.historyIncomplete?'<div class="kaw-note">Прибыль учитывает только загруженные выкупы. История за период неполная.</div>':'')
+      +(m.totalPreliminary?'<div class="kaw-note">Прогноз предварительный: часть заказов или расходов ещё не учтена.</div>':'')
+      +(m.historyIncomplete?'<div class="kaw-note">В прогнозе только загруженные заказы. История за период неполная.</div>':'')
       +(m.costError?'<div class="kaw-note kaw-negative" role="status">'+missingTestCost+'</div>':'')
       +(m.profitReason?'<div class="kaw-note">'+esc(m.profitReason)+'</div>':'')
       +(reason?'<div class="kaw-note"><b>'+esc(actions[kind]||'')+'</b> '+esc(reason)+'</div>':'')
@@ -663,7 +633,7 @@
 
   function productCells(row, campaign, m, key) {
     const cell = (label, description, metric, partial = false) =>
-      '<span class="kaw-cell '+(label.startsWith('Прибыль')?tone(metric):'')+'" title="'+esc(description+' · '+value(metric)+(partial?' (доступные дни)':''))+'">'
+      '<span class="kaw-cell '+(label.startsWith('Прогноз')?tone(metric):'')+'" title="'+esc(description+' · '+value(metric)+(partial?' (доступные дни)':''))+'">'
       +'<small>'+label+'</small><b>'+compact(metric)+(partial?'*':'')+'</b></span>';
     const count = key => m[key] ?? m.partial?.[key];
     const native = campaign.latest && !active(tests()[row.productId],Date.now()) && /^([0-9]+):([0-9]+)$/.exec(campaign.key);
@@ -689,7 +659,7 @@
     return cell('Расход','Расход, ₸',row.spend)
       + cell('Клики','Клики',count('clicks'),m.clicks == null && count('clicks') != null)
       + cell('Заказы','Рекламные заказы',count('orders'),m.orders == null && count('orders') != null)
-      + bid+price+cell('Прибыль ≈',m.totalProfit == null ? (m.profitReason || 'Финансовые данные загружаются') : 'Общая прибыль товара в Kaspi за период после всех расходов и всей рекламы, по расчётным тарифам',m.totalProfit,!!m.totalPreliminary);
+      + bid+price+cell('Прогноз ≈',m.totalProfit == null ? (m.profitReason || 'Заказы загружаются') : 'Прогноз по заказам товара в Kaspi за период после всех расходов и всей рекламы, по расчётным тарифам',m.totalProfit,!!m.totalPreliminary);
   }
 
   function renderProduct(row, campaign, m, kind, t, at) {
@@ -840,7 +810,7 @@
       if (decision?.at>0) onDate(decision.at).events.push({at:decision.at,html:'Итог теста · '
         +(decision.inconclusive?'данных для вывода недостаточно':decision.applied?'в прайсе '+cash(decision.winner):'цена изменена вручную')
         +(number(decision.before)!=null&&number(decision.after)!=null
-          ? ' · прибыль/день '+profit(decision.before)+' → '+profit(decision.after):'')});
+          ? (decision.basis==='orders'?' · прогноз/день ':' · сохранённый итог/день ')+profit(decision.before)+' → '+profit(decision.after):'')});
       if (test.stoppedAt>0 && !decision) onDate(test.stoppedAt).events.push({at:test.stoppedAt,html:'Тест цены остановлен'});
     }
     for (let i=0;i<result.prices.length;i++) {
@@ -858,14 +828,16 @@
     if (!rows.length) return heading+'<div class="kaw-note">По товару пока нет сохранённой истории.</div>';
     const body=rows.map(week=>{
       const stats=week.stats, previous=periods.get(iso(dayStart(week.from)-7*DAY))?.stats;
-      const difference=number(stats?.profit)!=null && number(previous?.profit)!=null ? stats.profit-previous.profit : null;
+      const currentProfit=stats?.basis==='orders'?stats.profit:null;
+      const priorProfit=previous?.basis==='orders'?previous.profit:null;
+      const difference=number(currentProfit)!=null && number(priorProfit)!=null ? currentProfit-priorProfit : null;
       const cpc=number(stats?.spend)!=null && stats?.clicks>0 ? cash(stats.spend/stats.clicks) : '—';
       const events=week.events.sort((a,b)=>a.at-b.at).map(event=>'<div class="kaw-note">'+dateTime.format(event.at)
         +' · '+event.html+'</div>').join('');
       return '<section class="kaw-week-card"><h4>'+esc(week.from+' – '+week.to)+'</h4>'
-        +(stats?'<div><b>Прибыль '+profit(stats.profit)+'</b>'
+        +(stats?'<div><b>Прогноз по заказам '+profit(currentProfit)+'</b>'
           +(difference!=null?' · '+(difference>0?'+':'')+cash(difference)+' к предыдущей неделе':'')+'</div>'
-          +'<div class="kaw-note">Расход '+cash(stats.spend)+' · выкупы '+value(stats.qty)
+          +'<div class="kaw-note">Расход '+cash(stats.spend)+' · заказы '+value(stats.orderCount)
           +' · клики '+value(stats.clicks)+' · рекл. заказы '+value(stats.orders)+' · цена клика '+cpc+'</div>'
           +(stats.bids?.length?'<div class="kaw-note">Ставки по выгрузкам · '+stats.bids.map(cash).join(', ')+'</div>':'')
           +(stats.preliminary?'<div class="kaw-note">Данные предварительные</div>':'')
@@ -881,7 +853,7 @@
     if(!reports.length)return '<div class="empty">Первый недельный отчёт ещё готовится.</div>';
     const savedWeeks=new Map();
     for(const report of [...reports,...reports.map(report=>report.comparison)]){
-      if(!report?.from||report.missing?.length===7)continue;
+      if(!report?.from||report.totals?.basis!=='orders'||report.missing?.length===7)continue;
       if(dayStart(report.to)-dayStart(report.from)!==6*DAY||!Array.isArray(report.totals?.products))continue;
       const existing=savedWeeks.get(report.from);
       if(existing&&(!existing.preliminary||report.preliminary))continue;
@@ -897,18 +869,24 @@
       +'<th scope="col">'+esc(prev)+'</th><th scope="col">'+esc(next)+'</th></tr></thead><tbody>'
       +metrics.map(([key,label,display=value])=>'<tr><th scope="row">'+label+'</th><td>'+display(before?.[key])
         +'</td><td>'+display(after?.[key])+'</td></tr>').join('')+'</tbody></table>';
-    const metrics=[['profit','Прибыль после рекламы',money],['qty','Выкупы'],['spend','Расход на рекламу',cash],
+    const metrics=[['profit','Прогноз после рекламы',money],['orderCount','Все заказы'],['spend','Расход на рекламу',cash],
       ['views','Показы'],['clicks','Клики'],['orders','Рекл. заказы'],['cpc','Цена клика',cash]];
     function withCpc(row) {
       return {...row,cpc:number(row?.spend)!=null&&row?.clicks>0?row.spend/row.clicks:null};
     }
     const hasRateChange=bid=>bid.status==='applied'||!bid.status&&number(bid.before)!=null&&number(bid.before)!==number(bid.bid);
     return reports.map((report,index)=>{
-      const totals=report.totals,comparison=report.comparison,old=comparison?.totals;
+      const forOrders=totals=>totals?.basis==='orders'?totals:totals&&{...totals,profit:null,
+        products:totals.products?.map(row=>({...row,profit:null}))};
+      const totals=forOrders(report.totals),comparison=report.comparison,old=forOrders(comparison?.totals);
       const from=dayStart(report.from);
       const averageWeeks=Number.isFinite(from)
         ? Array.from({length:4},(_,i)=>savedWeeks.get(iso(from-(i+1)*7*DAY)))
         : [];
+      for(const week of totals?.averageHistory||[]){
+        const index=Math.round((from-dayStart(week.from))/(7*DAY))-1;
+        if(index>=0&&index<4&&!averageWeeks[index])averageWeeks[index]={products:new Map(week.products)};
+      }
       const priceTest=report.priceTest,actions=report.actions||[],observed=report.observed||[];
       const skuToProduct=new Map();
       for(const item of state.products||[])for(const sku of kaspiSkus(item).map(sku=>String(sku||'').trim()).filter(Boolean)){
@@ -916,7 +894,7 @@
       }
       const statuses={running:'Ставки проверяются',waiting:'Ждём данные для решения',missed:'Понедельничная проверка пропущена'};
       const reasons={connection:'Требуется подключить Kaspi Маркетинг.',coverage:'Подтверждены '+(7-(report.missing?.length||0))+' из 7 дней.',
-        finance:'Финансовые данные сверяются.',retry:'Часть ставок ждёт ответа Kaspi.'};
+        finance:'Заказы и рекламные расходы сверяются.',retry:'Часть ставок ждёт ответа Kaspi.'};
       const products=new Map();
       function productRow(id,name){
         if(!id)return null;
@@ -930,17 +908,46 @@
       for(const bid of [...actions,...observed])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.bids.push(bid);
       for(const bid of report.weekBidChanges||[])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.during.push(bid);
       if(priceTest)productRow(priceTest.productId,priceTest.name).test=priceTest;
+      const periodEvents=new Map();
+      function record(id,at,key,label) {
+        if(!id||!(at>=from&&at<from+7*DAY))return;
+        const row=productRow(id,prod(String(id))?.name);
+        const entries=periodEvents.get(row.id)||new Map();
+        entries.set(key,{at,label});
+        periodEvents.set(row.id,entries);
+      }
+      function recordBid(bid) {
+        if(bid.status&&bid.status!=='applied'||number(bid.before)==null||number(bid.bid)==null||bid.before===bid.bid)return;
+        const id=bid.productId||skuToProduct.get(String(bid.sku));
+        if(!(bid.at>0))return;
+        const key=JSON.stringify([bid.at,bid.campaignId||bid.campaign,bid.sku,bid.before,bid.bid]);
+        record(id,bid.at,key,'Ставка '+cash(bid.before)+' → '+cash(bid.bid));
+      }
+      const previousReport=reports.find(other=>other.to===iso(from-DAY));
+      for(const bid of [...(previousReport?.actions||[]),...(previousReport?.observed||[]),...(report.weekBidChanges||[])])recordBid(bid);
+      for(const test of [previousReport?.priceTest,...Object.values(state.settings.kaspiPriceTests||{}).filter(test=>test.automatic)]){
+        if(test?.startedAt)record(test.productId,test.startedAt,'price-'+test.startedAt,'Цена в прайсе '+cash(test.before)+' → '+cash(test.after));
+      }
+      for(const change of report.weekPriceChanges||[]){
+        if(!(change.before>0&&change.price>0&&change.price!==change.before))continue;
+        const duplicates=[...(periodEvents.get(String(change.productId))?.values()||[])].some(event=>
+          Math.abs(event.at-change.at)<60000&&event.label==='Цена в прайсе '+cash(change.before)+' → '+cash(change.price));
+        if(!duplicates)record(change.productId,change.at,'price-'+change.at,'Цена в прайсе '+cash(change.before)+' → '+cash(change.price));
+      }
       const rows=[...products.values()].map(row=>({...row,delta:delta(row.old?.profit,row.current?.profit)}));
       rows.sort((a,b)=>Math.abs(b.delta||0)-Math.abs(a.delta||0));
       const prev=span(comparison),next=span(report);
-      const renderRow=row=>{
-        const test=row.test,item=prod(row.id),name=item?.name||row.name||row.id;
+      function averageComparison(row){
         const history=averageWeeks.map(week=>week?.products.get(row.id)).filter(profit=>profit!=null);
         const average=history.length>=2?history.reduce((total,profit)=>total+profit,0)/history.length:null;
         const averageLabel=history.length===4?'К средней за 4 недели':'К средней по '+history.length+' из 4 недель';
-        const averageLine=average!=null&&number(row.current?.profit)!=null
+        return average!=null&&number(row.current?.profit)!=null
           ? averageLabel+' · '+money(average)+' → '+money(row.current.profit)+' · '+difference(delta(average,row.current.profit))
           : 'К средней за 4 недели · '+(average==null?'мало данных':'нет прибыли за неделю');
+      }
+      const renderRow=row=>{
+        const test=row.test,item=prod(row.id),name=item?.name||row.name||row.id;
+        const averageLine=averageComparison(row);
         const currentTest=test&&state.settings.kaspiPriceTests?.[row.id];
         const sameTest=currentTest?.startedAt===test?.startedAt?currentTest:null;
         const result=test?.decision||sameTest?.decision;
@@ -970,10 +977,32 @@
           +'<div class="kaw-note"><b>После недели</b>'+bids+(rate?'<p>'+esc(rate)+'</p>':'')
           +(price?'<p>'+esc(price)+'</p>':'<p>Тест цены по этому товару не записан.</p>')+'</div></details></section>';
       };
+      const outcomes=rows.filter(row=>periodEvents.has(row.id));
+      const outcomeCards=outcomes.map(row=>{
+        const events=[...periodEvents.get(row.id).values()].sort((a,b)=>a.at-b.at);
+        const ordersDelta=delta(row.old?.orderCount,row.current?.orderCount);
+        const trend=(n,up,down,same)=>n>0?up:n<0?down:same;
+        const headline=ordersDelta!=null&&row.delta!=null
+          ? 'Заказов '+trend(ordersDelta,'больше','меньше','столько же')+', прибыль '+trend(row.delta,'выросла','снизилась','та же')
+          : 'Для сравнения пока мало данных';
+        return '<section class="kaw-weekly-item"><div class="kaw-weekly-title"><b>'+esc(prod(row.id)?.name||row.name||row.id)+'</b>'
+          +weeklyProductButton(row.id,'История',row.name)+'</div>'
+          +events.map(event=>'<p>'+esc(dateTime.format(event.at)+' · '+event.label)+'</p>').join('')
+          +'<p><b>'+esc(headline)+'</b></p>'
+          +'<p>Заказы за неделю '+value(row.old?.orderCount)+' → '+value(row.current?.orderCount)+'</p>'
+          +'<p>Прибыль по заказам '+money(row.old?.profit)+' → '+money(row.current?.profit)+' · '+difference(row.delta)+'</p>'
+          +'<p>'+averageComparison(row)+'</p>'
+          +'<p class="kaw-note">'+esc(row.test?'Следующий шаг · начат тест цены':row.bids.some(b=>b.status==='applied')?
+            'Следующий шаг · Kaspi подтвердил ставку '+row.bids.filter(b=>b.status==='applied').map(b=>cash(b.bid)).join(', '):
+            'Следующее изменение пока не подтверждено')+'</p></section>';
+      }).join('');
+      const outcomeSection='<details class="kaw-weekly-decision"'+(outcomes.length?' open':'')+'><summary><b>Что изменили за неделю · '
+        +outcomes.length+'</b></summary>'+(outcomes.length?'<p class="kaw-note">Заказы и расчётная прибыль за две календарные недели целиком.</p>'+outcomeCards:
+          '<p class="kaw-note">За эту неделю нет записей с подтверждённым изменением ставки или цены.</p>')+'</details>';
       const sections={
         all:['Все товары',rows],
-        lower:['Прибыль упала',rows.filter(row=>row.delta<0)],
-        higher:['Прибыль выросла',rows.filter(row=>row.delta>0)],
+        lower:['Прогноз ниже',rows.filter(row=>row.delta<0)],
+        higher:['Прогноз выше',rows.filter(row=>row.delta>0)],
         loss:['В минусе',rows.filter(row=>row.current?.profit<0)],
         actions:['Решения',rows.filter(row=>row.test||row.bids.some(bid=>bid.status||hasRateChange(bid)))],
         unknown:['Без сравнения',rows.filter(row=>row.delta==null)]
@@ -985,16 +1014,19 @@
       const unresolved=observed.filter(bid=>!rows.some(row=>row.bids.includes(bid)));
       const extra=unresolved.length?'<details class="kaw-bid-history"><summary>Ставки без привязки · '+unresolved.length+'</summary>'
         +unresolved.map(bid=>'<p class="kaw-note">'+esc(bid.name||bid.sku)+' · '+esc(weeklyRateText(bid))+'</p>').join('')+'</details>':'';
-      const summary=totals?'<p><b>Прибыль к прошлой неделе</b> · '+difference(delta(old?.profit,totals.profit))+'</p>'
+      const summary=totals?'<p><b>Прогноз к прошлой неделе</b> · '+difference(delta(old?.profit,totals.profit))+'</p>'
         +table(withCpc(old),withCpc(totals),prev,next,metrics):'';
       const applied=actions.filter(bid=>bid.status==='applied').length;
+      const awaiting=index===0&&(applied||priceTest)?'<p class="kaw-note">Изменения после '+esc(weekDate.format(dayStart(report.to)))
+        +' · недельный результат в отчёте за '+esc(span({from:iso(from+7*DAY),to:iso(from+13*DAY)}))+'.</p>':'';
       return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'
         +esc(next+' '+String(report.to).slice(0,4))+'</b><span class="kaw-caret">▾</span></summary><div class="kaw-weekly-body">'
-        +summary+(report.preliminary||comparison?.preliminary?'<p class="kaw-note">Итоги предварительные</p>':'')
+        +outcomeSection+summary+(report.totals&&report.totals.basis!=='orders'?'<p class="kaw-note">За эту неделю прогноз по заказам ещё не рассчитан.</p>':'')
+        +(report.preliminary||comparison?.preliminary?'<p class="kaw-note">Итоги предварительные</p>':'')
         +(statuses[report.status]||reasons[report.reason]?'<p class="kaw-note">'+[statuses[report.status],reasons[report.reason]].filter(Boolean).map(esc).join(' · ')+'</p>':'')
         +(actions.length?'<p class="kaw-note">После недели Kaspi подтвердил ставки · '+applied+' из '+actions.length+'</p>':'')
         +(priceTest?'<p class="kaw-note"><b>После недели запущен тест цены</b> · '+esc(prod(priceTest.productId)?.name||priceTest.name)
-          +' · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</p>':'')+grouped+extra+'</div></details>';
+          +' · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</p>':'')+awaiting+grouped+extra+'</div></details>';
     }).join('');
   }
 
@@ -1024,7 +1056,7 @@
           if (current) {
             if (number(current.orders)!==null && current.orders!==m.orders || number(current.spend)!==null && Math.abs(current.spend-row.spend)>.01) {
               delete m.profit;
-              delete m.buyouts;
+              delete m.matchedOrders;
               delete m.maxCpc;
             }
             if (m.maxCpc!=null && number(current.clicks)!=null && current.clicks!==m.clicks) delete m.maxCpc;
@@ -1116,7 +1148,7 @@
       const spend = group.reduce((a,{campaign})=>a+campaign.spend,0);
       const profit = group.length ? totalProducts(group.flatMap(entry=>entry.products)) : null;
       const heading = '<div class="kaw-overview"><span>'+from.slice(5).split('-').reverse().join('.')+' – '+to.slice(5).split('-').reverse().join('.')+'</span>'
-        + '<b>Расход '+cash(group.length?spend:null)+'</b>'+(profit == null?'':'<span>Прибыль товаров ≈ '+cash(profit)+'</span>')+'</div>'
+        + '<b>Расход '+cash(group.length?spend:null)+'</b>'+(profit == null?'':'<span>Прогноз по заказам ≈ '+cash(profit)+'</span>')+'</div>'
         + (failure?'<div class="kaw-note" role="status">Не удалось обновить часть статистики.</div>':'');
       const needle=search.trim().toLowerCase();
       const content = group.map(({campaign,products}) => {
@@ -1146,9 +1178,9 @@
         +(stats.some(record=>record?.pending)?'<div class="kaw-note" role="status">Обновляю заказы и ставки Kaspi…</div>':'')
         +(stats.some(record=>record?.error)?'<div class="kaw-note" role="status">Заказы и ставки не обновлены. '+esc(stats.find(record=>record?.error).error)+'</div>':'')
         +(priceError?'<div class="kaw-note" role="status">'+esc(priceError)+'</div>':'')
-        +'<div class="kaw-note">Прибыль ≈ — общая по товару в Kaspi за выбранный период, после всей его рекламы. Комиссии и часть доставки расчётные. В разных кампаниях прибыль одного товара повторяется.</div>'
-        +(totals?.incomplete?'<div class="kaw-note">Есть нераспределённые операции: прибыль предварительная, они не разнесены по товарам.</div>':'')
-        +(pending?'<div class="kaw-note" role="status">Загружаю общую прибыль Kaspi…</div>':profitMissing ? '<div class="kaw-note">Причина отсутствия прибыли указана внутри строки товара.</div>' : '')
+        +'<div class="kaw-note">Прогноз при выполнении открытых заказов. Считается по дате заказа за вычетом себестоимости, комиссий, доставки и рекламы. В разных кампаниях прогноз одного товара повторяется.</div>'
+        +(totals?.incomplete?'<div class="kaw-note">История, состав заказов или привязка расходов неполные. Прогноз предварительный.</div>':'')
+        +(pending?'<div class="kaw-note" role="status">Загружаю заказы Kaspi…</div>':profitMissing ? '<div class="kaw-note">Причина отсутствия прибыли указана внутри строки товара.</div>' : '')
         +(content || empty(message));
     };
     const scroll = [...panel.querySelectorAll('.kaw-toolbar')].slice(0,2).map(x=>x.scrollLeft);

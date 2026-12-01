@@ -1,6 +1,6 @@
 import {pool, transaction, withDatabaseReadClient} from './db.js';
 import {ensureCache} from './business-dashboard-cache.js';
-import {archiveKaspiWeeks} from './kaspi-weekly-history.js';
+import {archiveKaspiWeeks, readKaspiWeekPriceChanges} from './kaspi-weekly-history.js';
 import {config} from './config.js';
 import {loadBusinessReportState} from './business-report-worker.js';
 import {createBusinessReportRuntime} from './business-report-runtime.js';
@@ -62,10 +62,13 @@ async function finishTests(settings, connection, now) {
   for (const test of Object.values(settings.kaspiPriceTests || {})) {
     if (!test.automatic || test.stoppedAt || test.decision || now < endOfTest(test)) continue;
     const end = endOfTest(test);
-    const from = iso(end - 14 * DAY), to = iso(end - DAY);
+    const from = iso(midnight(test.startedAt)-test.days*DAY), to = iso(end - DAY);
+    const days=new Set(connection.confirmedDays);
+    const baseline=midnight(test.startedAt)-test.days*DAY;
+    const testStart=end-test.days*DAY;
     const downloaded = (await kaspiStockFeedStatus()).lastFetchedAt >= test.startedAt;
     const outcome = downloaded && connection.accountId === test.accountId
-      && confirmed(new Set(connection.confirmedDays), end-14*DAY, end)
+      && confirmed(days,baseline,baseline+test.days*DAY) && confirmed(days,testStart,end)
       ? await calculate(now,{from,to,...connection,test}) : null;
     if (!outcome && test.restoredAt && now < end + 7 * DAY) continue;
     await warehouseEdit(async (latest,client) => {
@@ -139,15 +142,16 @@ function observedBids(report, connection, from, until) {
   });
 }
 
-async function addComparison(period, now, connection, current) {
+async function addComparison(period, now, connection, current, savedReport) {
   const from=iso(period.week-14*DAY), to=iso(period.week-8*DAY);
   const baseline=await calculate(now,{from,to,...connection});
   const days=new Set(connection.confirmedDays);
   const hasCoverage=confirmed(days,period.week-14*DAY,period.week-7*DAY);
-  const {rows}=await listKaspiPrices();
-  const prices=Object.fromEntries(rows.map(row=>[row.productId,row.price]));
+  const priceSnapshot=savedReport?.prices?{}:{
+    prices:Object.fromEntries((await listKaspiPrices()).rows.map(row=>[row.productId,row.price])),pricesCapturedAt:now
+  };
   await saveReport(period,{comparison:{from,to,totals:baseline.weeklyTotals,
-    preliminary:baseline.incomplete||!hasCoverage},prices,pricesCapturedAt:now,
+    preliminary:baseline.incomplete||!hasCoverage},...priceSnapshot,
     ...(current?{observed:observedBids(current,connection,period.week,period.week+DAY)}:{})});
 }
 
@@ -159,7 +163,18 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   if (connection.connected && !connection.reconnect) await finishTests(settings, connection, now);
   const monday=midnight(now)===week;
   const oldRun=settings.kaspiWeeklyRun?.week===week && settings.kaspiWeeklyRun.completed;
+  if (['done','legacy','missed'].includes(previous?.status) && previous.totals && previous.totals.basis!=='orders') {
+    const current=await calculate(now,{from,to,...connection});
+    await addComparison(period,now,connection,null,previous);
+    await saveReport(period,{totals:current.weeklyTotals,preliminary:current.incomplete
+      ||!confirmed(new Set(connection.confirmedDays),week-7*DAY,week)});
+    return;
+  }
   // A report can catch up after an outage. The existing Monday-only action schedule stays in force.
+  if(previous?.totals&&!Array.isArray(previous.weekPriceChanges)){
+    const weekPriceChanges=await readKaspiWeekPriceChanges(client,week-7*DAY,week);
+    await saveReport(period,{weekPriceChanges});
+  }
   if (previous?.status==='done' && !oldRun) {
     await warehouseEdit(latest => {
       if (latest.kaspiWeeklyRun?.week!==week) return false;

@@ -127,12 +127,10 @@ test('column buttons sort cached metrics both ways with unknown profit after sig
   ])],{},[],{},{
     kaspiAdsMatchProduct:line=>({id:line.sku,name:line.name}),
     prod:id=>({id,name:id,kaspi:id,cost:120}),
-    window:{loadKaspiCampaignFinance:async()=>{
+    window:{kaspiAdOrderModel:async()=>{
       financeReads++;
-      return {buyouts:[
-        {code:'111',lines:[{productId:'A',profit:300}]},
-        {code:'222',lines:[{productId:'B',profit:0}]},
-      ],returns:[],products:[{productId:'A',profit:100,qty:2},{productId:'B',profit:-100,qty:1},{productId:'C',profit:500,qty:2,unknownCost:true},{productId:'D',profit:0,qty:0}]};
+      return {byCode:new Map([['111',{code:'111',lines:[{productId:'A',profit:300}]}],
+        ['222',{code:'222',lines:[{productId:'B',profit:0}]}]]),products:[{productId:'A',profit:100,qty:2},{productId:'B',profit:-100,qty:1},{productId:'C',profit:500,qty:2,unknownCost:true},{productId:'D',profit:0,qty:0}]};
     }},
   });
   await new Promise(resolve=>setImmediate(resolve));
@@ -151,7 +149,7 @@ test('column buttons sort cached metrics both ways with unknown profit after sig
   assert.deepEqual(names(),['Alpha','Delta','Beta','Gamma']);
   panel.click({kaSort:'profit'});
   assert.deepEqual(names(),['Beta','Delta','Alpha','Gamma']);
-  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прибыль ≈<\/small><b>—<\/b>/);
+  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прогноз ≈<\/small><b>—<\/b>/);
   assert.equal(financeReads,1);
 });
 
@@ -228,37 +226,37 @@ test('total profit uses the selected report period without advertising order IDs
   const panel=mount([
     batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,orders:3}]),
     batch(20,1,[{date:'2026-11-17',sku:'A',amount:60,orders:1}]),
-  ],{},[],{},{window:{loadKaspiCampaignFinance:async range=>{
+  ],{},[],{},{window:{kaspiAdOrderModel:async (orders,range)=>{
     calls.push(range);
-    return {products:[{productId:'p',profit:450,qty:7}],returns:[],buyouts:[]};
+    return {products:[{productId:'p',profit:450,qty:7}],byCode:new Map()};
   }}});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls.length,1);
   assert.equal(calls[0].from,'2026-10-19');assert.equal(calls[0].to,'2026-11-17');
-  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прибыль ≈<\/small><b>450<\/b>/);
-  assert.match(panel.expand({kaCampaign:'42:20'}),/<small>Прибыль ≈<\/small><b>450<\/b>/);
-  assert.match(panel.innerHTML,/Прибыль товаров ≈ 450/);
-  assert.doesNotMatch(panel.innerHTML,/Прибыль товаров ≈ 900|номера рекламных заказов/);
+  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прогноз ≈<\/small><b>450<\/b>/);
+  assert.match(panel.expand({kaCampaign:'42:20'}),/<small>Прогноз ≈<\/small><b>450<\/b>/);
+  assert.match(panel.innerHTML,/Прогноз по заказам ≈ 450/);
+  assert.doesNotMatch(panel.innerHTML,/Прогноз по заказам ≈ 900|номера рекламных заказов/);
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
-  assert.match(body,/Общая прибыль Kaspi/);
+  assert.match(body,/Расчёт по всем заказам Kaspi/);
   assert.doesNotMatch(body,/Окупается до <b>(?!—)/);
   panel.click({kaDays:'7'});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls[1].from,'2026-11-11');assert.equal(calls[1].to,'2026-11-17');
 });
 
-test('incomplete financial history stays unknown and unallocated operations mark product profit preliminary',async()=>{
+test('incomplete order history stays unknown and unallocated operations mark product profit preliminary',async()=>{
   for(const snapshot of [
     {historyIncomplete:true,products:[],returns:[]},
-    {products:[{productId:'p',profit:-40,qty:0}],returns:[{code:'unallocated'}]},
+    {products:[{productId:'p',profit:-40,qty:0}],incomplete:true},
     {products:[{productId:'p',profit:200,qty:2,unknownCost:true}],returns:[]},
   ]){
     const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,orders:0}])],{},[],{},
-      {window:{loadKaspiCampaignFinance:async()=>snapshot}});
+      {window:{kaspiAdOrderModel:async()=>snapshot}});
     await new Promise(resolve=>setImmediate(resolve));
     const html=panel.expand({kaCampaign:'42:19'});
-    if(snapshot.returns.length){assert.match(html,/<small>Прибыль ≈<\/small><b>-40\*<\/b>/);assert.match(panel.innerHTML,/прибыль предварительная/)}
-    else assert.match(html,/<small>Прибыль ≈<\/small><b>—<\/b>/);
+    if(snapshot.incomplete){assert.match(html,/<small>Прогноз ≈<\/small><b>-40\*<\/b>/);assert.match(panel.innerHTML,/Прогноз предварительный/)}
+    else assert.match(html,/<small>Прогноз ≈<\/small><b>—<\/b>/);
   }
 });
 
@@ -358,7 +356,7 @@ test('expensive zero-order ads recommend a bid change before a price cut and sho
   const item={...product,kaspiPrice:990};
   const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:678.63,clicks:22,orders:0,score:5.05}])],{},[],{},{
     prod:id=>id==='p'?item:null,
-    window:{loadKaspiCampaignFinance:async()=>({returns:[],products:[
+    window:{kaspiAdOrderModel:async()=>({returns:[],products:[
       {productId:'p',qty:1,revenue:990,cost:600,fees:246.78,delivery:92.45,ads:678.63,profit:-535.41},
     ]})},
   });
@@ -374,10 +372,10 @@ test('expensive zero-order ads recommend a bid change before a price cut and sho
   assert.doesNotMatch(body,/можно протестировать снижение/);
 });
 
-test('positive recorded buyouts can show provisional profit while missing costs stay explicitly unknown',async()=>{
+test('positive submitted orders can show provisional profit while missing costs stay explicitly unknown',async()=>{
   for(const unknownCost of [false,true]){
     const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,orders:1}])],{},[],{},{
-      window:{loadKaspiCampaignFinance:async()=>({historyIncomplete:true,returns:[],products:[
+      window:{kaspiAdOrderModel:async()=>({historyIncomplete:true,incomplete:true,products:[
         {productId:'p',qty:2,profit:200,unknownCost},
       ]})},
     });
@@ -385,11 +383,11 @@ test('positive recorded buyouts can show provisional profit while missing costs 
     const rows=panel.expand({kaCampaign:'42:19'});
     const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
     if(unknownCost){
-      assert.match(rows,/<small>Прибыль ≈<\/small><b>—<\/b>/);
-      assert.match(body,/нет себестоимости/);
+      assert.match(rows,/<small>Прогноз ≈<\/small><b>—<\/b>/);
+      assert.match(body,/неизвестна себестоимость/);
     }else{
-      assert.match(rows,/<small>Прибыль ≈<\/small><b>200\*<\/b>/);
-      assert.match(body,/только загруженные выкупы/);
+      assert.match(rows,/<small>Прогноз ≈<\/small><b>200\*<\/b>/);
+      assert.match(body,/только загруженные заказы/);
     }
   }
 });
@@ -399,7 +397,7 @@ test('a negative product without ad spend keeps its name visible and explains th
     {date:'2026-11-16',sku:'A',amount:0,clicks:0,orders:0},
     {date:'2026-11-17',sku:'B',amount:40,clicks:2,orders:0},
   ])],{},[],{},{
-    window:{loadKaspiCampaignFinance:async()=>({returns:[],products:[{productId:'p',qty:1,profit:-20}]})},
+    window:{kaspiAdOrderModel:async()=>({returns:[],products:[{productId:'p',qty:1,profit:-20}]})},
   });
   await new Promise(resolve=>setImmediate(resolve));
   const rows=panel.expand({kaCampaign:'42:19'});
@@ -428,7 +426,7 @@ test('weekly price uses half the unit cost with a 100 ₸ minimum and rejects a 
       FormData:class {constructor(form){this.values=form.values}get(key){return this.values[key]}},
       window:{
         kaspiAdvertisingPrices:{load:async()=>({rows:[]}),save:async()=>{writes++;}},
-        loadKaspiCampaignFinance:async()=>({returns:[],products:[
+        kaspiAdOrderModel:async()=>({returns:[],products:[
           {productId:'p',qty:2,revenue:2000,cost:200,fees:400,delivery:200,ads:70,profit:1330},
         ]}),
       },
@@ -465,7 +463,7 @@ test('missing warehouse cost lights up just the name, explains the block and pre
     FormData:class {constructor(form){this.values=form.values}get(key){return this.values[key]}},
     window:{
       kaspiAdvertisingPrices:{load:async()=>({rows:[]}),save:async()=>{writes++;}},
-      loadKaspiCampaignFinance:async()=>({returns:[],products:[
+      kaspiAdOrderModel:async()=>({returns:[],products:[
         {productId:'p',qty:2,revenue:2000,cost:240,fees:400,delivery:200,ads:70,profit:1290},
       ]}),
     },
@@ -530,8 +528,8 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
  const panel=mount([],{},[],{},{
   state:{kaspiAdExpenses:[],products:[product],settings:{kaspiWeeklyReports:{1:{
     week:1,from:'2026-11-23',to:'2026-11-29',status:'done',
-    comparison:{from:'2026-11-16',to:'2026-11-22',totals:{qty:3,profit:650,products:[{productId:'p',profit:100}]}},
-    totals:{qty:5,spend:400,profit:850,products:[{productId:'p',profit:300}]},
+    comparison:{from:'2026-11-16',to:'2026-11-22',totals:{basis:'orders',orderCount:3,profit:650,products:[{productId:'p',profit:100}]}},
+    totals:{basis:'orders',orderCount:5,spend:400,profit:850,products:[{productId:'p',profit:300}]},
     actions:[{productId:'p',before:36,bid:33,status:'applied'},{productId:'p',before:30,bid:27,status:'skipped'}],
     observed:[{productId:'p',before:null,bid:14}]
   }}}}
@@ -539,8 +537,8 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
  assert.match(panel.innerHTML,/Отчёт недели/);
  panel.click({kaMode:'weekly'});
  assert.match(panel.innerHTML,/23–29\s*нояб\.\s*2026/);
- assert.match(panel.innerHTML,/Выкупы<\/th><td>3<\/td><td>5/);
- assert.match(panel.innerHTML,/Прибыль выросла · 1/);
+ assert.match(panel.innerHTML,/Все заказы<\/th><td>3<\/td><td>5/);
+ assert.match(panel.innerHTML,/Прогноз выше · 1/);
  assert.match(panel.innerHTML,/100 ₸ → ≈ 300 ₸ · <b class="kaw-positive">\+200 ₸/);
  assert.match(panel.innerHTML,/Kaspi подтвердил ставки · 1 из 2/);
  assert.match(panel.innerHTML,/36 ₸ → 33 ₸ · Kaspi подтвердил/);
@@ -551,7 +549,7 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
 
 test('weekly profit shows four-week average and previous week without counting gaps or duplicate snapshots',()=>{
  const week=(index,from,to,profit,extra={})=>({week:index,from,to,
-   totals:{products:[{productId:'p',profit}]},...extra});
+   totals:{basis:'orders',products:[{productId:'p',profit}]},...extra});
  const previous=week(4,'2026-11-16','2026-11-22',800);
  const reports={
   5:week(5,'2026-11-23','2026-11-29',200,{comparison:previous}),
@@ -583,8 +581,8 @@ test('opens one product and shows dated actions with the following week result',
   adsApi:async url=>{
    if (url.endsWith('/identities')) return {items:[]};
    assert.equal(url,'/api/kaspi-weekly-history?productId=p');
-   return {weeks:[{from:'2026-11-23',to:'2026-11-29',profit:300,qty:3,clicks:20,spend:100},
-    {from:'2026-11-16',to:'2026-11-22',profit:100,qty:1,clicks:10,spend:120}],
+   return {weeks:[{from:'2026-11-23',to:'2026-11-29',basis:'orders',profit:300,orderCount:3,clicks:20,spend:100},
+    {from:'2026-11-16',to:'2026-11-22',basis:'orders',profit:100,orderCount:1,clicks:10,spend:120}],
     bids:[{at:firstWeek,before:18,bid:15}],priceChanges:[{at:firstWeek+day,before:900,price:650}],
     prices:[],tests:[]};
   },
@@ -596,11 +594,31 @@ test('opens one product and shows dated actions with the following week result',
  assert.match(panel.innerHTML,/Загружаю историю/);
  await new Promise(resolve=>setImmediate(resolve));
  const result=panel.innerHTML;
- assert.match(result,/Прибыль ≈ 300 ₸<\/b> · \+200 ₸ к предыдущей неделе/);
+ assert.match(result,/Прогноз по заказам ≈ 300 ₸<\/b> · \+200 ₸ к предыдущей неделе/);
  assert.match(result,/цена клика 5 ₸/);
  const earlier=result.slice(result.indexOf('2026-11-16 – 2026-11-22'));
  assert.match(earlier,/Ставка 18 ₸ → 15 ₸ · Kaspi подтвердил/);
  assert.match(earlier,/Цена в прайсе 900 ₸ → 650 ₸/);
  panel.click({kaWeeklyBack:'1'});
  assert.match(panel.innerHTML,/Все товары/);
+});
+
+test('weekly outcomes use dated confirmed changes and order forecasts from the corresponding week',()=>{
+ const monday=Date.parse('2026-11-23T00:00:00+05:00');
+ const stats=(orderCount,profit)=>({basis:'orders',products:[{productId:'p',profit,orderCount}]});
+ const rate={at:monday,before:18,bid:15,productId:'p',sku:'A',campaignId:'1'};
+ const previous={week:monday,from:'2026-11-16',to:'2026-11-22',totals:stats(12,200),
+   actions:[{...rate,status:'applied'},{...rate,bid:10,status:'skipped'}]};
+ const report={week:monday+7*day,from:'2026-11-23',to:'2026-11-29',comparison:previous,totals:stats(9,300),
+   weekBidChanges:[rate,{...rate,before:null,bid:14}],weekPriceChanges:[{productId:'p',at:monday+day,before:700,price:770}],
+   priceTest:{productId:'p',before:770,after:690,startedAt:monday+7*day}};
+ const panel=mount([],{},[],{},{state:{kaspiAdExpenses:[],products:[product],settings:{kaspiWeeklyReports:{a:previous,b:report}}}});
+ panel.click({kaMode:'weekly'});
+ const section=panel.innerHTML.split('Что изменили за неделю · 1')[1].split('</details>')[0];
+ assert.equal(section.split('Ставка 18 ₸ → 15 ₸').length,2);
+ assert.match(section,/Цена в прайсе 700 ₸ → 770 ₸/);
+ assert.match(section,/Заказы за неделю 12 → 9/);
+ assert.match(section,/Прибыль по заказам ≈ 200 ₸ → ≈ 300 ₸ · <b class="kaw-positive">\+100 ₸/);
+ assert.doesNotMatch(section,/10 ₸|14 ₸|690 ₸/);
+ assert.match(section,/Следующий шаг · начат тест цены/);
 });
