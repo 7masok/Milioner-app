@@ -12,6 +12,13 @@ import {hydrateWarehouseSales} from './warehouse-sales.js';
 import {hydrateKaspiAdExpenses} from './warehouse-kaspi-ads.js';
 const forecasts=new Map();
 const midnight=t=>Math.floor((t+18000000)/REPORT_DAY)*REPORT_DAY-18000000;
+const MINUTE=60000;
+function reportRefreshDelay(rangeEnd,at,partial){
+ const today=midnight(at);
+ if(rangeEnd>today)return 5*MINUTE;
+ if(rangeEnd>today-7*REPORT_DAY)return (partial?60:30)*MINUTE;
+ return partial?6*60*MINUTE:REPORT_DAY;
+}
 export function businessOzonFeed(payload,products){
  const aliases=new Map();for(const p of products||[])for(const key of [p.ozon,...(Array.isArray(p.ozonAliases)?p.ozonAliases:[])].filter(Boolean)){const k=String(key),old=aliases.get(k);aliases.set(k,old===undefined?p.id:old===p.id?old:null)}
  const out=[];for(const a of payload.accounts||[])for(const posting of a.postings?.rows||[])for(const [i,p]of(posting.products||[]).entries()){
@@ -71,7 +78,7 @@ export async function logWbBuyerTransitAudit(){
  }finally{client.release()}
 }
 
-let lastSeed=0;
+let lastSeed=0,lastHistorySeed=0;
 export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob}={}){
  await ensureCache();await ensureBusinessReportJobs();
  const client=await clientPool.connect();let locked=false,job;
@@ -90,18 +97,22 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
   const at=Date.now(),rows=days.map(day=>({key:'base:'+day.bounds.start+':'+job.market,payload:day}));
   await client.query('BEGIN');
   try{
-   // Persist the revision actually read, even if newer inputs have arrived. The
-   // result remains explicitly stale and is retried automatically, never lost.
+   // Save the revision read by the calculation. Other marketplaces can advance
+   // that global revision independently, so it must not reset the report timer.
    await client.query(`INSERT INTO business_dashboard_cache(cache_key,version,source_revision,payload,generated_at)
     SELECT x->>'key',$2,$3,x->'payload',$4 FROM jsonb_array_elements($1::jsonb) x
     ON CONFLICT(cache_key) DO UPDATE SET version=excluded.version,source_revision=excluded.source_revision,payload=excluded.payload,generated_at=excluded.generated_at WHERE business_dashboard_cache.generated_at<=excluded.generated_at`,[JSON.stringify(rows),BUSINESS_CACHE_VERSION,revision,at]);
-   const current=await withDatabaseReadClient(client,sourceRevision),partial=days.some(d=>d.ordersPartialMarkets?.length||d.summary?.missingMarkets?.length||d.pending);
-   await client.query('UPDATE business_report_jobs SET completed_at=$2,next_at=$3,source_revision=$4,last_error=\'\',priority=CASE WHEN range_to-range_from<=172800000 AND range_to>$5 THEN 2 ELSE 0 END WHERE job_key=$1',[job.job_key,at,at+(current!==revision?15000:partial?300000:Number(job.range_to)>midnight(at)?60000:900000),revision,midnight(at)-REPORT_DAY]);
+   const rangeEnd=Number(job.range_to);
+   const partial=days.some(d=>d.ordersPartialMarkets?.length||d.summary?.missingMarkets?.length||d.summary?.partialOzonHistory||d.pending);
+   await client.query(`UPDATE business_report_jobs SET completed_at=$2,
+    next_at=CASE WHEN range_to>$6 THEN $2::bigint ELSE $3::bigint END,source_revision=$4,last_error='',
+    priority=CASE WHEN range_to-range_from<=172800000 AND range_to>$5 THEN 2 ELSE 0 END WHERE job_key=$1`,
+    [job.job_key,at,at+reportRefreshDelay(rangeEnd,at,partial),revision,midnight(at)-REPORT_DAY,rangeEnd]);
    await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error}
   const financeReady=days.filter(d=>!d.pending&&!d.summary?.missingMarkets?.length&&!d.summary?.partialOzonHistory).length;
   console.info('BUSINESS_REPORT_PREPARED',JSON.stringify({market:job.market,from:Number(job.range_from),to:Number(job.range_to),days:days.length,financeReady,at}));return{market:job.market,days:days.length,at};
- }catch(error){if(job)await client.query('UPDATE business_report_jobs SET last_error=$2,next_at=$3 WHERE job_key=$1',[job.job_key,String(error.message||'Расчёт временно недоступен').slice(0,200),Date.now()+60000]);console.warn('BUSINESS_REPORT_RETRY',JSON.stringify({market:job?.market,error:String(error.message).slice(0,200)}));return{error:String(error.message)}}
+ }catch(error){if(job)await client.query('UPDATE business_report_jobs SET last_error=$2,next_at=$3 WHERE job_key=$1',[job.job_key,String(error.message||'Расчёт временно недоступен').slice(0,200),Date.now()+5*MINUTE]);console.warn('BUSINESS_REPORT_RETRY',JSON.stringify({market:job?.market,error:String(error.message).slice(0,200)}));return{error:String(error.message)}}
  finally{if(locked)await client.query('SELECT pg_advisory_unlock(730150,1)').catch(()=>{});client.release()}
 }
 let timer,running=false,warmed=false,coverageRefreshQueued=false;
@@ -118,7 +129,12 @@ export function startBusinessReportLoop(){
     await queueBusinessReports(market,Math.max(REPORT_HISTORY_FROM,from),midnight(now)+REPORT_DAY,{priority:1,now});
    coverageRefreshQueued=true;
   }
-  if(now-lastSeed>15*60000){lastSeed=now;for(const market of config.storeProfile==='WB3'?['WB']:REPORT_MARKETS){await queueBusinessReports(market,midnight(now)-REPORT_DAY,midnight(now)+REPORT_DAY,{priority:2});await queueBusinessReports(market,REPORT_HISTORY_FROM,midnight(now)+REPORT_DAY,{priority:0})}}
+  const today=midnight(now),markets=config.storeProfile==='WB3'?['WB']:REPORT_MARKETS;
+  if(now-lastSeed>15*MINUTE){lastSeed=now;for(const market of markets)await queueBusinessReports(market,today-REPORT_DAY,today+REPORT_DAY,{priority:2,now});}
+  if(lastHistorySeed!==today){
+   for(const market of markets)await queueBusinessReports(market,REPORT_HISTORY_FROM,today+REPORT_DAY,{priority:0,now});
+   lastHistorySeed=today;
+  }
   await runBusinessReportWorker();
  }catch(error){console.warn('BUSINESS_REPORT_LOOP',String(error.message).slice(0,200))}finally{running=false}};
  setTimeout(run,15000).unref();timer=setInterval(run,5000);timer.unref();

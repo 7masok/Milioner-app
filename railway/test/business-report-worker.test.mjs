@@ -53,7 +53,7 @@ async function database(){
  await db.query('INSERT INTO business_report_jobs(job_key,market,range_from,range_to) VALUES($1,$2,$3,$4)',['job','Kaspi',FROM,FROM+DAY]);return db;
 }
 async function knownDay(){return(await createBusinessReportRuntime({state:state(),market:'Kaspi',now:FROM+DAY,readApi:async()=>({ok:true,orders:[completed],returns:[]})}).calculate({from:FROM,to:FROM+DAY,orders:[order]}))[0]}
-test('closed-browser worker saves a consistent result despite a concurrent input update and schedules a retry',async()=>{
+test('closed-browser worker saves a consistent result despite a concurrent input update and keeps the archive interval',async()=>{
  const db=await database(),original=pool.query;let released=false,reads=0,changed=false;const sql=[];
  const client={release(){released=true},async query(q,args){sql.push(q);if(q.includes('pg_try_advisory_lock'))return{rows:[{locked:true}]};if(q.includes('pg_advisory_unlock'))return{rows:[]};const result=await db.query(q,args);if(q==='COMMIT'&&!changed){changed=true;await db.query('UPDATE warehouse_state SET revision=2')}return result}};
  pool.query=(...args)=>db.query(...args);
@@ -61,7 +61,7 @@ test('closed-browser worker saves a consistent result despite a concurrent input
   assert.equal(out.days,1);assert.equal(reads,1);assert.equal(released,true);
   const saved=(await db.query('SELECT * FROM business_dashboard_cache')).rows;assert.equal(saved.length,1);assert.equal(saved[0].payload.orders.amount,1000);assert.notEqual(saved[0].source_revision,await sourceRevision());
   const prepared=await readBusinessPreparation(pool,'Kaspi',{from:FROM,to:FROM+DAY});assert.equal(prepared.saved,1);assert.equal(prepared.orders,1);assert.equal(prepared.finance,1);assert.deepEqual(prepared.byMarket,[{market:'Kaspi',orders:1,finance:1}]);
-  const job=(await db.query('SELECT * FROM business_report_jobs')).rows[0];assert.equal(job.last_error,'');assert.ok(Number(job.next_at)-Number(job.completed_at)<=15000);
+  const job=(await db.query('SELECT * FROM business_report_jobs')).rows[0];assert.equal(job.last_error,'');assert.equal(Number(job.next_at)-Number(job.completed_at),DAY);
   assert.ok(sql.every(q=>!/^(UPDATE|INSERT INTO|DELETE FROM) (warehouse_state|warehouse_products|warehouse_sales|warehouse_purchases|marketplace_order_lines|reservations)/.test(q)));
  }finally{pool.query=original;await db.close()}
 });
@@ -76,6 +76,20 @@ test('failed persistence rolls back the whole batch, retains the prior report an
 test('requested ranges coalesce with the persistent history grid rather than creating overlapping month jobs',async()=>{
  const db=await database(),old=pool.query;pool.query=(...args)=>db.query(...args);
  try{await queueBusinessReports('Kaspi',FROM,FROM+3*DAY);await queueBusinessReports('Kaspi',FROM+DAY,FROM+4*DAY);const rows=(await db.query("SELECT * FROM business_report_jobs WHERE job_key<>'job'")).rows;assert.equal(rows.length,1);assert.ok(Number(rows[0].range_from)<=FROM);assert.equal(Number(rows[0].range_to),FROM+4*DAY)}finally{pool.query=old;await db.close()}
+});
+
+test('reading or re-seeding a saved period respects its timer but extending the range requests preparation',async()=>{
+ const db=await database(),old=pool.query;pool.query=(...args)=>db.query(...args);
+ try{
+  const now=FROM+7*DAY;
+  await queueBusinessReports('Kaspi',FROM,FROM+2*DAY,{now,priority:0});
+  await db.query("UPDATE business_report_jobs SET next_at=$1 WHERE job_key<>'job'",[now+DAY]);
+  await queueBusinessReports('Kaspi',FROM,FROM+2*DAY,{now,priority:1});
+  const row=async()=> (await db.query("SELECT * FROM business_report_jobs WHERE job_key<>'job'")).rows[0];
+  assert.equal(Number((await row()).next_at),now+DAY);
+  await queueBusinessReports('Kaspi',FROM,FROM+3*DAY,{now,priority:1});
+  assert.equal(Number((await row()).next_at),now);
+ }finally{pool.query=old;await db.close()}
 });
 test('a missing forecast source does not block another store calculation',async()=>{
  const r=createBusinessReportRuntime({state:state(),market:'Kaspi',forecastMarkets:['Kaspi','WB2'],now:FROM+DAY,readApi:async path=>{if(path.includes('market=WB2'))throw Error('fixture source unavailable');return{ok:true,orders:[completed],returns:[]}}});
