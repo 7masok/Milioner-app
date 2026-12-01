@@ -54,8 +54,10 @@
         const entry = lots.get(String(allocation.purchaseId || ''));
         const allocated = quantity(allocation.qty);
         const count = sold === qty ? allocated : sold;
-        if (!entry || !entry.line.received || allocation.fallback || !allocated || String(entry.purchase.productId) !== String(sale.productId)) continue;
+        const warehouseSale = !automatic && allocation.stockScope === 'at_warehouse' && entry?.purchase.status === 'at_warehouse';
+        if (!entry || (!entry.line.received && !warehouseSale) || allocation.fallback || !allocated || String(entry.purchase.productId) !== String(sale.productId)) continue;
         if (automatic && !entry.purchase.purchaseRealizationTracked) continue;
+        if(warehouseSale)groups.get(String(entry.purchase.shipmentId || entry.purchase.id)).received=true;
         entry.line.sold += count;
         const ready = !quantity(sale.stockShortage) && moneyKnown && knownMoney(allocation.unitCost);
         entry.line.financeKnown &&= ready;
@@ -69,7 +71,7 @@
     }
     for (const group of groups.values()) {
       group.sold = group.lines.reduce((sum, line) => sum + Math.min(line.sold, line.total), 0);
-      group.complete = group.lines.every(line => line.received && line.sold === line.total && line.financeKnown);
+      group.complete = group.lines.every(line => line.sold === line.total && line.financeKnown);
       group.profit = group.complete ? group.lines.reduce((sum, line) => sum + line.profit, 0) : null;
       group.cost = group.complete ? group.lines.reduce((sum, line) => sum + line.cost, 0) : null;
     }
