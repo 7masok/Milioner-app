@@ -549,6 +549,31 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
  assert.doesNotMatch(panel.innerHTML,/Ставка — →/);
 });
 
+test('weekly profit shows four-week average and previous week without counting gaps or duplicate snapshots',()=>{
+ const week=(index,from,to,profit,extra={})=>({week:index,from,to,
+   totals:{products:[{productId:'p',profit}]},...extra});
+ const previous=week(4,'2026-11-16','2026-11-22',800);
+ const reports={
+  5:week(5,'2026-11-23','2026-11-29',200,{comparison:previous}),
+  4:previous,
+  3:week(3,'2026-11-09','2026-11-15',100),
+  2:week(2,'2026-11-02','2026-11-08',0),
+  1:week(1,'2026-10-26','2026-11-01',100),
+  0:week(0,'2026-10-19','2026-10-25',9999)
+ };
+ const open=()=>{const panel=mount([],{},[],{},{state:{kaspiAdExpenses:[],products:[product],
+   settings:{kaspiWeeklyReports:reports}}});panel.click({kaMode:'weekly'});return panel.innerHTML;};
+ assert.match(open(),/К средней за 4 недели · ≈ 250 ₸ → ≈ 200 ₸ · <b class="kaw-negative">-50 ₸/);
+ assert.match(open(),/К прошлой неделе · ≈ 800 ₸ → ≈ 200 ₸ · <b class="kaw-negative">-600 ₸/);
+ reports[3].preliminary=true;
+ assert.match(open(),/К средней за 4 недели · ≈ 250 ₸ → ≈ 200 ₸/);
+ reports[3].missing=Array(7).fill('missing');
+ reports[1].totals.products[0].profit=null;
+ assert.match(open(),/К средней по 2 из 4 недель · ≈ 400 ₸ → ≈ 200 ₸/);
+ delete reports[2];
+ assert.match(open(),/К средней за 4 недели · мало данных<\/p><p>К прошлой неделе · ≈ 800 ₸ → ≈ 200 ₸/);
+});
+
 test('opens one product and shows dated actions with the following week result', async()=>{
  const firstWeek=Date.parse('2026-11-16T10:00:00+05:00');
  const panel=mount([],{},[],{},{
