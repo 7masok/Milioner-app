@@ -12,7 +12,7 @@ function fixture(saved={},products=[
  {id:'similar',name:'Леденец игрушка',category:'Брелки и игрушки',sku:'401'}
 ]){
  const elements=new Map();
- const element=id=>{if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',classList:{toggle(){}},removeAttribute(name){this.removed=name;}});return elements.get(id);};
+ const element=id=>{if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null;},setAttribute(){},removeAttribute(name){this.removed=name;}});return elements.get(id);};
  let storage=JSON.stringify(saved),renders=0;
  const stats={products,searchMap:new Map(products.map(p=>[p.id,(p.name+' '+p.sku).toLowerCase()])),fboMap:new Map([['blue',3],['empty',2]])};
  const metrics=new Map(products.map((p,i)=>[p.id,{qty:i+1}]));
@@ -22,7 +22,7 @@ function fixture(saved={},products=[
   productUiFrame:fn=>fn(),productPeriodRequests:new Map(),currentProductPeriodStats:()=>metrics,
   productRenderStatsCache:stats,buildProductRenderStats:()=>{throw new Error('category choice must reuse the warehouse snapshot');},
   renderProductSummary(){},syncProductRankButton(){},scheduleProductHeavyMetrics(){},
-  normalizeName:x=>String(x).toLowerCase(),esc:x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c])),
+  normalizeName:x=>String(x??'').trim().toLowerCase(),esc:x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c])),
   productInventoryRow:()=>({available:0}),productCard:p=>p.id+'|',
   compareProductsForList:(a,b,sort,direction,stats,metrics)=>(metrics.get(a.id).qty-metrics.get(b.id).qty)*(direction==='asc'?1:-1),
   save(){throw new Error('category filter must not write warehouse data');}
@@ -137,4 +137,21 @@ test('missing links for selected store invert only its links and preserve indepe
 test('Inferno product filters expose only its own WB links and unlinked products',()=>{
  const f=fixture();f.ctx.WB3_ONLY=true;f.render();
  const tabs=f.element('productStoreTabs').innerHTML;assert.match(tabs,/Инферно/);assert.doesNotMatch(tabs,/Kaspi|WB 1|WB 2|Ozon/);
+});
+
+test('categories can be hidden together and restored after reload',()=>{
+ const f=fixture();
+ f.ctx.setProductCategoryHidden(' брелки ',true);f.ctx.setProductCategoryHidden('Ножи',true);
+ assert.match(f.element('productCategoryLabel').textContent,/скрыто 2/);
+ assert.deepEqual(f.saved().hiddenCategories,['брелки','ножи']);
+ const reload=fixture(f.saved());reload.render();assert.equal(reload.list(),'similar|empty|');
+ reload.ctx.resetProductHiddenCategories();assert.deepEqual(reload.saved().hiddenCategories,[]);
+});
+test('catalog sorts from zero links upwards and counts aliases once per shop',()=>{
+ const f=fixture({},[
+  {id:'many',name:'А',wb:'W',kaspi:'K'},
+  {id:'one',name:'Б',kaspi:'K',kaspiAliases:['K2','K3']},
+  {id:'none',name:'В'}
+ ]);
+ f.ctx.toggleProductLinkSort();assert.equal(f.list(),'none|one|');
 });
