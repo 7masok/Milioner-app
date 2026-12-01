@@ -1347,7 +1347,20 @@ function renderOrderPeriodControls(){document.querySelectorAll('[data-order-peri
 function setOrderPeriod(mode){if(!['today','yesterday','week','month','custom'].includes(mode))return;orderPage=1;orderPeriodMode=mode;if(mode==='custom'){orderCustomFrom=orderCustomFrom||orderDateValue();orderCustomTo=orderCustomTo||orderCustomFrom;state.settings.orderCustomFrom=orderCustomFrom;state.settings.orderCustomTo=orderCustomTo}state.settings.orderPeriodMode=orderPeriodMode;saveLocalOnly();renderOrderPeriodControls();renderMarketplaceOrders();if(mode==='custom')ensureCustomOrderHistory()}
 function setOrderCustomDate(which,value){if(!value)return;orderPage=1;if(which==='from')orderCustomFrom=value;else orderCustomTo=value;state.settings.orderCustomFrom=orderCustomFrom;state.settings.orderCustomTo=orderCustomTo;state.settings.orderPeriodMode='custom';orderPeriodMode='custom';saveLocalOnly();renderOrderPeriodControls();renderMarketplaceOrders();ensureCustomOrderHistory()}
 function orderHasUnmatchedLine(g){if(marketplaceLifecycleStage(g?.market||'',g?.status,g?.state)==='cancelled')return false;return (g?.lines||[]).some(x=>!x.productId&&!isPendingMarketplaceLine(x))}
-function marketplaceStatusLabel(market,status,state=''){if(market==='WB3'){const label={buyout:'Выкуплен',return:'Возврат',returnDefective:'Брак',created:'Заказан'}[status];if(label)return label;}const stage=marketplaceLifecycleStage(market,status,state);return stage==='new'?'Новый':stage==='transfer'?'Передача':stage==='delivery'?'Доставка':'Отменён'}
+function marketplaceStatusLabel(market,status,state=''){
+  const code=String(status||'').trim().toUpperCase(),marketState=String(state||'').trim().toUpperCase();
+  if(market==='WB3'){
+    const label={BUYOUT:'Выкуплен',RETURN:'Возврат',RETURNDEFECTIVE:'Брак',CREATED:'Заказан'}[code];
+    if(label)return label;
+  }
+  const stage=marketplaceLifecycleStage(market,code,marketState);
+  if(stage==='delivery'){
+    if(market==='Kaspi'&&code==='COMPLETED')return 'Выдан';
+    if(isWbMarket(market)&&(marketState==='SOLD'||(market==='WB3'&&code==='SOLD')))return 'Выкуплен';
+    return 'Доставка';
+  }
+  return stage==='new'?'Новый':stage==='transfer'?'Передача':'Отменён';
+}
 function marketplaceStateLabel(market,state,status=''){return marketplaceStatusLabel(market,status,state)}
 function kaspiStatusLabel(status){return marketplaceStatusLabel('Kaspi',status)}
 function isPendingMarketplaceLine(o){return String(o?.entryId||'')==='__pending__'||(!(Number(o?.qty)>0)&&!String(o?.sku||'').trim()&&/состав загружается/i.test(String(o?.productName||'')))}
