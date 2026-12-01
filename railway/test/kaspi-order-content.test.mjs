@@ -93,11 +93,20 @@ test('stale warehouse revision rolls back before any business write',async()=>{
 });
 
 test('Kaspi order title and composition button open the editor without changing WB cards',async()=>{
- const {readFileSync}=await import('node:fs'),vm=await import('node:vm');const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),source=html.split('\n').find(l=>l.startsWith('function marketplaceOrderDisplayCode('))+'\n'+html.split('\n').find(l=>l.startsWith('function renderMarketplaceOrders(')),list={innerHTML:''};
+ const {readFileSync}=await import('node:fs'),vm=await import('node:vm');const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),list={innerHTML:''};
+ const labelStart=html.indexOf('function marketplaceStatusLabel('),labelEnd=html.indexOf('\nfunction marketplaceStateLabel(',labelStart);
+ const source=['marketplaceOrderDisplayCode','marketplaceLifecycleStage','renderMarketplaceOrders'].map(name=>html.split('\n').find(l=>l.startsWith('function '+name+'('))).concat(html.slice(labelStart,labelEnd)).join('\n');
  const group=market=>({market,orderId:'order',code:'123',creationDate:at,status:'COMPLETED',state:'ARCHIVE',lines:[{orderId:'order',entryId:'entry',productId:'a',productName:'А',qty:2,sku:'sku-a',contentCorrectedAt:at}]});
- const ctx={document:{getElementById:id=>id==='kaspiOrderList'?list:null},renderOrderPager(){},homeOrdersSettled:true,selectedOrderMarket:'Kaspi',selectedWbAccount:'all',state:{kaspiOrderFeed:[],wbOrderFeed:[]},groupMarketplaceOrders:()=>[group('Kaspi')],filterMarketplaceOrdersByPeriod:x=>x,filterMarketplaceOrdersBySearch:x=>x,orderHasUnmatchedLine:()=>false,isPendingMarketplaceLine:()=>false,marketplaceOrderTotals:()=>({qty:2,amount:1000}),allMarketplaceOrderTotalsForPeriod:()=>({qty:2,amount:1000}),unmatchedOrderFilter:false,orderPage:1,ORDER_PAGE_SIZE:15,orderSearchText:'',marketplaceLifecycleStage:()=> 'delivery',marketplaceStatusLabel:()=> 'Доставлен',prod:()=>({id:'a',name:'А'}),fmt:String,esc:String,isWbMarket:m=>m==='WB'};
+ const ctx={document:{getElementById:id=>id==='kaspiOrderList'?list:null},renderOrderPager(){},homeOrdersSettled:true,selectedOrderMarket:'Kaspi',selectedWbAccount:'all',state:{kaspiOrderFeed:[],wbOrderFeed:[]},groupMarketplaceOrders:()=>[group('Kaspi')],filterMarketplaceOrdersByPeriod:x=>x,filterMarketplaceOrdersBySearch:x=>x,orderHasUnmatchedLine:()=>false,isPendingMarketplaceLine:()=>false,marketplaceOrderTotals:()=>({qty:2,amount:1000}),allMarketplaceOrderTotalsForPeriod:()=>({qty:2,amount:1000}),unmatchedOrderFilter:false,orderPage:1,ORDER_PAGE_SIZE:15,orderSearchText:'',prod:()=>({id:'a',name:'А'}),fmt:String,esc:String,isWbMarket:m=>['WB','WB2','WB3'].includes(m)};
  vm.runInNewContext(source+';renderMarketplaceOrders()',ctx);assert.match(list.innerHTML,/onclick="openKaspiOrderContents\('order'\)"/);assert.match(list.innerHTML,/>Состав<\/button>/);assert.match(list.innerHTML,/Состав изменён/);assert.doesNotMatch(list.innerHTML,/>>/);
- ctx.selectedOrderMarket='WB';ctx.groupMarketplaceOrders=()=>[group('WB')];vm.runInNewContext('renderMarketplaceOrders()',ctx);assert.doesNotMatch(list.innerHTML,/openKaspiOrderContents/);
+ assert.match(list.innerHTML,/>Выдан<\/span>/);
+ ctx.selectedOrderMarket='WB';ctx.groupMarketplaceOrders=()=>[{...group('WB'),status:'complete',state:'sold'}];vm.runInNewContext('renderMarketplaceOrders()',ctx);
+ assert.doesNotMatch(list.innerHTML,/openKaspiOrderContents/);
+ assert.match(list.innerHTML,/>Выкуплен<\/span>/);
+ assert.equal(ctx.marketplaceStatusLabel('Kaspi','ACCEPTED_BY_MERCHANT','KASPI_DELIVERY_TRANSIT'),'Доставка');
+ assert.equal(ctx.marketplaceStatusLabel('WB2','complete','sorted'),'Доставка');
+ assert.equal(ctx.marketplaceStatusLabel('WB2','complete','canceled_by_client'),'Отменён');
+ assert.equal(ctx.marketplaceStatusLabel('WB3','returnDefective'),'Брак');
 });
 
 for(const market of ['WB','WB2']){
