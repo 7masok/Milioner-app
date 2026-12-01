@@ -13,7 +13,7 @@ function product(id,stock,amount,at=Date.now()){
 function harness(rows){
  const group={id:'g',kind:'variant-group',name:'Кольца'};let readonly=false,sheet='';
  const context={window:{},state:{products:[group,...rows]},warehouseRemoteReady:false,document:{documentElement:{hasAttribute:()=>readonly},createElement:()=>({}),head:{appendChild(){}}},stockProducts(){},reserved:p=>p.reserved||0,productDisplayStock:p=>p.stock,productAvailableStock:p=>Math.max(0,p.stock-(p.reserved||0)),productCard:()=>'',openProduct(){},buildProductRenderStats:()=>({products:[]}),prod:id=>context.state.products.find(p=>p.id===id),esc:x=>String(x),isBundleProduct:()=>false,packagingProductBlock:()=>'',setTimeout(){},showSheet:s=>sheet=s};
- vm.createContext(context);vm.runInContext("let productStoreFilter='all';\n"+storeHelpers,context);vm.runInContext(ui,context);
+ vm.createContext(context);vm.runInContext("let productStoreFilter='all',productRankSort='name';\n"+storeHelpers,context);vm.runInContext(ui,context);
  return {context,group,card:()=>context.productCard(group),open:()=>{context.openProduct('g');return sheet},readonly:v=>readonly=v};
 }
 test('reload displays cached quantities immediately with update marker, then replaces them with server data',()=>{
