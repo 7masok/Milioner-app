@@ -108,6 +108,11 @@ ordersRouter.get('/orders', asyncRoute(async (req, res) => {
     }
     // Absent worker state is unknown, never a silent zero for a missing account.
     for(const m of ['WB','WB2'])if(!historyCoverage.some(r=>r.market===m))historyCoverage.push({market:m,from:0,status:'pending'});
+    if(selected==='Kaspi'&&req.query.adOrderCoverage==='1'){
+      const coverage=historyCoverage.find(row=>row.market==='Kaspi');
+      const {rows:[sync]}=await pool.query("SELECT MAX(started_at) AS at FROM sync_runs WHERE market='Kaspi' AND ok=1");
+      if(coverage)coverage.liveTo=Number(sync?.at)||0;
+    }
   }
   res.json({ ok: true, orders: out, ...(historyCoverage ? {historyCoverage} : {}) });
 }));

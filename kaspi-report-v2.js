@@ -5,6 +5,35 @@ function sortStoreProfitRows(){const root=document.querySelector('[data-report-p
 function setStoreProfitSort(choice){const spec=storeProfitSortSpec();if(choice==='direction')spec.direction=spec.direction==='asc'?'desc':'asc';else if(['total','unit'].includes(choice))spec.metric=choice;else return;storeProfitSortSpec.current={...spec};try{localStorage.setItem('milioner_store_profit_sort_v1',JSON.stringify(spec))}catch{}sortStoreProfitRows()}
 function reportConfidenceNote(market,models=[]){let el=document.getElementById('reportConfidence');if(!el){el=document.createElement('div');el.id='reportConfidence';el.className='link-note';document.getElementById('mpReport')?.before(el);}const missing=models.some(x=>!x.financeAvailable),costMissing=models.some(x=>!x.complete),stale=models.some(x=>x.sync&&Number(x.sync.financeOk)!==1);el.textContent=(market==='Kaspi'||market==='all'?'Kaspi: расходы по расчётным ставкам, прибыль ориентировочная. ':'')+(missing?'Не по всем магазинам получен финансовый отчёт: общая прибыль не определена. ':'')+(costMissing?'Часть себестоимости не определена. ':'')+(stale?'WB: последнее обновление финансов не удалось. ':'')+(['WB','WB2','all'].includes(market)?'Финансовые даты WB — по Москве. ':'')+'Учтены доступные расходы маркетплейсов, реклама и себестоимость. Налоги, аренда, зарплаты и прочие расходы бизнеса сюда не включены.';}
 (function(){
+window.kaspiAdOrderModel=kaspiAdOrderModel;
+function kaspiAdOrderModel(snapshot,range){
+  const {start,end}=explicitRangeBounds(range);
+  const coverage=snapshot?.historyCoverage?.find(row=>row.market==='Kaspi');
+  const historyIncomplete=!snapshot?.orders||snapshot.orders.length>=15000||!coverage||!(Number(coverage.from)>0)
+    ||Number(coverage.from)>start||Math.max(coverage.to||0,coverage.liveTo||0)<end
+    ||[...(coverage.gaps||[]),...(coverage.repairs||[])].some(gap=>gap.from<end&&gap.to>start);
+  const rows=(snapshot?.orders||[]).filter(row=>row.market==='Kaspi'&&row.creationDate>=start&&row.creationDate<end);
+  const groups=groupMarketplaceOrders(rows).filter(group=>!isCancelledOrder(group));
+  const orders=groups.map(group=>({id:group.orderId,code:group.code,creationDate:group.creationDate,
+    totalPrice:group.lines.reduce((sum,line)=>sum+lineTotal(line),0),
+    deliveryCostForSeller:group.lines.reduce((sum,line)=>sum+Math.max(0,Number(line.sellerDeliveryCost)||0),0),
+    lines:group.lines.filter(line=>!isPendingMarketplaceLine(line)).map(line=>({...line,
+      productId:line.orderedProductId??line.productId,productName:line.orderedProductName??line.productName,
+      quantity:line.orderedQty??qtyOf(line),totalPrice:lineTotal(line)}))}));
+  const model=buildModel({orders},0,range,{groups:new Map(),saved:new Map()},true);
+  const count=new Map();
+  const byCode=new Map();
+  for(const row of rows.filter(isCancelledOrder))for(const key of [row.code,row.orderId])if(key)byCode.set(String(key),null);
+  for(const order of model.buyouts){
+    for(const key of [order.code,order.id])if(key)byCode.set(String(key),order);
+    for(const id of new Set(order.lines.map(line=>line.productId).filter(Boolean).map(String)))count.set(id,(count.get(id)||0)+1);
+  }
+  const incomplete=historyIncomplete||Boolean(model.pendingOrders||model.adsDateMissing
+    ||model.rows.some(row=>!row.productId&&(row.revenue!==0||row.ads>0)));
+  return {products:model.rows.map(row=>({...row,orderCount:count.get(String(row.productId))||0})),byCode,
+    orderCount:orders.length,revenue:model.revenue,qty:model.qty,spend:model.ads,adsDateMissing:model.adsDateMissing,
+    profit:model.unknownRevenue||model.pendingOrders?null:model.profit,historyIncomplete,incomplete};
+}
 window.loadKaspiCampaignFinance=async function(range){
   const snapshot=await loadKaspiOrders(0,{range});
   const model=buildModel(snapshot,0,range,null,true);

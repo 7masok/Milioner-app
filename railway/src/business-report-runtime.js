@@ -61,31 +61,27 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
   async kaspiAdvertising({from,to,confirmedDays,bidChanges,test}){
    ctx.confirmedAdDays=new Set(confirmedDays);ctx.bidChanges=bidChanges;ctx.emptyTests={};
    loadAdsCalculations();
-   const range={from,to:test?ctx.iso(now):to}, snapshot=await ctx.loadKaspiOrders(0,{range});
-   const model=ctx.buildModel(snapshot,0,range,null,true);
-   const finance=snapshot.historyIncomplete||snapshot.returns.some(row=>!row.code&&!row.id&&!row.orderCode&&!row.orderId)
-    ? null : {byCode:new Map(model.buyouts.flatMap(row=>[row.id,row.code].filter(Boolean).map(code=>[code,row]))),
-     returned:new Set(snapshot.returns.flatMap(row=>[row.id,row.code,row.orderCode,row.orderId].filter(Boolean).map(String)))};
+   const range={from,to};
+   const recentRange={from:ctx.iso(ctx.dayStart(to)-29*86400000),to};
+   const fullWeek=ctx.dayStart(to)-ctx.dayStart(from)===6*86400000;
+   const start=test?ctx.dayStart(from):Math.min(ctx.dayStart(recentRange.from),ctx.dayStart(from)-(fullWeek?28:0)*86400000);
+   const orders=await readApi('/api/orders?market=Kaspi&history=1&adOrderCoverage=1&limit=15000&after='+start+'&before='+(ctx.dayStart(to)+86400000));
    if(test){
-    const orders=await readApi('/api/orders?market=Kaspi&history=1&limit=15000&after='+ctx.dayStart(from)+'&before='+(ctx.dayStart(to)+86400000));
-    ctx.data={finance,orders};
+    ctx.data={orders};
     return ctx.testProfit(test,now);
    }
-   const totals={byProduct:new Map(model.rows.filter(row=>row.productId).map(row=>[String(row.productId),row])),
-    historyIncomplete:snapshot.historyIncomplete,incomplete:Boolean(snapshot.historyIncomplete||model.pendingOrders||model.adsDateMissing
-     ||snapshot.returns.length||model.rows.some(row=>!row.productId&&(row.revenue!==0||row.ads>0)))};
-   const recentRange={from:ctx.iso(ctx.dayStart(to)-29*86400000),to};
-   const recentSnapshot=await ctx.loadKaspiOrders(0,{range:recentRange});
-   const recentModel=ctx.buildModel(recentSnapshot,0,recentRange);
-   const recentTotals={...totals,byProduct:new Map(recentModel.rows.filter(row=>row.productId)
-    .map(row=>[String(row.productId),row])),historyIncomplete:recentSnapshot.historyIncomplete};
+   const model=ctx.kaspiAdOrderModel(orders,range);
+   const finance=model.historyIncomplete?null:{byCode:model.byCode};
+   const totals={...model,byProduct:new Map(model.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
+   const recent=ctx.kaspiAdOrderModel(orders,recentRange);
+   const recentTotals={...recent,byProduct:new Map(recent.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
    const campaigns=ctx.campaignRows(state.kaspiAdExpenses||[],from,to,ctx.kaspiAdsMatchProduct,to);
    const claims=new Map();
    for(const campaign of campaigns)for(const row of campaign.products.values())for(const code of new Set(row.lines.flatMap(line=>line.orderCodes||[]))){
     const key=code+'|'+row.productId;claims.set(key,(claims.get(key)||0)+1);
    }
    const products=new Map([...totals.byProduct].map(([productId,row])=>[productId,{
-     productId,name:row.name,qty:row.qty,spend:row.ads,profit:row.unknownCost?null:row.profit
+     productId,name:row.name,orderCount:row.orderCount,qty:row.qty,spend:row.ads,profit:row.unknownCost?null:row.profit
    }]));
    const adLines=[];
    const byProduct=new Map();
@@ -95,7 +91,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
      const list=byProduct.get(row.productId)||[];
      list.push(...row.lines);
      byProduct.set(row.productId,list);
-     if(!products.has(row.productId))products.set(row.productId,{productId:row.productId,name:row.name,qty:0,profit:null});
+     if(!products.has(row.productId))products.set(row.productId,{productId:row.productId,name:row.name,orderCount:0,qty:0,profit:null});
    }
    const funnel=lines=>({views:ctx.sum(lines,'views'),clicks:ctx.sum(lines,'clicks'),orders:ctx.sum(lines,'orders')});
    for(const [productId,lines] of byProduct){
@@ -103,14 +99,26 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     Object.assign(products.get(productId),funnel(lines),bids.length?{bids}:{});
    }
    const weeklyTotals={
-    qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.ads,
-    profit:ctx.reportProfitView(model).value,...funnel(adLines),products:[...products.values()]
+    basis:'orders',orderCount:model.orderCount,qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.spend,
+    profit:model.profit,...funnel(adLines),products:[...products.values()]
    };
+   if(fullWeek){
+    weeklyTotals.averageHistory=[];
+    for(let i=1;i<=4;i++){
+     const startDay=ctx.dayStart(from)-i*7*86400000;
+     if(!Array.from({length:7},(_,day)=>ctx.iso(startDay+day*86400000)).every(day=>ctx.confirmedAdDays.has(day)))continue;
+     const prior={from:ctx.iso(startDay),to:ctx.iso(startDay+6*86400000)};
+     const history=ctx.kaspiAdOrderModel(orders,prior);
+     if(history.incomplete)continue;
+     weeklyTotals.averageHistory.push({from:prior.from,products:history.products.filter(row=>row.productId&&!row.unknownCost)
+       .map(row=>[String(row.productId),row.profit])});
+    }
+   }
    return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,incomplete:totals.incomplete,
     metrics(row,campaign,current){
      const metrics=ctx.campaignMetrics(row,finance,claims);
      const history=ctx.bidHistory(row,campaign,finance,claims,from,to);
-     if(current.orders!==metrics.orders||!Number.isFinite(current.spend)||Math.abs(current.spend-row.spend)>.01){delete metrics.profit;delete metrics.buyouts;delete metrics.maxCpc;}
+     if(current.orders!==metrics.orders||!Number.isFinite(current.spend)||Math.abs(current.spend-row.spend)>.01){delete metrics.profit;delete metrics.matchedOrders;delete metrics.maxCpc;}
      if(current.clicks!==metrics.clicks)delete metrics.maxCpc;
      Object.assign(metrics,ctx.productTotal(row.productId,totals));
      for(const key of ['views','clicks','orders','bid','score'])if(Number.isFinite(current[key]))metrics[key]=current[key];
