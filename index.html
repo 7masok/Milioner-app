@@ -2354,7 +2354,7 @@ function renderSaleProductChoices(){
   const words=normalizeName(document.getElementById('saleProductSearch').value).split(/\s+/).filter(Boolean);
   const products=(state.products||[]).filter(product=>{
     const searchable=productSearchHaystack(product);
-    return words.every(word=>searchable.includes(word));
+    return product.kind!=='variant-group'&&words.every(word=>searchable.includes(word));
   });
   list.innerHTML=products.map(product=>`<button type="button" class="btn full" style="text-align:left" aria-pressed="${String(product.id)===selected}" data-sale-product="${esc(product.id)}" onclick="pickSaleProduct(this.dataset.saleProduct)">${esc(product.name)}</button>`).join('')
     ||'<div class="muted" role="status">Товары не найдены</div>';
@@ -2368,15 +2368,25 @@ function toggleSaleProductPicker(picker){
 }
 function pickSaleProduct(id){
   const product=prod(id);
-  if(!product)return;
-  document.getElementById('sp').value=id;
+  const selected=document.getElementById('sp');
+  if(!product||selected.disabled)return;
+  selected.value=id;
   document.getElementById('saleProductName').textContent=product.name;
+  document.getElementById('saleSource').innerHTML=saleSourceOptions(product);
   const picker=document.getElementById('saleProductPicker');
   picker.open=false;
   picker.querySelector('summary').focus({preventScroll:true});
 }
+function saleSourceOptions(product){
+  const sale=product?productAvailableStock(product):0;
+  const warehouse=product&&!isBundleProduct(product)?warehouseDebitStock(product).free:0;
+  const unit=isBundleProduct(product)?' набор.':' шт.';
+  return '<option value="sale"'+(sale?'':' disabled')+'>В продаже · '+sale+unit+'</option>'
+    +(warehouse?'<option value="at_warehouse"'+(sale?'':' selected')+'>Со склада · '+warehouse+' шт.</option>':'')
+    +(sale&&warehouse?'<option value="both">Из обоих остатков · '+(sale+warehouse)+' шт.</option>':'');
+}
 function saleForm(){
-  const selected=state.products[0];
+  const selected=state.products.find(product=>product.kind!=='variant-group');
   return `<h3>Ручная продажа</h3><div class="field"><label id="saleProductLabel">Товар</label>
     <input type="hidden" id="sp" value="${esc(selected?.id||'')}">
     <details id="saleProductPicker" ontoggle="toggleSaleProductPicker(this)">
@@ -2384,9 +2394,38 @@ function saleForm(){
       <input id="saleProductSearch" type="search" autocomplete="off" aria-label="Поиск товара для продажи" placeholder="Название или артикул" oninput="renderSaleProductChoices()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.parentElement.open=false;this.parentElement.querySelector('summary').focus()}">
       <div id="saleProductChoices" role="group" aria-label="Товары для продажи" style="max-height:32dvh;overflow:auto;overscroll-behavior:contain"></div>
     </details></div>
-    <div class="two"><div class="field"><label for="sq">Количество</label><input id="sq" type="number"></div><div class="field"><label for="sprice">Цена продажи/шт. ₸</label><input id="sprice" type="number"></div></div><div class="field"><label for="sfee">Комиссия / расходы на 1 шт. ₸</label><input id="sfee" type="number" min="0" value="0"></div><button class="btn dark full" onclick="createSale()">Продать</button>`;
+    <div class="field"><label for="saleSource">Откуда продать</label><select id="saleSource">${saleSourceOptions(selected)}</select></div>
+    <div class="two"><div class="field"><label for="sq">Количество</label><input id="sq" type="number" min="1" step="1" inputmode="numeric"></div><div class="field"><label for="sprice">Цена продажи/шт. ₸</label><input id="sprice" type="number"></div></div><div class="field"><label for="sfee">Комиссия / расходы на 1 шт. ₸</label><input id="sfee" type="number" min="0" value="0"></div><button type="button" class="btn dark full" onclick="confirmStockAdjustment(this,createSale)">Продать</button>`;
 }
-function createSale(){if(!requireWarehouseEditReady())return;let p=prod(document.getElementById('sp').value),q=+document.getElementById('sq').value||0,price=Math.max(0,+document.getElementById('sprice').value||0),fee=Math.max(0,+document.getElementById('sfee').value||0);if(!p||q<=0)return alert('Проверьте данные');const available=productAvailableStock(p);if(q>available)return alert('Недостаточно свободного остатка. Доступно: '+available+(isBundleProduct(p)?' набор.':' шт.'));const consumed=consumeSellableProduct(p,q,'Ручная продажа');let c=consumed.unitCost;state.sales.push({id:id(),productId:p.id,qty:q,price,cost:c,fee,channel:'Ручная',date:Date.now(),fifoLots:consumed.lots,stockShortage:consumed.shortage});p.totalProfit=(p.totalProfit||0)+q*(price-c-fee);if(isBundleProduct(p))p.cost=productDisplayCost(p);save();closeModal();render()}
+function createSale(close=true){
+  if(!requireWarehouseEditReady())return;
+  const p=prod(document.getElementById('sp').value),qty=Number(document.getElementById('sq').value);
+  const price=Math.max(0,Number(document.getElementById('sprice').value)||0),fee=Math.max(0,Number(document.getElementById('sfee').value)||0);
+  if(!p||p.kind==='variant-group'||!Number.isSafeInteger(qty)||qty<=0||!Number.isFinite(price)||!Number.isFinite(fee))return alert('Укажите целое положительное количество и проверьте цену и расходы.');
+  const source=document.getElementById('saleSource').value;
+  if(!['sale','at_warehouse','both'].includes(source))return alert('Выберите, откуда продать товар.');
+  const bundle=isBundleProduct(p);
+  const warehouse=source!=='sale'&&!bundle?warehouseDebitStock(p):null;
+  const sellable=source==='at_warehouse'?0:productAvailableStock(p);
+  const available=sellable+(warehouse?.free||0);
+  if(qty>available)return alert('Недостаточно свободного остатка. Доступно: '+available+(bundle?' набор.':' шт.'));
+  const saleId=id(),saleQty=Math.min(qty,sellable),warehouseQty=qty-saleQty;
+  const consumed=consumeSellableProduct(p,saleQty,'Ручная продажа');
+  if(warehouseQty){
+    const lots=consumeWarehouseLots(warehouse.lots,warehouseQty);
+    const movement=log('продажа',p.id,-warehouseQty,'Ручная продажа · со склада');
+    Object.assign(movement,{stockScope:'at_warehouse',warehouseLots:lots,saleId});
+    captureMovementBalance(movement,warehouse.available-warehouseQty,'at_warehouse');
+    consumed.totalCost+=lots.reduce((sum,lot)=>sum+lot.qty*lot.unitCost,0);
+    consumed.lots.push(...lots.map(lot=>({...lot,stockScope:'at_warehouse'})));
+  }
+  const cost=consumed.totalCost/qty;
+  state.sales.push({id:saleId,productId:p.id,qty,price,cost,fee,channel:'Ручная',date:Date.now(),fifoLots:consumed.lots,stockShortage:consumed.shortage});
+  p.totalProfit=(p.totalProfit||0)+qty*(price-cost-fee);
+  if(bundle)p.cost=productDisplayCost(p);
+  save();
+  if(close){closeModal();render()}
+}
 function stockReasonCategories(kind){const defaults=kind==='writeoff'?['Брак','Поломка','Потеря','Недостача','Другая причина']:[],custom=state.settings?.stockReasonCategories?.[kind],seen=new Set();return defaults.concat(Array.isArray(custom)?custom:[]).filter(x=>{if(typeof x!=='string'||!x.trim())return false;const k=x.trim().toLocaleLowerCase('ru');if(seen.has(k))return false;seen.add(k);return true}).map(x=>x.trim())}
 function stockReasonOptions(kind,selected=''){return '<option value="">Без категории</option>'+stockReasonCategories(kind).map(x=>'<option value="'+esc(x)+'" '+(x===selected?'selected':'')+'>'+esc(x)+'</option>').join('')}
 function stockReasonFields(kind,selectId,commentId){return '<div class="field"><label>Категория причины</label><select id="'+selectId+'">'+stockReasonOptions(kind,kind==='writeoff'?'Брак':'')+'</select><button type="button" class="btn" style="margin-top:8px" onclick="showStockReasonCategory(\''+kind+'\')">＋ Добавить свою</button><div id="stockReasonAdd_'+kind+'" hidden style="margin-top:8px"><input id="stockReasonName_'+kind+'" maxlength="100" placeholder="Название причины"><div class="actions"><button type="button" class="btn dark" onclick="addStockReasonCategory(\''+kind+'\',\''+selectId+'\')">Добавить</button><button type="button" class="btn" onclick="document.getElementById(\'stockReasonAdd_'+kind+'\').hidden=true">Отмена</button></div></div></div><div class="field"><label>Комментарий · необязательно</label><textarea id="'+commentId+'" rows="2" maxlength="500" style="width:100%;box-sizing:border-box;font:inherit;min-height:80px" placeholder="Дополнительные подробности"></textarea></div>'}
@@ -2395,7 +2434,34 @@ function addStockReasonCategory(kind,selectId){if(!requireWarehouseEditReady()||
 function writeoffSourceOptions(p){const sale=Math.max(0,Number(p?.stock)||0),warehouse=p?purchaseAtWarehouseQty(p.id):0;return '<option value="sale" '+(sale>0||!warehouse?'selected':'')+'>В продаже · '+sale+' шт.</option><option value="at_warehouse" '+(!sale&&warehouse>0?'selected':'')+'>На складе · '+warehouse+' шт.</option>'}
 function syncWriteoffSource(){const el=document.getElementById('writeoffSource');if(el)el.innerHTML=writeoffSourceOptions(prod(document.getElementById('wp')?.value))}
 function writeoffForm(pid){const selected=stockProducts().find(p=>p.id===pid)||stockProducts()[0];let opts=stockProducts().map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)}</option>`).join('');return `<h3>Списание</h3><div class="field"><label>Товар</label><select id="wp" onchange="syncWriteoffSource()">${opts}</select></div><div class="field"><label>Откуда списать</label><select id="writeoffSource">${writeoffSourceOptions(selected)}</select></div><div class="field"><label>Количество</label><input id="wq" type="number" min="1" step="1"></div>${stockReasonFields('writeoff','wr','writeoffComment')}<div class="link-note">Списание уменьшает остаток в выбранном месте. Зарезервированный товар тоже можно списать: активные заказы сохранятся, а в карточке появится недостача.</div><button class="btn dark full" onclick="confirmStockAdjustment(this,createWriteoff)">Списать</button>`}
-function createWarehouseWriteoff(p,q,reason,category,comment,close=true){const lots=(state.purchases||[]).filter(x=>String(x.productId)===String(p.id)&&purchaseWarehouseQty(x)>0).sort((a,b)=>(Number(a.warehouseReceivedAt||a.date)||0)-(Number(b.warehouseReceivedAt||b.date)||0)),available=lots.reduce((sum,x)=>sum+purchaseWarehouseQty(x),0);const reservedLots=new Map();for(const r of state.reservations||[]){if(!r.active||r.source!=='FBO')continue;for(const row of r.warehouseLots||[]){const key=String(row.purchaseId);reservedLots.set(key,(reservedLots.get(key)||0)+(Number(row.qty)||0));}}const freeLot=lot=>Math.max(0,purchaseWarehouseQty(lot)-(reservedLots.get(String(lot.id))||0));const free=lots.reduce((sum,lot)=>sum+freeLot(lot),0);if(q>free)return alert('Доступно для списания со склада: '+free+' шт.'+(free<available?' · Остальное в резерве FBO.':''));let need=q;const used=[];for(const lot of lots){if(need<=0)break;const take=Math.min(need,freeLot(lot));used.push({purchaseId:String(lot.id),qty:take,unitCost:purchaseDisplayUnitCost(lot)});need-=take}const totalCost=used.reduce((sum,x)=>sum+x.qty*x.unitCost,0),movement=log('списание',p.id,-q,reason+' · со склада, не в продаже · себестоимость '+fmt(totalCost));if(category||comment)Object.assign(movement,{reasonCategory:category||'',reasonComment:comment||''});movement.stockScope='at_warehouse';movement.warehouseLots=used;for(const usedLot of used){const lot=lots.find(x=>String(x.id)===usedLot.purchaseId);lot.warehouseWrittenOffQty=(Number(lot.warehouseWrittenOffQty)||0)+usedLot.qty}captureMovementBalance(movement,available-q,'at_warehouse');save();if(close){closeModal();render()}}
+function warehouseDebitStock(p){
+  const reservedLots=new Map();
+  for(const reservation of state.reservations||[]){
+    if(!reservation.active||reservation.source!=='FBO')continue;
+    for(const row of reservation.warehouseLots||[]){
+      const key=String(row.purchaseId);
+      reservedLots.set(key,(reservedLots.get(key)||0)+(Number(row.qty)||0));
+    }
+  }
+  const lots=(state.purchases||[])
+    .filter(lot=>String(lot.productId)===String(p.id)&&purchaseWarehouseQty(lot)>0)
+    .sort((a,b)=>(Number(a.warehouseReceivedAt||a.date)||0)-(Number(b.warehouseReceivedAt||b.date)||0))
+    .map(lot=>({lot,free:Math.max(0,purchaseWarehouseQty(lot)-(reservedLots.get(String(lot.id))||0))}));
+  return {lots,available:lots.reduce((sum,{lot})=>sum+purchaseWarehouseQty(lot),0),free:lots.reduce((sum,row)=>sum+row.free,0)};
+}
+function consumeWarehouseLots(lots,qty){
+  const used=[];
+  for(const {lot,free} of lots){
+    if(qty<=0)break;
+    const take=Math.min(qty,free);
+    if(!take)continue;
+    used.push({purchaseId:String(lot.id),qty:take,unitCost:purchaseDisplayUnitCost(lot)});
+    lot.warehouseWrittenOffQty=(Number(lot.warehouseWrittenOffQty)||0)+take;
+    qty-=take;
+  }
+  return used;
+}
+function createWarehouseWriteoff(p,q,reason,category,comment,close=true){const {lots,available,free}=warehouseDebitStock(p);if(q>free)return alert('Доступно для списания со склада: '+free+' шт.'+(free<available?' · Остальное в резерве FBO.':''));const used=consumeWarehouseLots(lots,q);const totalCost=used.reduce((sum,x)=>sum+x.qty*x.unitCost,0),movement=log('списание',p.id,-q,reason+' · со склада, не в продаже · себестоимость '+fmt(totalCost));if(category||comment)Object.assign(movement,{reasonCategory:category||'',reasonComment:comment||''});movement.stockScope='at_warehouse';movement.warehouseLots=used;captureMovementBalance(movement,available-q,'at_warehouse');save();if(close){closeModal();render()}}
 function createWriteoff(close=true){if(!requireWarehouseEditReady())return;let p=prod(document.getElementById('wp').value),q=+document.getElementById('wq').value||0,category=String(document.getElementById('wr').value||'').trim().slice(0,100),comment=String(document.getElementById('writeoffComment')?.value||'').trim().slice(0,500),r=(category||'Без категории')+(comment?' · комментарий: '+comment:'');if(!p||!Number.isInteger(q)||q<=0||isBundleProduct(p))return alert('Проверьте данные');const source=document.getElementById('writeoffSource')?.value||'sale';if(source==='at_warehouse')return createWarehouseWriteoff(p,q,r,category,comment,close);if(source!=='sale')return alert('Выберите место списания');const physical=Math.max(0,Number(p.stock)||0);if(q>physical)return alert('Нельзя списать больше фактического остатка. На складе: '+physical+' шт.');const ordered=reserved(p),fifo=fifoConsume(p.id,q);p.stock=physical-q;refreshProductAverageCost(p);const shortage=Math.max(0,ordered-p.stock);const movement=log('списание',p.id,-q,r+' · FIFO '+fmt(fifo.totalCost)+(shortage?' · нехватка по активным заказам '+shortage+' шт.':''));if(movement&&(category||comment))Object.assign(movement,{reasonCategory:category,reasonComment:comment});save();if(close){closeModal();render()}}
 function foundStockForm(pid){const p=prod(pid);if(!p||isBundleProduct(p))return '<div class="empty">Откройте отдельный товар или размер.</div>';return '<h3>Добавить найденный товар</h3><b>'+esc(p.name)+'</b><input id="foundStockProduct" type="hidden" value="'+esc(String(p.id))+'"><div class="field"><label>Сколько штук добавить</label><input id="foundStockQty" type="number" inputmode="numeric" min="1" step="1" oninput="updateFoundStockPreview()"></div><div class="field"><label>Себестоимость найденной штуки, ₸</label><input id="foundStockCost" type="number" inputmode="decimal" min="0" step="0.01" value="'+Math.round(Math.max(0,Number(p.cost)||0)*100)/100+'"></div>'+stockReasonFields('found','foundStockCategory','foundStockReason')+'<div id="foundStockPreview" class="link-note">Сейчас учтено: '+Math.max(0,Number(p.stock)||0)+' шт. Укажите, сколько добавить.</div><div class="muted" style="margin-bottom:12px">Прибавим к остатку в продаже, включая резерв. Запишем «Добавление остатка». Стоимость прежних партий не меняется.</div><button type="button" class="btn dark full" onclick="addFoundStock()">Добавить к остатку</button>'}
 function updateFoundStockPreview(){const p=prod(document.getElementById('foundStockProduct')?.value),q=Number(document.getElementById('foundStockQty')?.value),box=document.getElementById('foundStockPreview');if(!p||!box)return;const old=Math.max(0,Number(p.stock)||0);box.textContent=Number.isSafeInteger(q)&&q>0&&Number.isSafeInteger(old+q)?'Было '+old+' + найдено '+q+' = станет '+(old+q)+' шт.':'Введите целое положительное количество.'}
@@ -2756,7 +2822,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./kaspi-report-v2.js?v=20261119-manual-ad-links"></script>
 <script src="./product-sales-trend-v1.js?v=20261016-order-trends"></script>
 <script src="./wb-operation-audit-v1.js?v=20261015-report-reconciliation"></script>
-<script src="./purchase-realization-v1.js?v=2"></script>
+<script src="./purchase-realization-v1.js?v=3"></script>
 <script src="./stock-alerts-rescue-v1.js?v=20261112-auto-realization"></script>
 <script src="./save-conflict-v1.js?v=20261129-stock-adjustments"></script>
 <script src="./finance-import-tools-v1.js?v=20261003-split-transit"></script>

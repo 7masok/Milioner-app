@@ -7,9 +7,13 @@ function keyedMovements(value) {
   return rows(value).filter(row => String(row?.id || ''));
 }
 
+function warehouseAllocations(lots) {
+  return rows(lots).map(lot => [String(lot.purchaseId || ''), Number(lot.qty), Number(lot.unitCost)]);
+}
+
 function warehouseMovementIdentity(row) {
   return JSON.stringify([row?.stockScope, row?.type, String(row?.productId || ''), Number(row?.qty),
-    rows(row?.warehouseLots).map(lot => [String(lot.purchaseId || ''), Number(lot.qty), Number(lot.unitCost)])]);
+    String(row?.saleId || ''), warehouseAllocations(row?.warehouseLots)]);
 }
 
 export function stockLedgerViolation(previous, next, now = Date.now()) {
@@ -36,12 +40,13 @@ export function stockLedgerViolation(previous, next, now = Date.now()) {
   const oldPurchases = new Map(rows(oldState.purchases).map(row => [String(row.id || ''), row]));
   const nextPurchases = new Map(rows(nextState.purchases).map(row => [String(row.id || ''), row]));
   const countedLots = new Set();
+  const countedSales = new Set();
   const ids = new Set([...oldMovements.keys(), ...nextMovements.keys()]);
   for (const id of ids) {
     const before = oldMovements.get(id), after = nextMovements.get(id), productId = String(after?.productId || before?.productId || '');
     if (!productId) continue;
     // Warehouse-only units have not entered product.stock or received FIFO.
-    // Their negative movement must match the written-off count of exact lots.
+    // Their negative movement must match the deducted quantity of exact lots.
     if (before?.stockScope === 'at_warehouse' || after?.stockScope === 'at_warehouse') {
       if (before) {
         if (warehouseMovementIdentity(before) !== warehouseMovementIdentity(after)) return { reason: 'warehouse-writeoff-edited', movementId: id };
@@ -60,7 +65,20 @@ export function stockLedgerViolation(previous, next, now = Date.now()) {
         countedLots.add(purchaseId);
         continue;
       }
-      if (!['списание','инвентаризация'].includes(after.type) || !Number.isSafeInteger(qty) || qty >= 0 || !lots.length) return { reason: 'invalid-warehouse-writeoff', movementId: id };
+      if (!['списание','инвентаризация','продажа'].includes(after.type) || !Number.isSafeInteger(qty) || qty >= 0 || !lots.length) return { reason: 'invalid-warehouse-writeoff', movementId: id };
+      if (after.type === 'продажа') {
+        const saleId = String(after.saleId || '');
+        const sale = rows(nextState.sales).find(row => String(row.id) === saleId);
+        const allocations = rows(sale?.fifoLots);
+        if (!saleId || countedSales.has(saleId) || rows(oldState.sales).some(row => String(row.id) === saleId)
+          || sale?.channel !== 'Ручная' || String(sale.productId) !== productId
+          || Number(sale.qty) < -qty || Number(sale.qty) !== allocations.reduce((sum, lot) => sum + Number(lot.qty), 0)
+          || lots.some(lot => !Number.isFinite(Number(lot.unitCost)) || Number(lot.unitCost) < 0)
+          || JSON.stringify(warehouseAllocations(allocations.filter(lot => lot.stockScope === 'at_warehouse'))) !== JSON.stringify(warehouseAllocations(lots))) {
+          return { reason: 'invalid-warehouse-sale', movementId: id };
+        }
+        countedSales.add(saleId);
+      }
       let total = 0;
       for (const lot of lots) {
         const purchaseId = String(lot.purchaseId || ''), count = Number(lot.qty);

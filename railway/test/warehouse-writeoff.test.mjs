@@ -10,16 +10,17 @@ const line=name=>html.split('\n').find(s=>s.startsWith('function '+name+'('));
 const block=name=>{const a=html.indexOf('function '+name+'(');return html.slice(a,html.indexOf('\nfunction ',a+10));};
 function fixture(){
  const state={products:[{id:'sweet',stock:0,cost:70}],purchases:[{id:'lot',productId:'sweet',status:'at_warehouse',qty:5,remainingQty:0,buyTotal:500,delivery:50,landedUnitCost:110,warehouseReceivedAt:1}],movements:[],reservations:[{productId:'sweet',qty:2,active:true}]};
- const fields={wp:{value:'sweet'},wq:{value:'1'},wr:{value:'Брак'},writeoffSource:{value:'at_warehouse'},productWarehouseReleaseQty:{value:'2'}};
+ state.sales=[];
+ const fields={wp:{value:'sweet'},wq:{value:'1'},wr:{value:'Брак'},writeoffSource:{value:'at_warehouse'},productWarehouseReleaseQty:{value:'2'},sp:{value:'sweet'},sq:{value:'3'},sprice:{value:'400'},sfee:{value:'10'},saleSource:{value:'at_warehouse'}};
  let next=1,saves=0;const alerts=[],ctx={state,window:{},document:{getElementById:id=>fields[id]||null,querySelectorAll:()=>[{value:'lot'}]},
   requireWarehouseEditReady:()=>true,prod:id=>state.products.find(p=>p.id===id),stockProducts:()=>state.products,isBundleProduct:()=>false,
-  reserved:()=>2,fmt:n=>n+' ₸',esc:s=>String(s),id:()=> 'new-'+next++,alert:s=>alerts.push(s),confirm:()=>true,
+  reserved:()=>2,productAvailableStock:p=>Math.max(0,p.stock-2),fmt:n=>n+' ₸',esc:s=>String(s),id:()=> 'new-'+next++,alert:s=>alerts.push(s),confirm:()=>true,
   save(){saves++;},closeModal(){},render(){},refreshProductAverageCost(){},
   fifoConsume(){throw Error('Warehouse writeoff must not consume received FIFO');},
   log(type,productId,qty,extra){const m={id:'move-'+next++,type,productId,qty,extra};state.movements.unshift(m);return m;},
   purchaseShipmentRows:()=>state.purchases.filter(x=>x.id==='lot'),productNameById:()=> 'Сладкий набор розовый',
  };
- vm.createContext(ctx);vm.runInContext(['captureMovementBalance','purchaseStatus','purchaseWarehouseQty','purchaseAtWarehouseQty','writeoffSourceOptions','syncWriteoffSource','stockReasonCategories','stockReasonOptions','stockReasonFields','writeoffForm','createWarehouseWriteoff','createWriteoff','releaseWarehousePurchaseUnits','releaseProductWarehouseQty','releaseSelectedPurchaseRows'].map(line).join('\n')+'\n'+block('purchaseDisplayUnitCost'),ctx);
+ vm.createContext(ctx);vm.runInContext(['captureMovementBalance','purchaseStatus','purchaseWarehouseQty','purchaseAtWarehouseQty','writeoffSourceOptions','syncWriteoffSource','stockReasonCategories','stockReasonOptions','stockReasonFields','writeoffForm','createWarehouseWriteoff','createWriteoff','releaseWarehousePurchaseUnits','releaseProductWarehouseQty','releaseSelectedPurchaseRows','consumeSellableProduct'].map(line).concat(['purchaseDisplayUnitCost','warehouseDebitStock','consumeWarehouseLots','createSale','saleSourceOptions','saleForm'].map(block)).join('\n'),ctx);
  return {ctx,state,fields,alerts,get saves(){return saves;}};
 }
 test('five physical units before sale can be written off without changing sale stock, reservations or paid purchase',()=>{
@@ -31,6 +32,44 @@ test('five physical units before sale can be written off without changing sale s
  const m=f.state.movements[0];assert.equal(m.qty,-1);assert.equal(m.stockScope,'at_warehouse');assert.deepEqual(JSON.parse(JSON.stringify(m.warehouseLots)),[{purchaseId:'lot',qty:1,unitCost:110}]);
  assert.equal(stockLedgerViolation(before,f.state),null);
  f.state.purchases=f.state.purchases.map(x=>normalizedPurchase(JSON.parse(JSON.stringify(x))));assert.equal(f.ctx.purchaseAtWarehouseQty('sweet'),4);
+});
+test('manual sale defaults to the warehouse when sale stock is empty and records the paid FIFO lot',()=>{
+ const f=fixture(),before=structuredClone(f.state);
+ assert.match(f.ctx.saleForm(),/<option value="at_warehouse" selected>Со склада · 5 шт\./);
+ f.ctx.createSale(false);
+ assert.equal(f.state.products[0].stock,0);
+ assert.equal(f.ctx.purchaseAtWarehouseQty('sweet'),2);
+ assert.equal(f.state.purchases[0].buyTotal,500);
+ assert.equal(f.state.sales[0].cost,110);
+ assert.equal(f.state.products[0].totalProfit,840);
+ assert.equal(f.state.movements[0].type,'продажа');
+ assert.equal(f.state.movements[0].stockScope,'at_warehouse');
+ assert.equal(f.state.movements[0].saleId,f.state.sales[0].id);
+ assert.equal(f.saves,1);
+ assert.deepEqual(f.state.reservations,before.reservations);
+ assert.equal(stockLedgerViolation(before,f.state),null);
+ const forged=structuredClone(f.state);forged.sales=[];
+ assert.equal(stockLedgerViolation(before,forged).reason,'invalid-warehouse-sale');
+});
+test('manual sale respects a reserved FBO lot and can combine both free balances in one sale',()=>{
+ const f=fixture();
+ f.state.reservations.push({id:'draft',productId:'sweet',source:'FBO',active:true,warehouseQty:3,warehouseLots:[{purchaseId:'lot',qty:3}]});
+ assert.match(f.ctx.saleSourceOptions(f.state.products[0]),/Со склада · 2 шт\./);
+ const before=structuredClone(f.state);
+ f.ctx.createSale(false);
+ assert.deepEqual(f.state,before);
+ assert.match(f.alerts[0],/2 шт/);
+ f.state.products[0].stock=4;
+ f.state.purchases.push({id:'sale-stock',productId:'sweet',status:'received',qty:4,remainingQty:4,unitCost:70});
+ vm.runInContext(['fifoLots','fifoConsume'].map(line).join('\n'),f.ctx);
+ const stockBefore=structuredClone(f.state);
+ f.fields.saleSource.value='both';f.fields.sq.value='4';f.ctx.createSale(false);
+ assert.equal(f.state.products[0].stock,2);
+ assert.equal(f.state.purchases[1].remainingQty,2);
+ assert.equal(f.ctx.purchaseAtWarehouseQty('sweet'),3);
+ assert.equal(f.state.sales.length,1);
+ assert.equal(f.state.sales[0].cost,90);
+ assert.equal(stockLedgerViolation(stockBefore,f.state),null);
 });
 test('warehouse writeoff takes exact oldest lots and excludes received stock, transit, baskets and other products',()=>{
  const f=fixture(),first=f.state.purchases[0];first.qty=2;first.buyTotal=200;first.delivery=20;

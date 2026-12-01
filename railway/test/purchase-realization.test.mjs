@@ -56,6 +56,18 @@ test('confirmed sales are combined by exact lot across all items of a shipment a
   assert.doesNotMatch(f.sheet(), /полностью продана/);
 });
 
+test('a direct manual sale counts toward realizing a received warehouse lot', () => {
+  const f = fixture();
+  Object.assign(f.state.purchases[0], { status: 'at_warehouse', warehouseWrittenOffQty: 2 });
+  f.state.sales.push(
+    sale('r', 'a', 'red', { fifoLots: [{ purchaseId: 'a', qty: 2, unitCost: 200, stockScope: 'at_warehouse' }] }),
+    sale('b', 'b', 'blue')
+  );
+  assert.equal(f.result().complete, true);
+  assert.equal(f.result().profit, 1000);
+  assert.match(f.window.purchaseRealizationLabel(f.result()), /Продано 4 из 4 шт/);
+});
+
 test('automatic FIFO starts with new purchases and does not guess when older stock is mixed in', () => {
   const old = { ...lot('old', 'red'), shipmentId: 'old-shipment', remainingQty: 1, landedUnitCost: 150 };
   const editedOld = { ...old, purchaseRealizationTracked: true };
