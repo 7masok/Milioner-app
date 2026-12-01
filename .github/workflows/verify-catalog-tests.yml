@@ -1,7 +1,7 @@
 name: Verify catalog changes
 on:
-  push:
-    branches: [verify/catalog-link-filters]
+  pull_request:
+    branches: [fix/catalog-link-filters]
 permissions:
   contents: read
 jobs:
