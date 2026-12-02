@@ -546,7 +546,8 @@ export function createKaspiMarketingService({
       if (!data?.account || data.reconnect) throw fail('Подключите Kaspi Маркетинг', 409);
       if (String(data.account.id) !== accountId) throw fail('Подключён другой магазин Kaspi', 409);
       if (data.providerRetryAt > now()) throw fail('Дождитесь окончания ограничения Kaspi', 429, {retryAt:data.providerRetryAt});
-      if (input.weekStart && (data.bidChanges || []).some(change => change.at >= input.weekStart
+      const unchangedSince=input.unchangedSince||input.weekStart;
+      if (unchangedSince && (data.bidChanges || []).some(change => change.at >= unchangedSince
         && change.accountId === accountId && change.campaignId === campaignId && change.sku === sku)) {
         return {ok:true,skipped:true};
       }
@@ -633,7 +634,7 @@ kaspiMarketingRouter.use(noStore, requireConfiguredSession, requireTrustedOrigin
 kaspiMarketingRouter.get('/state', asyncRoute(async (_req, res) => res.json(await service.state())));
 kaspiMarketingRouter.get('/identities', asyncRoute(async (_req,res)=>res.json(await kaspiIdentityCollector.snapshot())));
 kaspiMarketingRouter.get('/products', asyncRoute(async (req,res)=>res.json(await service.products(req.query))));
-kaspiMarketingRouter.put('/bid', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.setBid({...req.body,weekStart:undefined}))));
+kaspiMarketingRouter.put('/bid', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.setBid({...req.body,weekStart:undefined,unchangedSince:undefined}))));
 kaspiMarketingRouter.post('/connect', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.connect(req.body))));
 kaspiMarketingRouter.post('/schedule', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.saveTime(req.body))));
 kaspiMarketingRouter.post('/disconnect', requireWritesEnabled, asyncRoute(async (_req, res) => res.json(await service.disconnect())));
