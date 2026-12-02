@@ -325,3 +325,26 @@ test('a pending registration adopts an existing exact track and imports the carr
  assert.match(f.ctx.amanShipmentHtml('main',[row]),/263,86/);
  assert.equal(f.requests.filter(r=>r.options.method!=='GET').length,0);
 });
+
+test('carrier delivery follows a unique tracking number with insignificant spacing and case differences',async()=>{
+ const f=stagedFixture(),row=f.ctx.state.purchases[0];
+ delete row.amantransOrderId;
+ delete row.amantransAccountId;
+ row.amantransTrack='  ab 123  ';
+ row.delivery=0;
+ f.view.orders[0].track='AB123';
+ await f.ctx.openAmanTrans('main');
+ assert.equal(row.amantransOrderId,'11');
+ assert.equal(row.delivery,201.2);
+ assert.equal(row.landedUnitCost,(10000+201.2)/2);
+ assert.equal(f.requests.length,1);
+});
+
+test('carrier refresh leaves the shared parcel delivery allocation intact',async()=>{
+ const f=stagedFixture(),row=f.ctx.state.purchases[0];
+ row.amantransTrack=f.view.orders[0].track;
+ row.sharedDeliveryWith='second-purchase';
+ row.delivery=0;
+ await f.ctx.openAmanTrans('main');
+ assert.equal(row.delivery,0);
+});

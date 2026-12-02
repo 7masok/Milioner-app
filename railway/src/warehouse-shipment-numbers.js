@@ -3,7 +3,7 @@ import { pool, transaction } from './db.js';
 function shipmentKeys(purchases){
   const shipments=new Map();
   for(const row of purchases||[]){
-    if(!row||row.inventoryAdjustment||row.opening||row.returnAdjustment)continue;
+    if(!row||row.inventoryAdjustment||row.opening||row.returnAdjustment||row.relocation)continue;
     const key=String(row.shipmentId||row.id||'');
     if(!key)continue;
     const time=Number(row.createdAt||row.orderedAt||row.date)||0;

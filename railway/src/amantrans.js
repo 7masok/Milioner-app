@@ -45,7 +45,7 @@ function purchaseTrack(row){
 function warehouseDeclarationCandidates({purchases,products},accountId){
  const groups=new Map(),tracks=new Map(),names=new Map(products.map(row=>[row.id,row.name]));
  for(const row of purchases){
-  if(row.inventoryAdjustment||row.opening||row.returnAdjustment)continue;
+  if(row.inventoryAdjustment||row.opening||row.returnAdjustment||row.relocation)continue;
   const key=String(row.shipmentId||row.id||'');
   if(!key)continue;
   if(!groups.has(key))groups.set(key,[]);
@@ -55,7 +55,7 @@ function warehouseDeclarationCandidates({purchases,products},accountId){
  const candidates=[];
  for(const [key,items] of groups){
   const track=purchaseTrack(items[0]);
-  if(!track||tracks.get(track)!==1||items.some(row=>purchaseTrack(row)!==track
+  if(!track||tracks.get(track)!==1||items.some(row=>row.sharedDeliveryWith||purchaseTrack(row)!==track
    ||!['to_forwarder','to_me'].includes(row.status)||row.workflowStageId==='cart'
    ||row.amantransAccountId&&String(row.amantransAccountId)!==accountId
    ||row.amantransPendingTrack&&(row.amantransPendingTrack!==track||row.amantransOrderId&&row.amantransSyncedTrack!==track)
