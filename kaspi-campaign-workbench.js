@@ -329,7 +329,8 @@
     .kaw-product-summary.has-stats { padding-block:5px; }
     .kaw-product-summary .kaw-name { font-size:10px; line-height:1.15; white-space:normal; overflow-wrap:anywhere; }
     .kaw-product-summary .kaw-name > b { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-    .kaw-product-summary.kaw-needs-link { height:auto; }
+    .kaw-product-summary.kaw-needs-link,.kaw-product-summary:has(.kaw-stock-zero) { height:auto; }
+    .kaw .kaw-stock-zero { display:inline-block; max-width:100%; color:#852b19; background:#ffeadf; border-radius:4px; padding:2px 4px; font-size:10px; font-weight:650; line-height:1.2; }
     .kaw-product-summary .kaw-unlinked { color:#814300; background:#fff0d1; padding:2px 3px; border-radius:4px; }
     .kaw-unlinked > small { display:block; font-size:9px; font-weight:700; }
     .kaw-product-summary .kaw-unlinked > b { -webkit-line-clamp:2; }
@@ -612,9 +613,9 @@
     const form = item && !m.costError && forms.has(row.productId) && !running ? '<form class="kaw-form" data-ka-test="'+esc(row.productId)+'">'
       + '<label>Было, ₸<input required type="number" name="before" min="1" step="0.01"'+(change?.weekly?' readonly':'')+' value="'+(change?.before ?? m.price ?? '')+'"></label>'
       + '<label>Стало, ₸<input required type="number" name="after" min="1" step="0.01"'+(change?.weekly?' readonly':'')+' value="'+(change?.after ?? '')+'"></label>'
-      + '<label>Дней<input required type="number" name="days" min="1" max="60"'+(change?.weekly?' readonly':'')+' value="'+(change?.weekly?7:14)+'"></label>'
+      + '<label>Дней<input required type="number" name="days" min="1" max="60"'+(change?.weekly?' readonly':'')+' value="'+(change?.weekly?(change.days||7):14)+'"></label>'
       + '<button class="btn dark" type="submit">Начать</button></form><div class="kaw-note">Цена передаётся через прайс Kaspi. Начни тест после обновления цены в магазине. «Было» — прежняя цена, «Стало» — новая. Кнопка «Начать» не меняет цену.</div>' : '';
-    const experimentProposal = m.weeklyPrice && !m.costError ? '<div class="kaw-note"><b>Тест недели · '+cash(m.price)+' → '+cash(m.weeklyPrice)
+    const experimentProposal = m.weeklyPrice && !m.costError ? '<div class="kaw-note"><b>Тест на 14 дней · '+cash(m.price)+' → '+cash(m.weeklyPrice)
       +' · ≥'+cash(m.testProfitFloor)+' до рекламы</b></div><div class="kaw-note">Себестоимость на складе '+cash(m.testCost)+' за шт. Минимальная прибыль — 50% себестоимости, от 100 ₸ после комиссии и доставки.</div>' : '';
     const bidProposal = m.weeklyBid ? '<div class="kaw-note"><b>'+esc(m.weeklyBid.text)+'</b></div>' : '';
     const controls = item && (running || !m.costError && !change?.weekly) ? '<div class="kaw-toolbar"><button type="button" data-ka-'+(running ? 'finish' : 'open-test')+'="'+esc(row.productId)+'">'+(running ? 'Завершить тест' : 'Тест цены')+'</button></div>' : '';
@@ -662,6 +663,12 @@
       + bid+price+cell('Прогноз ≈',m.totalProfit == null ? (m.profitReason || 'Заказы загружаются') : 'Прогноз по заказам товара в Kaspi за период после всех расходов и всей рекламы, по расчётным тарифам',m.totalProfit,!!m.totalPreliminary);
   }
 
+  function stockBadge(item) {
+    if(!item || typeof productAvailableStock!=='function' || !kaspiSkus(item).some(Boolean))return '';
+    if(productAvailableStock(item)!==0)return '';
+    return '<small class="kaw-stock-zero">Нет в наличии</small>';
+  }
+
   function renderProduct(row, campaign, m, kind, t, at) {
     const key = JSON.stringify([campaign.key, row.sku, row.productId, row.name, ...(!row.sku && row.linkKey ? [row.linkKey] : [])]);
     const open = productExpanded.has(key);
@@ -672,7 +679,7 @@
     detailBodies.set(key, body);
     const cells = productCells(row,campaign,m,key);
     const bidInput = bidRows.get(key);
-    const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены</small>' : m.weeklyPrice ? '<small>Тест недели</small>' : '';
+    const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены · '+Math.min(t.days,1+Math.floor((at-t.startedAt)/DAY))+'/'+t.days+'</small>' : m.weeklyPrice ? '<small>Тест на 14 дней</small>' : '';
     const editor = bidForms.has(key) && bidInput ? '<form class="kaw-form kaw-bid-form" data-ka-bid-form="'+esc(key)+'">'
       +'<label>Ставка за клик, ₸<input name="bid" type="number" min="3" step="0.01" required value="'+(m.weeklyBid?.bid ?? bidInput.bid ?? '')+'"></label>'
       +'<button class="btn dark" type="submit">Применить</button><button class="btn" type="button" data-ka-bid-cancel="'+esc(key)+'">Отмена</button>'
@@ -683,7 +690,7 @@
       +'<button class="btn dark" type="submit">Сохранить</button><button class="btn" type="button" data-ka-price-cancel="'+esc(key)+'">Отмена</button>'
       +'<span class="kaw-note" role="status"></span></form><div class="kaw-note">Прайс Kaspi · '+esc(priceInput.sku)+'. Изменение передаётся через прайс.</div>' : '';
     return '<details class="kaw-product" data-ka-product="'+esc(key)+'"'+(open?' open':'')+'><summary class="kaw-row kaw-product-summary'+(row.lines.length?' has-stats':'')+(unlinked?' kaw-needs-link':'')+'" title="'+esc(name || 'Нужна привязка')+'">'
-      + '<span class="kaw-name'+nameClass+'">'+(unlinked?'<small>Нужна привязка</small>':'')+(name?'<b>'+esc(name)+'</b>':'')+testBadge+'</span>'
+      + '<span class="kaw-name'+nameClass+'">'+(unlinked?'<small>Нужна привязка</small>':'')+(name?'<b>'+esc(name)+'</b>':'')+testBadge+stockBadge(prod(row.productId))+'</span>'
       + cells + '<span class="kaw-caret" aria-hidden="true">⌄</span></summary>'
       + '<div class="kaw-panel" data-ka-body'+(open?' data-ka-filled':'')+'>'+(open?body():'')+'</div></details>'+editor+priceEditor;
   }
@@ -907,7 +914,7 @@
       for(const plan of report.plans||[])productRow(plan.productId,plan.sku).plans.push(plan);
       for(const bid of [...actions,...observed])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.bids.push(bid);
       for(const bid of report.weekBidChanges||[])productRow(bid.productId||skuToProduct.get(String(bid.sku)),bid.name)?.during.push(bid);
-      if(priceTest)productRow(priceTest.productId,priceTest.name).test=priceTest;
+      for(const test of [priceTest,...(report.priceTests||[])])if(test?.productId)productRow(test.productId,test.name).test=test;
       const periodEvents=new Map();
       function record(id,at,key,label) {
         if(!id||!(at>=from&&at<from+7*DAY))return;
@@ -925,7 +932,7 @@
       }
       const previousReport=reports.find(other=>other.to===iso(from-DAY));
       for(const bid of [...(previousReport?.actions||[]),...(previousReport?.observed||[]),...(report.weekBidChanges||[])])recordBid(bid);
-      for(const test of [previousReport?.priceTest,...Object.values(state.settings.kaspiPriceTests||{}).filter(test=>test.automatic)]){
+      for(const test of [previousReport?.priceTest,...(previousReport?.priceTests||[]),...Object.values(state.settings.kaspiPriceTests||{}).filter(test=>test.automatic)]){
         if(test?.startedAt)record(test.productId,test.startedAt,'price-'+test.startedAt,'Цена в прайсе '+cash(test.before)+' → '+cash(test.after));
       }
       for(const change of report.weekPriceChanges||[]){
@@ -1017,7 +1024,7 @@
       const summary=totals?'<p><b>Прогноз к прошлой неделе</b> · '+difference(delta(old?.profit,totals.profit))+'</p>'
         +table(withCpc(old),withCpc(totals),prev,next,metrics):'';
       const applied=actions.filter(bid=>bid.status==='applied').length;
-      const awaiting=index===0&&(applied||priceTest)?'<p class="kaw-note">Изменения после '+esc(weekDate.format(dayStart(report.to)))
+      const awaiting=index===0&&(applied||priceTest||report.priceTests?.length)?'<p class="kaw-note">Изменения после '+esc(weekDate.format(dayStart(report.to)))
         +' · недельный результат в отчёте за '+esc(span({from:iso(from+7*DAY),to:iso(from+13*DAY)}))+'.</p>':'';
       return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'
         +esc(next+' '+String(report.to).slice(0,4))+'</b><span class="kaw-caret">▾</span></summary><div class="kaw-weekly-body">'
@@ -1026,7 +1033,9 @@
         +(statuses[report.status]||reasons[report.reason]?'<p class="kaw-note">'+[statuses[report.status],reasons[report.reason]].filter(Boolean).map(esc).join(' · ')+'</p>':'')
         +(actions.length?'<p class="kaw-note">После недели Kaspi подтвердил ставки · '+applied+' из '+actions.length+'</p>':'')
         +(priceTest?'<p class="kaw-note"><b>После недели запущен тест цены</b> · '+esc(prod(priceTest.productId)?.name||priceTest.name)
-          +' · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</p>':'')+awaiting+grouped+extra+'</div></details>';
+          +' · '+cash(priceTest.before)+' → '+cash(priceTest.after)+' в прайсе</p>':'')+(report.priceTests||[]).map(test=>'<p class="kaw-note">'+esc(dateTime.format(test.startedAt))
+          +' · тест на '+value(test.days)+' дней · '+esc(prod(test.productId)?.name||test.name||test.productId)
+          +' · '+cash(test.before)+' → '+cash(test.after)+'</p>').join('')+awaiting+grouped+extra+'</div></details>';
     }).join('');
   }
 
@@ -1093,8 +1102,8 @@
         return {...x,m:{...x.m,testCost,...testPriceTerms(testCost,rates)}};
       });
     const weeklyDraft=state.settings.kaspiWeeklyPriceDraft;
-    const priceCandidate = !(weeklyDraft && prod(weeklyDraft.productId)) && !Object.values(list).some(t=>active(t,at) || t.startedAt>=at-7*DAY)
-      ? priceCandidates.filter(({m})=>m.testPriceFloor<m.price)
+    const priceCandidate = !(weeklyDraft && prod(weeklyDraft.productId)) && state.settings.kaspiDailyPriceRun?.day!==iso(at) && !Object.values(list).some(t=>(t.automatic || t.weekly) && t.startedAt && iso(t.startedAt)===iso(at))
+      ? priceCandidates.filter(({m,t})=>m.testPriceFloor<m.price && !active(t,at) && !(t?.automatic&&!t.decision&&!t.stoppedAt))
         .sort((a,b)=>Number(b.m.bid===minBid)-Number(a.m.bid===minBid) || b.m.views-a.m.views)[0] : null;
     const filters = {all:'Все', lower:'Снизить', raise:'Поднять', price:'Тест цены', card:'Карточка', keep:'Оставить',margin:'Маржа',watch:'Мало данных',score:'Оценка < 7'};
     const renderRow = (x,c) => {
@@ -1130,7 +1139,7 @@
         const bidRowsShown=new Set(bidProposals.map(x=>x.row));
         const blocked = blockedPrices.filter(x=>!bidRowsShown.has(x.row)).map(x=>renderRow(x,x.campaign)).join('');
         const proposal = priceCandidate ? renderRow({...priceCandidate,kind:'price',m:{...priceCandidate.m,weeklyPrice:priceCandidate.m.testPriceFloor}},priceCandidate.campaign) : '';
-        const running=Object.values(list).map(t => renderRow({
+        const running=Object.values(list).sort((a,b)=>Number(active(b,at))-Number(active(a,at))||b.startedAt-a.startedAt).map(t => renderRow({
         row:{productId:t.productId,sku:'',name:prod(t.productId)?.name||t.name,lines:[]},m:{},t,
         kind:active(t,at)?'test':'unknown',
         },{key:'tests'})).join('');
@@ -1139,9 +1148,10 @@
           m:{price:draft.after},kind:'unknown'}, {key:'tests'}) : '';
         return '<form class="kaw-form" data-ka-limit-form><label>Потолок ставки, ₸<input type="number" min="3" step="0.01" name="limit" required value="'+bidLimit()+'"></label>'
           +'<button type="submit" class="btn">Сохранить</button></form>'
+          +'<p class="kaw-note">Каждый день до одного нового товара. Тест цены длится 14 полных дней.</p>'
           + (proposal || running || proposedTest || bidProposals.length || blocked
           ? proposal+proposedTest+running+blocked+bidProposals.map(x=>renderRow(x,x.campaign)).join('')
-          : empty(weekly ? 'По последним семи дням пока нет подходящего теста.' : 'Для недельного теста нужны семь подтверждённых дней рекламы.'));
+          : empty(weekly ? 'По последним семи дням пока нет подходящего теста.' : 'Для выбора товара нужны семь подтверждённых дней рекламы.'));
       }
       const group = report.prepared.filter(({campaign}) => history ? !campaign.latest && (campaign.spend > 0
         || [...campaign.products.values()].some(row => row.lines.some(hasActivity))) : campaign.latest);
@@ -1360,7 +1370,7 @@
           status.textContent='Сохраняю цену…';
           try {
             const result=await window.kaspiAdvertisingPrices.save(row.productId,price);
-            const change={before:result.previous ?? row.price,after:result.price,weekly:!!row.weeklyPrice,...(row.rates?{rates:row.rates}:{})};
+            const change={before:result.previous ?? row.price,after:result.price,days:14,weekly:!!row.weeklyPrice,...(row.rates?{rates:row.rates}:{})};
             priceChanges.set(row.productId,change);
             if (row.weeklyPrice) {
               state.settings.kaspiWeeklyPriceDraft={...change,productId:row.productId};
@@ -1428,7 +1438,7 @@
         const testError = cost==null ? missingTestCost
           : weekly && after<terms.testPriceFloor ? 'Минимальная цена теста — '+cash(terms.testPriceFloor)+'. Себестоимость изменилась.'
           : !(before>0 && after>0) || before===after || !Number.isInteger(length) || length<1 || length>60
-            || weekly && (length!==7 || before!==change.before || after!==change.after) ? 'Укажи новую цену, отличную от прежней.' : '';
+            || weekly && (length!==(change.days||7) || before!==change.before || after!==change.after) ? 'Укажи новую цену, отличную от прежней.' : '';
         if (testError) {
           const field = event.target.elements.after;
           field.setCustomValidity(testError);

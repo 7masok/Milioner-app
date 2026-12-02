@@ -96,9 +96,9 @@ function templateInfo(rawXml){
   while((match=offerRe.exec(String(rawXml||'')))){const whole=match[0],sku=xmlDecode(match[2]).trim();if(!sku||offers.has(sku))continue;const stores=new Set(),availabilityRe=/<availability\b[^>]*\bstoreId\s*=\s*(["'])([^"']+)\1[^>]*\/?>/gi;let availability;while((availability=availabilityRe.exec(whole))){const storeId=xmlDecode(availability[2]).trim();if(storeId){stores.add(storeId);storeIds.add(storeId)}}offers.set(sku,{stores,name:xmlText(whole,'model'),brand:xmlText(whole,'brand'),price:Math.max(0,n(xmlText(whole,'price')||xmlText(whole,'cityprice'),0))})}
   return {offers,storeIds:[...storeIds]};
 }
-async function warehouseKaspiRows(){
-  const stateResult=await pool.query('SELECT payload FROM warehouse_state WHERE id=1');
-  const snapshot=await hydrateWarehouseProducts(pool, await hydrateWarehouseReservations(pool, parsePayload(stateResult.rows[0]?.payload))),availability=warehouseAvailability(snapshot),combined=new Map();
+async function warehouseKaspiRows(db=pool){
+  const stateResult=await db.query('SELECT payload FROM warehouse_state WHERE id=1');
+  const snapshot=await hydrateWarehouseProducts(db, await hydrateWarehouseReservations(db, parsePayload(stateResult.rows[0]?.payload))),availability=warehouseAvailability(snapshot),combined=new Map();
   for(const product of(Array.isArray(snapshot.products)?snapshot.products:[])){
     const productId=String(product?.id||''),aliases=Array.isArray(product?.kaspiAliases)?product.kaspiAliases:[];
     for(const rawSku of [product?.kaspi,...aliases]){const sku=String(rawSku||'').trim();if(!sku||combined.has(sku))continue;combined.set(sku,{sku,productId,name:String(product?.name||''),brand:String(product?.brand||'LuxAr'),price:Math.max(0,n(product?.kaspiPrice,0)),stock:availability.available(productId)})}
@@ -154,7 +154,7 @@ async function liveKaspiXml() {
   });
 }
 
-export async function kaspiFeedRows(){return warehouseKaspiRows()}
+export async function kaspiFeedRows(db=pool){return warehouseKaspiRows(db)}
 
 
 export const kaspiFeedHandler = asyncRoute(async (req,res) => {

@@ -434,10 +434,10 @@ test('weekly price uses half the unit cost with a 100 ₸ minimum and rejects a 
     panel.click({kaMode:'tests'});
     await new Promise(resolve=>setImmediate(resolve));
     if (price==null) {
-      assert.doesNotMatch(panel.innerHTML,/>Тест недели</);
+      assert.doesNotMatch(panel.innerHTML,/>Тест на 14 дней</);
       continue;
     }
-    assert.match(panel.innerHTML,/>Тест недели</);
+    assert.match(panel.innerHTML,/>Тест на 14 дней</);
     const key=JSON.stringify(['42:19','A','p',product.name]);
     assert.ok(panel.expand({kaProduct:key}).includes(current+' ₸ → '+price+' ₸ · ≥'+profit+' ₸'));
     panel.click({kaPrice:key});
@@ -472,7 +472,7 @@ test('missing warehouse cost lights up just the name, explains the block and pre
   await new Promise(resolve=>setImmediate(resolve));
   const key=JSON.stringify(['42:19','A','p',product.name]);
   assert.match(panel.innerHTML,/class="kaw-name kaw-cost-error"><b>Брелок<\/b><\/span>/);
-  assert.doesNotMatch(panel.innerHTML,/>Тест недели</);
+  assert.doesNotMatch(panel.innerHTML,/>Тест на 14 дней</);
   const detail=panel.expand({kaProduct:key});
   assert.match(detail,/равна нулю или не указана/);
   assert.doesNotMatch(detail,/data-ka-open-test/);
@@ -621,4 +621,13 @@ test('weekly outcomes use dated confirmed changes and order forecasts from the c
  assert.match(section,/Прибыль по заказам ≈ 200 ₸ → ≈ 300 ₸ · <b class="kaw-positive">\+100 ₸/);
  assert.doesNotMatch(section,/10 ₸|14 ₸|690 ₸/);
  assert.match(section,/Следующий шаг · начат тест цены/);
+});
+
+test('Kaspi flags zero free stock beside the product name and keeps positive and unlinked rows unmarked',()=>{
+ const lines=[{date:'2026-11-17',sku:'A',amount:12},{date:'2026-11-17',sku:'unmatched',amount:13}];
+ for(const stock of [0,4]){
+   const panel=mount([batch(1,1,lines)],{},[],{},{productAvailableStock:()=>stock});
+   const body=panel.expand({kaCampaign:'42:1'});
+   assert.equal((body.match(/>Нет в наличии</g)||[]).length,stock===0?1:0);
+ }
 });

@@ -60,3 +60,27 @@ test('Kaspi product history combines the retained and archived weeks and reads p
   assert.equal((await readKaspiProductWeeks('q',db)).priceChanges.length,0);
  } finally {await db.close();}
 });
+
+test('daily price starts survive retries, coexist with older tests and retain each start in product history', async()=>{
+ const {startDailyTest,dailySlotTaken,kaspiReportWeek}=await import('../src/kaspi-weekly.js');
+ const {kaspiProductWeeks}=await import('../src/kaspi-weekly-history.js');
+ const now=Date.parse('2026-12-02T23:58:00+05:00'), next=now+3*60000;
+ const settings={kaspiPriceTests:{old:{productId:'old',days:7,weekly:true,automatic:true,startedAt:now-86400000}}};
+ const candidate=productId=>({productId,price:790,name:productId,metrics:{testPriceFloor:490}});
+ let writes=0;
+ const start=(productId,at,ok=true)=>startDailyTest(settings,candidate(productId),'1',at,async()=>{writes++;return ok});
+ assert.equal(await start('old',now),null);
+ assert.equal(writes,0);
+ assert.equal(await start('a',now,false),null);
+ assert.equal(dailySlotTaken(settings,now),false);
+ assert.equal((await start('a',now)).days,14);
+ assert.equal(await start('b',now+60000),null);
+ assert.equal(writes,2);
+ assert.equal(dailySlotTaken(settings,next),false);
+ assert.equal(await start('a',next),null);
+ assert.equal((await start('b',next)).days,14);
+ assert.equal(settings.kaspiPriceTests.old.days,7);
+ const report=settings.kaspiWeeklyReports[kaspiReportWeek(next).week];
+ assert.equal(report.priceTests.length,2);
+ assert.equal(kaspiProductWeeks([report],'a',null).tests[0].startedAt,now);
+});
