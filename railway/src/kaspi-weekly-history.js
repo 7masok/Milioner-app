@@ -78,7 +78,7 @@ export function kaspiProductWeeks(reports, productId, activeTest) {
       if (previous?.before != null && event.before == null) continue;
       changes.set(key,{at,before:event.before,bid:event.bid,campaign:event.campaign,reason:event.reason});
     }
-    if (matches(report.priceTest)) tests.set(report.priceTest.startedAt,report.priceTest);
+    for(const test of [report.priceTest,...(report.priceTests||[])])if(matches(test))tests.set(test.startedAt,test);
   }
   if (matches(activeTest)) tests.set(activeTest.startedAt,{...tests.get(activeTest.startedAt),...activeTest});
   return {
