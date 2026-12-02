@@ -26,16 +26,16 @@
   if(snapshot.fetchedAt&&!snapshot.lastError&&Date.now()-snapshot.fetchedAt<=10*60000&&typeof purchaseWorkflow==='function'){
    const groups=new Map(),tracks=new Map(),used=new Set(),workflow=purchaseWorkflow(),paid=workflow.findIndex(x=>x.id==='paid'||x.amantransStatus==='NEW');
    for(const row of state.purchases||[]){const key=String(row.shipmentId||row.id||'');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);if(row.amantransOrderId)used.add(String(row.amantransOrderId));}
-   for(const items of groups.values())for(const track of new Set(items.map(x=>rowTrack(x)).filter(Boolean)))tracks.set(track,(tracks.get(track)||0)+1);
+   for(const items of groups.values())for(const track of new Set(items.map(x=>normalizedTrack(rowTrack(x))).filter(Boolean)))tracks.set(track,(tracks.get(track)||0)+1);
    for(const items of groups.values()){
-    const track=purchaseTrack(items);
-    if(paid<0||!track||tracks.get(track)!==1||items.some(x=>x.amantransOrderId||x.amantransPendingTrack&&x.amantransPendingTrack!==track||x.amantransAccountId&&String(x.amantransAccountId)!==snapshot.accountId||rowTrack(x)!==track||!['to_forwarder','to_me'].includes(purchaseStatus(x))||workflow.findIndex(s=>s.id===purchaseWorkflowStage(x))<paid))continue;
-    const matches=snapshot.orders.filter(x=>x.track===track);
+    const track=normalizedTrack(purchaseTrack(items));
+    if(paid<0||!track||tracks.get(track)!==1||items.some(x=>x.amantransOrderId||x.amantransPendingTrack&&normalizedTrack(x.amantransPendingTrack)!==track||x.amantransAccountId&&String(x.amantransAccountId)!==snapshot.accountId||normalizedTrack(rowTrack(x))!==track||!['to_forwarder','to_me'].includes(purchaseStatus(x))||workflow.findIndex(s=>s.id===purchaseWorkflowStage(x))<paid))continue;
+    const matches=snapshot.orders.filter(x=>normalizedTrack(x.track)===track);
     if(matches.length!==1||used.has(String(matches[0].id)))continue;
     const carrier=matches[0],key=String(items[0].shipmentId||items[0].id);
     if(carrier.hidden||Object.entries(snapshot.purchaseLinks||{}).some(([owner,link])=>owner===key?String(link.id)!==carrier.id:String(link.id)===carrier.id))continue;
     used.add(String(carrier.id));
-    for(const row of items){row.amantransOrderId=String(carrier.id);row.amantransAccountId=snapshot.accountId;row.amantransSyncedTrack=track;}changed=true;
+    for(const row of items){row.amantransOrderId=String(carrier.id);row.amantransAccountId=snapshot.accountId;row.amantransSyncedTrack=carrier.track;}changed=true;
    }
   }
   if(changed)save();return changed;
@@ -83,7 +83,7 @@
   for(const items of groups.values())for(const id of new Set(items.map(x=>String(x.amantransOrderId||'')).filter(Boolean)))used.set(id,(used.get(id)||0)+1);
   for(const items of groups.values()){
    const first=items[0],id=String(first.amantransOrderId||''),carrier=order(id);
-   if(!id||used.get(id)!==1||!carrier||carrier.track!==purchaseTrack(items)||items.some(x=>String(x.amantransOrderId||'')!==id||String(x.amantransAccountId||'')!==snapshot.accountId||!['to_forwarder','to_me'].includes(purchaseStatus(x))||workflow.findIndex(stage=>stage.id===purchaseWorkflowStage(x))<paid||rowTrack(x)!==carrier.track))continue;
+   if(!id||used.get(id)!==1||!carrier||!normalizedTrack(carrier.track)||items.some(x=>x.sharedDeliveryWith||String(x.amantransOrderId||'')!==id||String(x.amantransAccountId||'')!==snapshot.accountId||!['to_forwarder','to_me'].includes(purchaseStatus(x))||workflow.findIndex(stage=>stage.id===purchaseWorkflowStage(x))<paid||normalizedTrack(rowTrack(x))!==normalizedTrack(carrier.track)))continue;
    if(carrier.totalKzt==null||!Number.isFinite(Number(carrier.totalKzt))||Number(carrier.totalKzt)<=0)continue;
    const total=Math.round(Number(carrier.totalKzt)*100)/100,current=items.reduce((n,x)=>n+Math.max(0,Number(x.delivery)||0),0),previous=first.amantransDeliveryTotal;
    // An entered amount is a manual override. Keep it, including a manual zero
@@ -95,7 +95,7 @@
    let allocated=0,weight=0;const cents=Math.round(total*100);
    for(let i=0;i<items.length;i++){
     const row=items[i];weight+=buy>0?buys[i]:Number(row.qty);const through=i===items.length-1?cents:Math.round(cents*weight/base),share=(through-allocated)/100;allocated=through;
-    row.delivery=share;row.shipmentDeliveryTotal=total;row.amantransDeliveryTotal=total;row.amantransDeliveryObservedAt=snapshot.fetchedAt;
+    row.delivery=share;row.landedUnitCost=(buys[i]+share)/Number(row.qty);row.shipmentDeliveryTotal=total;row.amantransDeliveryTotal=total;row.amantransDeliveryObservedAt=snapshot.fetchedAt;
    }
    changed=true;
   }
@@ -122,6 +122,7 @@
  function rowTrack(row){
   if(!row)return '';
   if(Object.hasOwn(row,'amantransTrack'))return String(row.amantransTrack||'').trim();
+  if(row.amantransOrderId&&row.amantransSyncedTrack)return String(row.amantransSyncedTrack).trim();
   const batch=String(row.batch||'').trim();
   return /^Китай \d/.test(batch)?'':batch;
  }
@@ -224,10 +225,10 @@
  }
  function shipmentComparison(items,carrier){
   const warehouse=warehouseDeclaration(items);
-  const trackMatches=!!carrier.track&&items.every(row=>rowTrack(row)===carrier.track)
+  const trackMatches=!!carrier.track&&items.every(row=>normalizedTrack(rowTrack(row))===normalizedTrack(carrier.track))
    &&!duplicateTracks(items,carrier.track).length;
   const quantityKnown=Number.isSafeInteger(carrier.amount)&&carrier.amount>0;
-  const ready=snapshot.connected&&!snapshot.lastError&&trackMatches&&warehouse.name
+  const ready=snapshot.connected&&!snapshot.lastError&&!items.some(row=>row.sharedDeliveryWith)&&trackMatches&&warehouse.name
    &&Number.isFinite(warehouse.priceUsd)&&warehouse.priceUsd>0&&quantityKnown
    &&carrier.amount===warehouse.amount;
   return {warehouse,trackMatches,ready,changed:warehouse.name!==carrier.name||warehouse.priceUsd!==carrier.priceUsd};
@@ -274,7 +275,7 @@
  function paint(){for(const el of document.querySelectorAll('[data-aman-shipment]')){const key=decodeURIComponent(el.dataset.amanShipment),items=typeof state!=='undefined'?(state.purchases||[]).filter(x=>String(x.shipmentId||x.id||'')===key):[];el.outerHTML=amanShipmentHtml(key,items);}const box=document.getElementById('amanSettings');if(box)box.innerHTML=connectedCard();}
  window.amanShipmentHtml=function(key,items){
   const row=linkedShipment(items),requested=items.some(x=>x.amantransAutoRequestedAt);
-  const error=row&&items.every(item=>rowTrack(item)===row.track&&(!item.amantransPendingTrack||item.amantransPendingTrack===row.track))?null:sendErrors.get(key);
+  const error=row&&items.every(item=>normalizedTrack(rowTrack(item))===normalizedTrack(row.track)&&(!item.amantransPendingTrack||normalizedTrack(item.amantransPendingTrack)===normalizedTrack(row.track)))?null:sendErrors.get(key);
   const label=sending.has(key)?'Синхронизирую трек…':error?error:row?row.statusLabel+(snapshot.lastError?' · нет обновления':'')
    :items.some(x=>x.amantransOrderId)?'Связь требует проверки':requested?'Ожидает отправки':'';
   let details='';
@@ -310,8 +311,21 @@
  window.amanRefresh=async button=>{button.disabled=true;button.textContent='Обновляю…';try{accept(await request('/sync','POST'));renderManager();}catch(error){await load(true);alert(error.message);renderManager();}finally{button.disabled=false;}};
  window.amanHideOrder=async(id,hidden,button)=>{button.disabled=true;try{accept(await request('/orders/'+id+'/visibility','POST',{hidden}));renderManager();}catch(error){alert(error.message);}finally{button.disabled=false;}};
  window.amanBack=()=>renderManager();
- window.amanLink=function(id){if(!requireWarehouseEditReady())return;const target=order(id),items=rows();if(!target||!items.length)return alert('Закупка или отправление изменились. Откройте их заново.');for(const row of items){row.amantransOrderId=id;row.amantransAccountId=snapshot.accountId;}save();renderPurchases({listOnly:true});renderManager();};
- window.amanUnlink=function(){if(!requireWarehouseEditReady())return;for(const row of rows()){delete row.amantransOrderId;delete row.amantransAccountId;delete row.amantransAutoRequestedAt;}save();renderPurchases({listOnly:true});renderManager();};
+ window.amanLink=function(id){
+  if(!requireWarehouseEditReady())return;
+  const target=order(id),items=rows();
+  if(!target||!items.length)return alert('Закупка или отправление изменились. Откройте их заново.');
+  if((state.purchases||[]).some(row=>!items.includes(row)&&String(row.amantransOrderId)===id&&row.amantransAccountId===snapshot.accountId))return alert('Это отправление уже привязано к другой закупке. Для одной посылки используйте общую доставку.');
+  const previous=purchaseTrack(items);
+  if(previous&&normalizedTrack(previous)!==normalizedTrack(target.track)&&!confirm('Привязать отправление Aman Trans с треком '+target.track+' вместо '+previous+'?'))return;
+  for(const row of items){
+   if(Object.hasOwn(row,'amantransTrack'))row.amantransTrack=target.track;
+   row.amantransOrderId=id;row.amantransAccountId=snapshot.accountId;row.amantransSyncedTrack=target.track;
+   delete row.amantransAutoRequestedAt;delete row.amantransPendingTrack;delete row.amantransTrackOperationId;
+  }
+  save();renderPurchases({listOnly:true});renderManager();
+ };
+ window.amanUnlink=function(){if(!requireWarehouseEditReady())return;for(const row of rows()){delete row.amantransOrderId;delete row.amantransAccountId;delete row.amantransAutoRequestedAt;delete row.amantransSyncedTrack;delete row.amantransPendingTrack;delete row.amantransTrackOperationId;}save();renderPurchases({listOnly:true});renderManager();};
  window.amanEditOrder=function(id=''){
   const original=id?order(id):null;if(id&&!original)return alert('Обновите список Aman Trans');
   const items=rows(),name=items.map(x=>productNameById(x.productId,'')).filter(Boolean).join(', ').slice(0,200),fields=original?{name:original.name,track:original.track,priceUsd:original.priceUsd,amount:original.amount}:{name,track:'',priceUsd:'',amount:items.reduce((sum,x)=>sum+Number(x.qty||0),0)||1,shippingMethod:'Avto'};

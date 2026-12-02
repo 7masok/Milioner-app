@@ -14,6 +14,12 @@ function fixture(){
 test('only actual supplier purchases remain in shipment groups; returned FIFO lots and their accounting classification stay intact',()=>{
  const f=fixture(),before=JSON.stringify(f.state),groups=f.ctx.purchaseShipmentGroups();assert.deepEqual(Array.from(groups,x=>x.key),['buy','named-buy']);assert.equal(f.ctx.isRealPurchase(f.state.purchases[1]),true,'do not change the cost/FIFO source');assert.equal(JSON.stringify(f.state),before);
 });
+test('stock transferred out of sale stays available to warehouse accounting without appearing as a supplier purchase',()=>{
+ const f=fixture(),transfer={id:'delisted',productId:'a',status:'at_warehouse',qty:2,relocation:true};
+ f.state.purchases.push(transfer);
+ assert.deepEqual(Array.from(f.ctx.purchaseShipmentGroups(),g=>g.key),['buy','named-buy']);
+ assert.equal(f.state.purchases.at(-1),transfer);
+});
 test('Movement returns show order/shop/action, support order search and include no-stock defect receipts',()=>{
  const f=fixture(),before=JSON.stringify(f.state);f.ctx.showMovementReturns();assert.equal(f.els.moveType.value,'возврат');assert.match(f.els.movementList.innerHTML,/WB1 5902118694/);assert.match(f.els.movementList.innerHTML,/Брак WB · WB2 888 &lt;товар&gt;/);assert.doesNotMatch(f.els.movementList.innerHTML,/<товар>|>продажа</);f.els.moveQ.value='5902118694';f.ctx.renderMovement();assert.match(f.els.movementList.innerHTML,/WB1 5902118694/);assert.doesNotMatch(f.els.movementList.innerHTML,/Kaspi 123|WB2 888/);assert.equal(JSON.stringify(f.state),before);
 });
