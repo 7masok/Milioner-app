@@ -504,10 +504,10 @@
       if(!model||model.incomplete)return null;
       const row=model.products.find(row=>String(row.productId)===String(t.productId));
       if(row?.unknownCost)return null;
-      return (row?row.profit:0)/((until-from)/DAY);
+      return {profit:(row?row.profit:0)/((until-from)/DAY),orders:row?.orderCount??0};
     }
     const before=profit(beforeStart,beforeStart+end-testStart),after=profit(testStart,end);
-    return before==null||after==null?null:{before,after,basis:'orders'};
+    return before==null||after==null?null:{before:before.profit,after:after.profit,beforeOrders:before.orders,afterOrders:after.orders,basis:'orders'};
   }
 
   function linkCandidates(query) {
@@ -679,6 +679,9 @@
     detailBodies.set(key, body);
     const cells = productCells(row,campaign,m,key);
     const bidInput = bidRows.get(key);
+    const bidTest=state.settings.kaspiCapBidTests?.[row.productId]?.at(-1);
+    const runningBid=bidTest?.startedAt&&!bidTest.decision&&bidTest.sku===row.sku;
+    const bidBadge=runningBid?'<small>Тест ставки · '+cash(bidTest.before)+' → '+cash(bidTest.after)+'</small>':'';
     const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены · '+Math.min(t.days,1+Math.floor((at-t.startedAt)/DAY))+'/'+t.days+'</small>' : m.weeklyPrice ? '<small>Тест на 14 дней</small>' : '';
     const editor = bidForms.has(key) && bidInput ? '<form class="kaw-form kaw-bid-form" data-ka-bid-form="'+esc(key)+'">'
       +'<label>Ставка за клик, ₸<input name="bid" type="number" min="3" step="0.01" required value="'+(m.weeklyBid?.bid ?? bidInput.bid ?? '')+'"></label>'
@@ -690,7 +693,7 @@
       +'<button class="btn dark" type="submit">Сохранить</button><button class="btn" type="button" data-ka-price-cancel="'+esc(key)+'">Отмена</button>'
       +'<span class="kaw-note" role="status"></span></form><div class="kaw-note">Прайс Kaspi · '+esc(priceInput.sku)+'. Изменение передаётся через прайс.</div>' : '';
     return '<details class="kaw-product" data-ka-product="'+esc(key)+'"'+(open?' open':'')+'><summary class="kaw-row kaw-product-summary'+(row.lines.length?' has-stats':'')+(unlinked?' kaw-needs-link':'')+'" title="'+esc(name || 'Нужна привязка')+'">'
-      + '<span class="kaw-name'+nameClass+'">'+(unlinked?'<small>Нужна привязка</small>':'')+(name?'<b>'+esc(name)+'</b>':'')+testBadge+stockBadge(prod(row.productId))+'</span>'
+      + '<span class="kaw-name'+nameClass+'">'+(unlinked?'<small>Нужна привязка</small>':'')+(name?'<b>'+esc(name)+'</b>':'')+testBadge+bidBadge+stockBadge(prod(row.productId))+'</span>'
       + cells + '<span class="kaw-caret" aria-hidden="true">⌄</span></summary>'
       + '<div class="kaw-panel" data-ka-body'+(open?' data-ka-filled':'')+'>'+(open?body():'')+'</div></details>'+editor+priceEditor;
   }
@@ -809,6 +812,17 @@
         ? 'Снята заданная цена в прайсе · было '+cash(change.before)
         : 'Цена в прайсе '+cash(change.before)+' → '+cash(change.price)});
     }
+    for (const test of result.bidTests||[]) {
+      if(test.startedAt>0)onDate(test.startedAt).events.push({at:test.startedAt,
+        html:'Тест ставки · '+cash(test.before)+' → '+cash(test.after)+' · цена на старте '+cash(test.price)});
+      const decision=test.decision;
+      if(!decision?.at||!test.startedAt)continue;
+      const after=decision.outcome,before=test.baseline;
+      const status={kept:'оставили повышенную ставку',restored:'вернули исходную ставку',manual:'ставку меняли вручную',changed:'ставка изменилась'}[decision.reason]||'тест остановлен';
+      onDate(decision.at).events.push({at:decision.at,html:'Итог теста ставки · '+status
+        +' · заказы '+value(before?.orders)+' → '+value(after?.orders)
+        +' · прибыль '+profit(before?.profit)+' → '+profit(after?.profit)});
+    }
     for (const test of result.tests) {
       const label=test.automatic?'Тест цены в прайсе':'Запись о тесте цены';
       if (test.startedAt>0) onDate(test.startedAt).events.push({at:test.startedAt,
@@ -816,6 +830,7 @@
       const decision=test.decision;
       if (decision?.at>0) onDate(decision.at).events.push({at:decision.at,html:'Итог теста · '
         +(decision.inconclusive?'данных для вывода недостаточно':decision.applied?'в прайсе '+cash(decision.winner):'цена изменена вручную')
+        +(decision.beforeOrders!=null&&decision.afterOrders!=null?' · заказы '+value(decision.beforeOrders)+' → '+value(decision.afterOrders):'')
         +(number(decision.before)!=null&&number(decision.after)!=null
           ? (decision.basis==='orders'?' · прогноз/день ':' · сохранённый итог/день ')+profit(decision.before)+' → '+profit(decision.after):'')});
       if (test.stoppedAt>0 && !decision) onDate(test.stoppedAt).events.push({at:test.stoppedAt,html:'Тест цены остановлен'});
@@ -1429,6 +1444,8 @@
         event.preventDefault();
         if (!requireWarehouseEditReady()) return;
         const item = prod(productId), at = Date.now();
+        const currentBidTest=state.settings.kaspiCapBidTests?.[productId]?.at(-1);
+        if (currentBidTest&&!currentBidTest.decision) return alert('По этому товару уже идёт тест ставки.');
         if (!item || active(tests()[productId],at)) return;
         const input = new FormData(event.target), before = number(input.get('before')), after = number(input.get('after'));
         const length = Number(input.get('days'));

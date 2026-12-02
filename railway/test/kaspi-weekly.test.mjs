@@ -84,3 +84,17 @@ test('daily price starts survive retries, coexist with older tests and retain ea
  assert.equal(report.priceTests.length,2);
  assert.equal(kaspiProductWeeks([report],'a',null).tests[0].startedAt,now);
 });
+
+test('a cap bid test only raises profitable products at their own cap and with enough observed orders',async()=>{
+ const {capBidCandidate,capBidWinner}=await import('../src/kaspi-weekly.js');
+ const metrics={bid:36,clicks:50,orders:5,matchedOrders:5,totalProfit:800,maxCpc:45,cpc:35};
+ const product={metrics,price:1290,stock:6};
+ assert.equal(capBidCandidate(product,36),true);
+ assert.equal(capBidCandidate(product,30),false);
+ for(const override of [{clicks:49},{orders:4},{matchedOrders:4},{maxCpc:39},{totalProfit:100},{totalPreliminary:true}])
+  assert.equal(capBidCandidate({...product,metrics:{...metrics,...override}},36),false);
+ const test={before:36,after:39,baseline:{profit:800}};
+ assert.equal(capBidWinner(test,{profit:801}),39);
+ assert.equal(capBidWinner(test,{profit:800}),36);
+ assert.equal(capBidWinner(test,null),36);
+});

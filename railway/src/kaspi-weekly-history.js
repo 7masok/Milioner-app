@@ -96,7 +96,8 @@ export async function readKaspiProductWeeks(productId, db = pool) {
     SELECT report FROM warehouse_state, jsonb_each(coalesce(payload::jsonb->'settings'->'kaspiWeeklyReports','{}'::jsonb)) AS recent(key,report)
     WHERE id=1`, [PREFIX+'%']);
   const [{rows:[current]},{rows:priceChanges}] = await Promise.all([
-    db.query(`SELECT payload::jsonb->'settings'->'kaspiPriceTests'->$1::text AS test
+    db.query(`SELECT payload::jsonb->'settings'->'kaspiPriceTests'->$1::text AS test,
+      payload::jsonb->'settings'->'kaspiCapBidTests'->$1::text AS bid_tests
       FROM warehouse_state WHERE id=1`, [productId]),
     db.query(`SELECT item->'before' AS before,item->'price' AS price,generated_at AS at
       FROM business_dashboard_cache, jsonb_array_elements(
@@ -108,5 +109,5 @@ export async function readKaspiProductWeeks(productId, db = pool) {
     const previous = reports.get(payload.week);
     if (!previous || (payload.updatedAt || 0) >= (previous.updatedAt || 0)) reports.set(payload.week,payload);
   }
-  return {...kaspiProductWeeks(reports.values(),productId,current?.test),priceChanges};
+  return {...kaspiProductWeeks(reports.values(),productId,current?.test),priceChanges,bidTests:current?.bid_tests||[]};
 }
