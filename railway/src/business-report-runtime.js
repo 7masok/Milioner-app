@@ -127,7 +127,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
      const decisionMetrics=metrics.totalProfit<0&&!metrics.totalPreliminary
       ? {...metrics,profit:Math.min(metrics.profit??0,metrics.totalProfit)} : metrics;
      return {...metrics,cost,...ctx.testPriceTerms(cost,rates.feeRate==null?null:rates),
-      bidProposal:ctx.weeklyBid({...decisionMetrics,weekStart:ctx.dayStart(to)+86400000},history)};
+      bidProposal:ctx.weeklyBid({...decisionMetrics,productId:row.productId,weekStart:ctx.dayStart(to)+86400000},history)};
     }};
   },
   async forecast(days=30){

@@ -266,6 +266,14 @@ export function capBidCandidate(row, cap) {
     && m.totalProfit>(bid-(m.cpc??0))*m.clicks;
 }
 
+export function firstThirtyBidCandidate(row, history, monday) {
+  const m=row.metrics;
+  return monday && row.stock>0 && row.price>0 && m.bid>=3 && m.bid<30
+    && m.bidProposal?.testBid===30 && !m.totalPreliminary && m.totalProfit>0
+    && m.totalProfit>(30-(m.cpc??0))*m.clicks
+    && !history?.some(test=>test.kind==='first30'&&test.startedAt);
+}
+
 export function capBidWinner(test, outcome) {
   return Number.isFinite(outcome?.profit) && outcome.profit>0 && outcome.profit>test.baseline.profit ? test.after : test.before;
 }
@@ -388,16 +396,17 @@ async function runCapBidTests(settings,connection,now,client) {
     const cap=Number(latest.kaspiWeeklyBidLimit??30);
     for(const row of entries){
       const previous=latestBidTest(latest,row.productId);
+      const firstThirty=firstThirtyBidCandidate(row,latest.kaspiCapBidTests?.[row.productId],day===kaspiReportWeek(now).week);
       if(campaignsByProduct.get(row.productId)!==1||hasOpenBidTest(latest,row.productId)
         ||previous?.decision?.at>first||testBlocksProduct(latest.kaspiPriceTests?.[row.productId],now)
-        ||latest.kaspiWeeklyPriceDraft?.productId===row.productId||!capBidCandidate(row,cap)
+        ||latest.kaspiWeeklyPriceDraft?.productId===row.productId||!(firstThirty||Math.round((cap+3)*100)/100!==30&&capBidCandidate(row,cap))
         ||priceChanges.some(change=>change.productId===row.productId)
         ||(connection.bidChanges||[]).some(change=>change.at>=first&&change.accountId===row.accountId
           &&change.campaignId===row.campaignId&&change.sku===row.sku))continue;
       const baseline=bidTestOutcome(report,row.productId);
       if(!baseline)continue;
       const test={id:now,productId:row.productId,accountId:row.accountId,campaignId:row.campaignId,sku:row.sku,
-        before:cap,after:Math.round((cap+3)*100)/100,price:row.price,baseline,baselineFrom:dates.from,baselineTo:dates.to};
+        before:row.metrics.bid,after:firstThirty?30:Math.round((cap+3)*100)/100,...(firstThirty?{kind:'first30'}:{}),price:row.price,baseline,baselineFrom:dates.from,baselineTo:dates.to};
       ((latest.kaspiCapBidTests||={})[row.productId]||=[]).push(test);
       planned.push(test);
     }
@@ -522,7 +531,7 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   await saveReport(period,{...reportState,actions});
   for (const bid of actions) {
     if (bid.status==='applied') continue;
-    if (hasOpenBidTest(settings,bid.productId)||live.get(key(bid))!==bid.before) {
+    if (bid.bid-bid.before>3.00001 || hasOpenBidTest(settings,bid.productId)||live.get(key(bid))!==bid.before) {
       bid.status='skipped';
       continue;
     }

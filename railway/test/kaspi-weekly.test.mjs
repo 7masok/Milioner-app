@@ -102,3 +102,13 @@ test('a cap bid test only raises profitable products at their own cap and with e
  assert.equal(capBidWinner(historicalTest,{profit:-500}),36);
  assert.equal(capBidWinner(historicalTest,{profit:0}),36);
 });
+
+test('the first 30-tenge jump uses a Monday experiment and a completed jump is never repeated',async()=>{
+ const {firstThirtyBidCandidate,capBidWinner}=await import('../src/kaspi-weekly.js');
+ const row={stock:4,price:990,metrics:{bid:18,bidProposal:{testBid:30},clicks:100,cpc:15,totalProfit:3000}};
+ assert.equal(firstThirtyBidCandidate(row,[],true),true);
+ assert.equal(firstThirtyBidCandidate(row,[],false),false);
+ assert.equal(firstThirtyBidCandidate(row,[{kind:'first30',startedAt:1,decision:{reason:'restored'}}],true),false);
+ assert.equal(firstThirtyBidCandidate({...row,metrics:{...row.metrics,totalProfit:1400}},[],true),false);
+ assert.equal(capBidWinner({before:18,after:30,baseline:{profit:3000}},{profit:2500}),18);
+});
