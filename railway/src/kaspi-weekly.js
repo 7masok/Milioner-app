@@ -267,7 +267,7 @@ export function capBidCandidate(row, cap) {
 }
 
 export function capBidWinner(test, outcome) {
-  return Number.isFinite(outcome?.profit) && outcome.profit>test.baseline.profit ? test.after : test.before;
+  return Number.isFinite(outcome?.profit) && outcome.profit>0 && outcome.profit>test.baseline.profit ? test.after : test.before;
 }
 
 async function updateCapBidTest(test, update) {
