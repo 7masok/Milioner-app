@@ -2269,15 +2269,44 @@ function purchaseSharedDeliveryButton(rows,key){
  const shared=rows.some(x=>x.sharedDeliveryWith);
  return `<button type="button" class="btn full" onclick="event.stopPropagation();openPurchaseSharedDelivery('${esc(key.replace(/'/g,'%27'))}')">${shared?'Изменить общую доставку':'Общая доставка с другой закупкой'}</button>`;
 }
+function filterSharedDeliveryPurchases(value){
+ const terms=normalizeName(value.replace(/№/g,' ')).split(' ').filter(Boolean);
+ const list=document.getElementById('sharedDeliveryChoices');
+ if(!list)return;
+ let found=0;
+ for(const row of list.querySelectorAll('[data-purchase-search]')){
+  row.hidden=!terms.every(term=>row.dataset.purchaseSearch.includes(term));
+  if(!row.hidden)found++;
+ }
+ document.getElementById('sharedDeliveryNoResults').hidden=found>0;
+ list.scrollTop=0;
+}
 function openPurchaseSharedDelivery(encodedKey){
  if(!requireWarehouseEditReady())return;
  const key=decodeURIComponent(encodedKey),rows=purchaseShipmentRows(encodedKey),partner=rows.find(x=>x.sharedDeliveryWith)?.sharedDeliveryWith;
  if(!rows.length||!rows.every(isRealPurchase))return;
  const candidates=purchaseShipmentGroups().filter(g=>g.key!==key&&g.key.startsWith('inferno:')===key.startsWith('inferno:')&&(partner?g.key===partner:g.rows.every(x=>!x.sharedDeliveryWith)));
  if(!candidates.length)return alert('Нет другой закупки для общей доставки.');
- const options=candidates.map(g=>`<option value="${esc(g.key)}">${esc(purchaseShipmentHeading(g.key,g.orderedAt,g.batch))} · ${purchaseShipmentTotals(g).qty} шт.</option>`).join('');
+ const labels=candidates.map(g=>({
+  key:g.key,
+  label:purchaseShipmentHeading(g.key,g.orderedAt,g.batch)+' · '+purchaseShipmentTotals(g).qty+' шт.',
+  search:[g.batch,...g.rows.flatMap(x=>[
+   x.amantransTrack,x.amantransSyncedTrack,x.batch,productNameById(x.productId,'')
+  ])]
+ }));
+ const options=labels.map(({key,label,search})=>`<div data-purchase-search="${esc(normalizeName([label,...search].join(' ')))}">
+  <label class="item" style="display:flex;align-items:center;gap:10px;margin:0;cursor:pointer">
+   <input type="radio" name="sharedDeliveryChoice" value="${esc(key)}" style="width:auto;flex:none">
+   <span>${esc(label)}</span>
+  </label>
+ </div>`).join('');
+ const picker=partner?`<div class="item">${esc(labels[0].label)}</div>`:
+  `<div class="field"><label for="sharedDeliverySearch">Вторая закупка</label><input id="sharedDeliverySearch" type="search" autocomplete="off" placeholder="Номер, трек или название товара" oninput="filterSharedDeliveryPurchases(this.value)"></div>
+   <div id="sharedDeliveryChoices" role="radiogroup" aria-label="Вторая закупка" style="max-height:min(32vh,280px);overflow-y:auto;margin-bottom:10px"
+     onchange="document.getElementById('sharedDeliveryPurchase').value=event.target.value">${options}</div>
+   <div id="sharedDeliveryNoResults" class="muted" role="status" hidden>Закупки не найдены</div>`;
  const total=partner?Math.round((purchaseShipmentTotals({rows}).delivery+purchaseShipmentTotals(candidates[0]).delivery)*100)/100:'';
- showSheet(`<h3>Общая доставка</h3><div class="field"><label for="sharedDeliveryPurchase">Вторая закупка</label><select id="sharedDeliveryPurchase">${partner?'':'<option value="">Выберите закупку</option>'}${options}</select></div><div class="field"><label for="sharedDeliveryTotal">Доставка всей посылки ₸</label><input id="sharedDeliveryTotal" type="number" min="0" step="0.01" value="${total}"></div><div class="muted">Сумма распределяется по количеству единиц в двух закупках.</div><button type="button" class="btn dark full" onclick="savePurchaseSharedDelivery('${esc(encodedKey)}')">Распределить доставку</button>`);
+ showSheet(`<h3>Общая доставка</h3><input type="hidden" id="sharedDeliveryPurchase" value="${esc(partner||'')}">${picker}<div class="field"><label for="sharedDeliveryTotal">Доставка всей посылки ₸</label><input id="sharedDeliveryTotal" type="number" min="0" step="0.01" value="${total}"></div><div class="muted">Сумма распределяется по количеству единиц в двух закупках.</div><button type="button" class="btn dark full" onclick="savePurchaseSharedDelivery('${esc(encodedKey)}')">Распределить доставку</button>`);
 }
 function savePurchaseSharedDelivery(encodedKey){
  if(!requireWarehouseEditReady())return;
