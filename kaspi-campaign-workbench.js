@@ -690,7 +690,8 @@
     const bidInput = bidRows.get(key);
     const bidTest=state.settings.kaspiCapBidTests?.[row.productId]?.at(-1);
     const runningBid=bidTest?.startedAt&&!bidTest.decision&&bidTest.sku===row.sku;
-    const bidBadge=runningBid?'<small>Тест ставки · '+cash(bidTest.before)+' → '+cash(bidTest.after)+'</small>':'';
+    const bidBadge=runningBid?(bidTest.restoredAt?'<small>Тест ставки · Ждём данные</small>'
+      :'<small>Тест ставки · '+cash(bidTest.before)+' → '+cash(bidTest.after)+'</small>'):'';
     const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены · '+Math.min(t.days,1+Math.floor((at-t.startedAt)/DAY))+'/'+t.days+'</small>' : m.weeklyPrice ? '<small>Тест на 14 дней</small>' : '';
     const editor = bidForms.has(key) && bidInput ? '<form class="kaw-form kaw-bid-form" data-ka-bid-form="'+esc(key)+'">'
       +'<label>Ставка за клик, ₸<input name="bid" type="number" min="3" step="0.01" required value="'+(m.weeklyBid?.bid ?? bidInput.bid ?? '')+'"></label>'
@@ -825,9 +826,11 @@
       if(test.startedAt>0)onDate(test.startedAt).events.push({at:test.startedAt,
         html:(test.kind==='first30'?'Первый тест ставки 30 ₸':'Тест ставки')+' · '+cash(test.before)+' → '+cash(test.after)+' · цена на старте '+cash(test.price)});
       const decision=test.decision;
+      if(test.restoredAt)onDate(test.restoredAt).events.push({at:test.restoredAt,
+        html:'Вернули исходную ставку '+cash(test.before)+(decision?' · отчёт задержался':' · Ждём данные')});
       if(!decision?.at||!test.startedAt)continue;
       const after=decision.outcome,before=test.baseline;
-      const status={kept:'оставили повышенную ставку',restored:'вернули исходную ставку',manual:'ставку меняли вручную',changed:'ставка изменилась'}[decision.reason]||'тест остановлен';
+      const status={kept:'оставили повышенную ставку',restored:'вернули исходную ставку',manual:'ставку меняли вручную',changed:'ставка изменилась',inconclusive:'цена менялась, сравнение недостоверно'}[decision.reason]||'тест остановлен';
       onDate(decision.at).events.push({at:decision.at,html:'Итог теста ставки · '+status
         +' · заказы '+value(before?.orders)+' → '+value(after?.orders)
         +' · прибыль '+profit(before?.profit)+' → '+profit(after?.profit)});

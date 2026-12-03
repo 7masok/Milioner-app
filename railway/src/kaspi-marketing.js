@@ -548,7 +548,8 @@ export function createKaspiMarketingService({
       if (data.providerRetryAt > now()) throw fail('Дождитесь окончания ограничения Kaspi', 429, {retryAt:data.providerRetryAt});
       const unchangedSince=input.unchangedSince||input.weekStart;
       if (unchangedSince && (data.bidChanges || []).some(change => change.at >= unchangedSince
-        && change.accountId === accountId && change.campaignId === campaignId && change.sku === sku)) {
+        && change.accountId === accountId && change.campaignId === campaignId && change.sku === sku
+        && !(input.ignoreTestRollback && change.bidTestRollback === input.ignoreTestRollback))) {
         return {ok:true,skipped:true};
       }
       const path = ADS_API + 'v1/merchant/' + accountId + '/campaign/' + campaignId + '/products/update-bid';
@@ -569,7 +570,9 @@ export function createKaspiMarketingService({
       }
       const at = now();
       data.bidChanges = [...(data.bidChanges || []).filter(change => change.at >= at - 120 * DAY),
-        {accountId,campaignId,sku,bid,at,...(input.weekStart ? {weekStart:input.weekStart} : {})}].slice(-5000);
+        {accountId,campaignId,sku,bid,at,...(input.weekStart ? {weekStart:input.weekStart} : {}),
+          ...(input.bidTestRollback ? {bidTestRollback:input.bidTestRollback} : {}),
+          ...(input.bidTestResume ? {bidTestResume:input.bidTestResume} : {})}].slice(-5000);
       productStatsCache.clear();
       await write(data);
       return {ok:true,accountId,campaignId,sku,bid};
@@ -634,7 +637,7 @@ kaspiMarketingRouter.use(noStore, requireConfiguredSession, requireTrustedOrigin
 kaspiMarketingRouter.get('/state', asyncRoute(async (_req, res) => res.json(await service.state())));
 kaspiMarketingRouter.get('/identities', asyncRoute(async (_req,res)=>res.json(await kaspiIdentityCollector.snapshot())));
 kaspiMarketingRouter.get('/products', asyncRoute(async (req,res)=>res.json(await service.products(req.query))));
-kaspiMarketingRouter.put('/bid', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.setBid({...req.body,weekStart:undefined,unchangedSince:undefined}))));
+kaspiMarketingRouter.put('/bid', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.setBid({...req.body,weekStart:undefined,unchangedSince:undefined,ignoreTestRollback:undefined,bidTestRollback:undefined,bidTestResume:undefined}))));
 kaspiMarketingRouter.post('/connect', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.connect(req.body))));
 kaspiMarketingRouter.post('/schedule', requireWritesEnabled, asyncRoute(async (req, res) => res.json(await service.saveTime(req.body))));
 kaspiMarketingRouter.post('/disconnect', requireWritesEnabled, asyncRoute(async (_req, res) => res.json(await service.disconnect())));

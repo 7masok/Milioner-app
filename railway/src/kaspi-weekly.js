@@ -295,76 +295,122 @@ function bidTestOutcome(report,productId) {
   return {profit:row.profit,orders:row.orderCount,adOrders:row.orders??null,clicks:row.clicks??null};
 }
 
-async function advanceCapBidTest(test,connection,now,outcomes,client) {
+export async function advanceCapBidTest(test,connection,now,outcomes,client,{
+  marketing=kaspiMarketingService, update=updateCapBidTest, reportFor=calculate, priceChangesFor=readKaspiWeekPriceChanges
+}={}) {
   if(test.retryAt>now||connection.accountId!==test.accountId)return;
   if(test.startedAt&&now<test.endAt)return;
   const today=iso(now);
-  const {products}=await kaspiMarketingService.products({
+  const {products}=await marketing.products({
     accountId:test.accountId,campaignId:test.campaignId,from:today,to:today
   });
   const live=products.find(row=>row.sku===test.sku)?.bid;
   if(!Number.isFinite(live)){
-    await updateCapBidTest(test,{retryAt:now+3600000});
+    await update(test,{retryAt:now+3600000});
     return;
   }
 
   if(!test.startedAt){
     if(live===test.after&&test.attemptedAt){
       const start= Math.ceil((test.attemptedAt+OFFSET)/DAY)*DAY-OFFSET;
-      await updateCapBidTest(test,{startedAt:test.attemptedAt,startAt:start,endAt:start+bidTestDays*DAY,retryAt:0});
+      await update(test,{startedAt:test.attemptedAt,startAt:start,endAt:start+bidTestDays*DAY,retryAt:0});
       return;
     }
     if(live!==test.before||now>=midnight(test.id)+DAY){
-      await updateCapBidTest(test,{decision:{at:now,bid:live,reason:'cancelled'}});
+      await update(test,{decision:{at:now,bid:live,reason:'cancelled'}});
       return;
     }
-    if(!await updateCapBidTest(test,{attemptedAt:now,retryAt:now+3600000}))return;
-    const applied=await kaspiMarketingService.setBid({...test,bid:test.after,unchangedSince:test.id});
+    if(!await update(test,{attemptedAt:now,retryAt:now+3600000}))return;
+    const applied=await marketing.setBid({...test,bid:test.after,unchangedSince:test.id});
     if(applied.skipped){
-      await updateCapBidTest(test,{decision:{at:now,bid:live,reason:'manual'}});
+      await update(test,{decision:{at:now,bid:live,reason:'manual'}});
       return;
     }
     const start=Math.ceil((now+OFFSET)/DAY)*DAY-OFFSET;
-    await updateCapBidTest(test,{startedAt:now,startAt:start,endAt:start+bidTestDays*DAY,retryAt:0});
+    await update(test,{startedAt:now,startAt:start,endAt:start+bidTestDays*DAY,retryAt:0});
     return;
   }
 
-  if(live!==test.after){
-    const decision=live===test.before&&test.closing
-      ? {...test.closing,at:now} : {at:now,bid:live,reason:'changed'};
-    await updateCapBidTest(test,{decision});
+  const waiting=test.kind==='first30'&&(test.restoredAt||test.closing?.reason==='waiting');
+  const restoredAt=test.restoredAt||test.closing?.at;
+  const ownRollback=change=>waiting&&change.bidTestRollback===test.id&&change.bid===test.before;
+  const changes=(connection.bidChanges||[]).filter(change=>change.accountId===test.accountId
+    && change.campaignId===test.campaignId&&change.sku===test.sku&&change.at>=test.startedAt);
+  const manual=changes.some(change=>!ownRollback(change)
+    && (change.bid!==test.after || (waiting&&change.at>=restoredAt)));
+  // A positive late result can already have been applied before a restart.
+  if(test.restoredAt&&test.closing?.reason==='kept'&&live===test.after){
+    const recorded=changes.filter(change=>change.at>=restoredAt&&!ownRollback(change));
+    if(recorded.length===1&&recorded[0].bid===test.after&&recorded[0].bidTestResume===test.id){
+      await update(test,{decision:{...test.closing,at:now},closing:null});
+      return;
+    }
+  }
+  if(waiting&&(manual||(live!==test.before&&(test.restoredAt||live!==test.after)))){
+    await update(test,{decision:{at:now,bid:live,reason:manual?'manual':'changed'},closing:null});
     return;
   }
-  const changes=connection.bidChanges||[];
-  if(changes.some(change=>change.accountId===test.accountId&&change.campaignId===test.campaignId
-    && change.sku===test.sku&&change.at>=test.startedAt&&change.bid!==test.after)){
-    await updateCapBidTest(test,{decision:{at:now,bid:live,reason:'manual'}});
+  if(!waiting&&live!==test.after){
+    const decision=live===test.before&&test.closing
+      ? {...test.closing,at:now} : {at:now,bid:live,reason:'changed'};
+    await update(test,{decision});
+    return;
+  }
+  if(manual){
+    await update(test,{decision:{at:now,bid:live,reason:'manual'}});
+    return;
+  }
+  if(waiting&&!test.restoredAt&&live===test.before){
+    // Recover the rollback even if the process stopped before saving the wait status.
+    await update(test,{restoredAt,closing:null,retryAt:now+3600000});
     return;
   }
   const days=new Set(connection.confirmedDays);
   const dates={from:iso(test.startAt),to:iso(test.endAt-DAY)};
   const key=dates.from;
   if(confirmed(days,test.startAt,test.endAt)&&!outcomes.has(key)){
-    const [report,priceChanges]=await Promise.all([
-      calculate(now,{...dates,...connection}),
-      readKaspiWeekPriceChanges(client,test.startAt,test.endAt)
-    ]);
-    outcomes.set(key,{report,priceChanges});
+    try {
+      const [report,priceChanges]=await Promise.all([
+        reportFor(now,{...dates,...connection}),
+        priceChangesFor(client,test.startAt,test.endAt)
+      ]);
+      outcomes.set(key,{report,priceChanges});
+    } catch(error) {
+      if(test.kind!=='first30')throw error;
+      console.warn('Kaspi first 30 bid test report:',String(error.message).slice(0,180));
+      outcomes.set(key,null);
+    }
   }
   const observed=outcomes.get(key);
-  const outcome=observed&&!observed.priceChanges.some(change=>change.productId===test.productId)
-    ? bidTestOutcome(observed.report,test.productId):null;
-  const bid=capBidWinner(test,outcome);
-  const decision={at:now,bid,reason:bid===test.after?'kept':'restored',outcome};
-  if(bid!==live){
-    if(!await updateCapBidTest(test,{closing:decision,retryAt:now+3600000}))return;
-    const applied=await kaspiMarketingService.setBid({...test,bid,unchangedSince:test.endAt});
+  const priceChanged=observed?.priceChanges.some(change=>String(change.productId)===String(test.productId));
+  const outcome=observed&&!priceChanged ? bidTestOutcome(observed.report,test.productId):null;
+  if(test.kind==='first30'&&!outcome&&!priceChanged){
+    if(test.restoredAt){
+      await update(test,{retryAt:now+3600000});
+      return;
+    }
+    const closing={at:now,bid:test.before,reason:'waiting'};
+    if(!await update(test,{closing,retryAt:now+3600000}))return;
+    const applied=await marketing.setBid({...test,bid:test.before,unchangedSince:test.endAt,bidTestRollback:test.id});
     if(applied.skipped){
-      await updateCapBidTest(test,{decision:{at:now,bid:live,reason:'manual',outcome}});
+      await update(test,{decision:{at:now,bid:live,reason:'manual'},closing:null});
+      return;
+    }
+    await update(test,{restoredAt:now,closing:null});
+    return;
+  }
+  const bid=capBidWinner(test,outcome);
+  const decision={at:now,bid,reason:bid===test.after?'kept':test.kind==='first30'&&priceChanged?'inconclusive':'restored',outcome};
+  if(bid!==live){
+    if(!await update(test,{closing:decision,retryAt:now+3600000}))return;
+    const applied=await marketing.setBid({...test,bid,unchangedSince:test.restoredAt||test.endAt,
+      ...(test.restoredAt?{bidTestResume:test.id,ignoreTestRollback:test.id}:{})});
+    if(applied.skipped){
+      await update(test,{decision:{at:now,bid:live,reason:'manual',outcome},closing:null});
       return;
     }
   }
-  await updateCapBidTest(test,{decision,closing:null});
+  await update(test,{decision,closing:null});
 }
 
 async function runCapBidTests(settings,connection,now,client) {
