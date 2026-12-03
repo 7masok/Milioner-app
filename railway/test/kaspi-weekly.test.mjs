@@ -97,4 +97,8 @@ test('a cap bid test only raises profitable products at their own cap and with e
  assert.equal(capBidWinner(test,{profit:801}),39);
  assert.equal(capBidWinner(test,{profit:800}),36);
  assert.equal(capBidWinner(test,null),36);
+ assert.equal(capBidWinner(test,{profit:-500}),36);
+ const historicalTest={...test,baseline:{profit:-2000}};
+ assert.equal(capBidWinner(historicalTest,{profit:-500}),36);
+ assert.equal(capBidWinner(historicalTest,{profit:0}),36);
 });
