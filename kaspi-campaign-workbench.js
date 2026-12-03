@@ -280,6 +280,14 @@
 
   function weeklyBid(m, history) {
     if (!(m.bid>=minBid) || history.changes.some(x=>x.at>=m.weekStart)) return null;
+    const failedThirty=state.settings?.kaspiCapBidTests?.[m.productId]?.some(test=>
+      test.kind==='first30' && test.decision?.reason==='restored');
+    if(failedThirty){
+      if(m.totalPreliminary||!(m.profit<0||m.totalProfit<0))return null;
+      if(m.bid===minBid)return {text:'Реклама в минусе при 3 ₸. Проверь паузу или цену.'};
+      const bid=Math.max(minBid,Math.round((m.bid-3)*100)/100);
+      return {bid,text:'После неудачного теста 30 ₸ снижаем ставку постепенно: '+cash(m.bid)+' → '+cash(bid)+'.'};
+    }
     const scoreBelowTarget=m.score!=null && m.score<10;
     if (m.profit<0 || scoreBelowTarget) {
       if (m.bid===minBid) return m.profit<0 ? {text:'Реклама в минусе при 3 ₸. Проверь паузу.'} : null;
@@ -294,8 +302,9 @@
     const ceiling=Math.min(targetCpc(m) ?? 0, bidLimit());
     if (!(ceiling>=minBid)) return null;
     const tried30=m.bid>=30 || history.changes.some(x=>x.bid===30) || history.rows.some(x=>x.bid===30);
-    let bid=Math.min(ceiling,tried30?m.bid+3:30);
-    if (bid===m.bid || (tried30 && bid>m.bid && !(m.views>0 && m.views<500))) return null;
+    if(!tried30&&ceiling>=30)return {testBid:30,text:'Ставка 30 ₸ возможна как отдельный тест на 14 дней.'};
+    const bid=Math.min(ceiling,m.bid+3);
+    if (bid<=m.bid || (tried30 && !(m.views>0 && m.views<500))) return null;
     return {bid,text:'Оценка 10, рекламные заказы в плюсе по расчёту. Ставка '+cash(m.bid)+' → '+cash(bid)+'. Потолок '+cash(ceiling)+'.'};
   }
 
@@ -814,7 +823,7 @@
     }
     for (const test of result.bidTests||[]) {
       if(test.startedAt>0)onDate(test.startedAt).events.push({at:test.startedAt,
-        html:'Тест ставки · '+cash(test.before)+' → '+cash(test.after)+' · цена на старте '+cash(test.price)});
+        html:(test.kind==='first30'?'Первый тест ставки 30 ₸':'Тест ставки')+' · '+cash(test.before)+' → '+cash(test.after)+' · цена на старте '+cash(test.price)});
       const decision=test.decision;
       if(!decision?.at||!test.startedAt)continue;
       const after=decision.outcome,before=test.baseline;
@@ -1149,7 +1158,7 @@
           .map(x=>{
             const observed=productStats.get(statsKey(x.campaign,from,to))?.items?.get(x.row.sku);
             const history=bidHistory(x.row,x.campaign,finance,report.claims,from,to);
-            return {...x,m:{...x.m,weeklyBid:number(observed?.bid)!=null ? weeklyBid({...x.m,weekStart:dayStart(from)},history) : null}};
+            return {...x,m:{...x.m,weeklyBid:number(observed?.bid)!=null ? weeklyBid({...x.m,productId:x.row.productId,weekStart:dayStart(from)},history) : null}};
           }).filter(x=>x.m.weeklyBid);
         const bidRowsShown=new Set(bidProposals.map(x=>x.row));
         const blocked = blockedPrices.filter(x=>!bidRowsShown.has(x.row)).map(x=>renderRow(x,x.campaign)).join('');
