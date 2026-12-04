@@ -112,3 +112,116 @@ test('the first 30-tenge jump uses a Monday experiment and a completed jump is n
  assert.equal(firstThirtyBidCandidate({...row,metrics:{...row.metrics,totalProfit:1400}},[],true),false);
  assert.equal(capBidWinner({before:18,after:30,baseline:{profit:3000}},{profit:2500}),18);
 });
+
+async function firstThirtyClosingFixture() {
+ const {advanceCapBidTest,firstThirtyBidCandidate}=await import('../src/kaspi-weekly.js');
+ const day=86400000,hour=3600000;
+ const startAt=Date.parse('2026-12-08T00:00:00+05:00'),endAt=startAt+14*day;
+ const entry={id:startAt-hour,startedAt:startAt-hour,kind:'first30',startAt,endAt,
+  accountId:'1',campaignId:'2',sku:'A',productId:'p',before:15,after:30,baseline:{profit:1000}};
+ const base={accountId:'1',campaignId:'2',sku:'A'};
+ const connection={accountId:'1',bidChanges:[{...base,at:entry.startedAt,bid:30}],confirmedDays:[]};
+ const periods=[], writes=[];
+ let live=30, now=endAt, profit=1500, incomplete=false, priceChanges=[], failAfterWrite=false;
+ const deps={
+  marketing:{
+   products:async()=>({products:[{sku:'A',bid:live}]}),
+   setBid:async(input)=>{
+    writes.push(input.bid);
+    assert.equal(connection.bidChanges.some(change=>change.at>=input.unchangedSince
+     && !(input.ignoreTestRollback&&change.bidTestRollback===input.ignoreTestRollback)),false);
+    live=input.bid;
+    connection.bidChanges.push({...base,at:now,bid:live,
+     bidTestRollback:input.bidTestRollback,bidTestResume:input.bidTestResume});
+    if(failAfterWrite)throw Error('restart after provider applied the bid');
+    return {ok:true};
+   }
+  },
+  reportFor:async(_now,{from,to})=>{
+   periods.push({from,to});
+   return {incomplete,weeklyTotals:{products:[{productId:'p',profit,orderCount:10}]}};
+  },
+  priceChangesFor:async()=>priceChanges,
+  update:async(_test,patch)=>{Object.assign(entry,patch);return true}
+ };
+ return {entry,periods,writes,connection,
+  run:()=>advanceCapBidTest({...entry},connection,now,new Map(),null,deps),
+  next:()=>{now+=hour+1},
+  confirm:()=>{connection.confirmedDays=Array.from({length:14},(_,index)=>
+   new Date(startAt+index*day+5*hour).toISOString().slice(0,10));},
+  incomplete:v=>{incomplete=v},
+  profit:v=>{profit=v},
+  changePrice:()=>{priceChanges=[{productId:'p'}]},
+  crash:v=>{failAfterWrite=v},
+  manual:bid=>{live=bid;connection.bidChanges.push({...base,at:now,bid})},
+  eligible:()=>firstThirtyBidCandidate({stock:1,price:1,metrics:{bid:15,bidProposal:{testBid:30},clicks:50,cpc:15,totalProfit:2000}},[entry],true)};
+}
+
+test('late Kaspi report restores the old bid immediately and scores the original 14 days once complete',async()=>{
+ const f=await firstThirtyClosingFixture();
+ await f.run();
+ assert.deepEqual(f.writes,[15]);
+ assert.ok(f.entry.restoredAt);
+ assert.equal(f.entry.decision,undefined);
+ assert.equal(f.eligible(),false);
+ f.next(); f.confirm(); f.incomplete(true);
+ await f.run();
+ assert.deepEqual(f.writes,[15]);
+ assert.equal(f.entry.decision,undefined);
+ f.next(); f.incomplete(false);
+ await f.run();
+ assert.deepEqual(f.periods,[{from:'2026-12-08',to:'2026-12-21'},{from:'2026-12-08',to:'2026-12-21'}]);
+ assert.deepEqual(f.writes,[15,30]);
+ assert.equal(f.entry.decision.reason,'kept');
+ assert.equal(f.entry.decision.outcome.profit,1500);
+ assert.equal(f.eligible(),false);
+});
+
+test('late unprofitable result keeps the restored bid and is recorded without another write',async()=>{
+ const f=await firstThirtyClosingFixture();
+ await f.run();
+ f.next();f.confirm();f.profit(900);
+ await f.run();
+ assert.deepEqual(f.writes,[15]);
+ assert.equal(f.entry.decision.reason,'restored');
+ assert.equal(f.entry.decision.outcome.profit,900);
+});
+
+test('late profit never overwrites a manual bid while waiting, even the same old bid',async()=>{
+ for(const manualBid of [15,18,30]){
+  const f=await firstThirtyClosingFixture();
+  await f.run();
+  f.next(); f.manual(manualBid); f.confirm();
+  await f.run();
+  assert.deepEqual(f.writes,[15]);
+  assert.equal(f.entry.decision.reason,'manual');
+  assert.equal(f.entry.decision.bid,manualBid);
+ }
+});
+
+test('same-period price change is inconclusive, not a measured loss or another test',async()=>{
+ const f=await firstThirtyClosingFixture();
+ f.confirm(); f.changePrice();
+ await f.run();
+ assert.deepEqual(f.writes,[15]);
+ assert.equal(f.entry.decision.reason,'inconclusive');
+ assert.equal(f.entry.decision.outcome,null);
+ assert.equal(f.eligible(),false);
+});
+
+test('a restart after either bid write does not duplicate the write or lose the verdict',async()=>{
+ const f=await firstThirtyClosingFixture();
+ f.crash(true);
+ await assert.rejects(f.run(),/restart/);
+ f.next();f.crash(false);
+ await f.run();
+ assert.ok(f.entry.restoredAt);
+ assert.equal(f.entry.decision,undefined);
+ assert.deepEqual(f.writes,[15]);
+ f.next();f.confirm();f.crash(true);
+ await assert.rejects(f.run(),/restart/);
+ f.next();f.crash(false);
+ await f.run();
+ assert.deepEqual(f.writes,[15,30]);
+ assert.equal(f.entry.decision.reason,'kept');
+});
