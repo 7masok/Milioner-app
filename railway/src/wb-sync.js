@@ -620,6 +620,10 @@ export async function syncWbOrders(market, { force = false } = {}) {
       let stockSync = null;
       try {
         stockSync = await syncWbStockMarket(market, { write: true });
+        if(config.storeProfile==='WB3')console.info('WB3_FBS_SYNC',JSON.stringify({
+          ok:stockSync.ok,reason:stockSync.reason,linked:stockSync.linked,mapped:stockSync.mapped,
+          changed:stockSync.changed,sent:stockSync.sent,unresolved:stockSync.unresolved?.length
+        }));
       } catch (error) {
         stockSync = { ok: false, market, error: String(error?.message || error) };
         console.error(`WB stock synchronization failed (${market})`, error);

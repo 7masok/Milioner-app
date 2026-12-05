@@ -194,7 +194,13 @@ app.post('/api/wb3/sync', requireTrustedOrigin, async (_req,res,next) => {
   try {
     const results=await Promise.allSettled([syncWbOrders('WB'),syncWb3OrderHistory(),syncWb3Inventory()]);
     const value=r=>r.status==='fulfilled'?r.value:{ok:false,error:String(r.reason?.message||r.reason)};
-    res.json({ok:true,fbs:value(results[0]),history:value(results[1]),inventory:value(results[2])});
+    const fbs=value(results[0]);
+    const stock=fbs.stockSync || await syncWbStockMarket('WB').catch(error=>({ok:false,error:String(error?.message||error)}));
+    console.info('WB3_FBS_REFRESH',JSON.stringify({
+      ok:stock.ok,reason:stock.reason,error:stock.error,linked:stock.linked,mapped:stock.mapped,
+      changed:stock.changed,sent:stock.sent,unresolved:stock.unresolved?.length
+    }));
+    res.json({ok:true,fbs,stock,history:value(results[1]),inventory:value(results[2])});
   } catch(error) { next(error); }
 });
 app.get('/api/wb3/supplies',requireTrustedOrigin,async(_req,res,next)=>{
