@@ -60,3 +60,13 @@ test('malformed/missing stock response is never a confirmed zero',async()=>{
  const ctx={setTimeout,clearTimeout,AbortController,fetch:async()=>({ok:true,text:async()=>JSON.stringify({stocks:[{chrtId:1,amount:0},{chrtId:2,amount:null},{chrtId:3},{chrtId:4,amount:'bad'},{chrtId:5,amount:7}]})})};vm.createContext(ctx);vm.runInContext(backend.replace(/^import .*;\r?\n/gm,'').replace(/export /g,'')+'\nthis.read=readStocks;',ctx);
  assert.deepEqual(structuredClone([...await ctx.read('test','wh',[1,2,3,4,5])]),[[1,0],[5,7]]);
 });
+
+test('Inferno can publish positive stock for an exact new size and skips unknown zero or malformed rows',()=>{
+ const ctx={};vm.createContext(ctx);
+ const start=backend.indexOf('export function wbStockChanges(');
+ vm.runInContext(backend.slice(start,backend.indexOf('export function wbStockPublishReady',start)).replace('export ',''),ctx);
+ const items=[{chrtId:1,amount:5},{chrtId:2,amount:0},{chrtId:3,amount:5},{chrtId:4,amount:0}];
+ const actual=new Map([[4,3]]);
+ assert.deepEqual(Array.from(ctx.wbStockChanges(items,actual,new Set([3])),x=>x.chrtId),[1,4]);
+ assert.deepEqual(Array.from(ctx.wbStockChanges(items,actual),x=>x.chrtId),[4]);
+});

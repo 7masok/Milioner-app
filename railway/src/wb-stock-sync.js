@@ -133,11 +133,17 @@ async function warehouseId(token,market){
   if(active.length===1)return String(active[0].id);
   return '';
 }
-async function readStocks(token,warehouse,ids){
+async function readStocks(token,warehouse,ids,invalid){
   const values=new Map(),all=[...new Set(ids.map(Number).filter(Boolean))];
   for(let i=0;i<all.length;i+=1000){
     const data=await requestJson(MARKETPLACE_API+'/api/v3/stocks/'+encodeURIComponent(warehouse),{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:token},body:JSON.stringify({chrtIds:all.slice(i,i+1000)})},'WB stocks');
-    for(const row of Array.isArray(data?.stocks)?data.stocks:[]){const id=Number(row?.chrtId||0),amount=row?.amount;if(id&&amount!==null&&amount!==undefined&&Number.isInteger(Number(amount))&&Number(amount)>=0)values.set(id,Number(amount))}
+    if(invalid&&!Array.isArray(data?.stocks))throw new Error('WB stocks response is incomplete');
+    for(const row of Array.isArray(data?.stocks)?data.stocks:[]){
+      const id=Number(row?.chrtId||0),amount=row?.amount;
+      if(!id)continue;
+      if(amount!==null&&amount!==undefined&&Number.isInteger(Number(amount))&&Number(amount)>=0)values.set(id,Number(amount));
+      else invalid?.add(id);
+    }
   }
   return values;
 }
@@ -163,6 +169,10 @@ export async function persistWbStockObservations(market,warehouse,items,actual,p
 }
 async function writeStocks(token,warehouse,items){
   for(let i=0;i<items.length;i+=1000)await requestJson(MARKETPLACE_API+'/api/v3/stocks/'+encodeURIComponent(warehouse),{method:'PUT',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:token},body:JSON.stringify({stocks:items.slice(i,i+1000)})},'WB stock update');
+}
+export function wbStockChanges(items,actual,initialUploads){
+  return items.filter(item=>actual.has(item.chrtId)?actual.get(item.chrtId)!==item.amount:
+    initialUploads&&item.amount>0&&!initialUploads.has(item.chrtId));
 }
 export function wbStockPublishReady(product,market){return product?.wbSizeStockPending?.[market]!==true}
 export async function syncWbStockMarket(market,{write=true}={}){
@@ -207,10 +217,29 @@ export async function syncWbStockMarket(market,{write=true}={}){
   if(!items.length||!items.some(item=>item.amount>0))return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
   const warehouse=await warehouseId(token,id);
   if(!warehouse)return {ok:false,market:id,skipped:true,reason:'warehouse-not-unique',linked:linked.length};
-  const actual=await readStocks(token,warehouse,items.map(item=>item.chrtId));
+  const initialUploads=config.storeProfile==='WB3'?new Set():undefined;
+  const actual=await readStocks(token,warehouse,items.map(item=>item.chrtId),initialUploads);
   const observedAt=Date.now();
-  const changed=items.filter(item=>actual.has(item.chrtId)&&actual.get(item.chrtId)!==item.amount);
-  if(write&&changed.length)await writeStocks(token,warehouse,changed.map(item=>({chrtId:item.chrtId,amount:item.amount})));
-  await persistWbStockObservations(id,warehouse,items,actual,new Set(write?changed.map(item=>item.chrtId):[]),observedAt);
-  return {ok:true,market:id,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),changed:changed.length,sent:write&&changed.length>0,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
+  const changed=wbStockChanges(items,actual,initialUploads);
+  const initial=changed.filter(item=>!actual.has(item.chrtId)).length;
+  const pending=new Set();
+  let verificationError;
+  if(write&&changed.length){
+    await writeStocks(token,warehouse,changed.map(item=>({chrtId:item.chrtId,amount:item.amount})));
+    for(const item of changed)pending.add(item.chrtId);
+    if(initialUploads){
+      try{
+        const verified=await readStocks(token,warehouse,changed.map(item=>item.chrtId),new Set());
+        for(const item of changed){
+          const amount=verified.get(item.chrtId);
+          if(amount!==undefined)actual.set(item.chrtId,amount);
+          if(amount===item.amount)pending.delete(item.chrtId);
+        }
+      }catch(error){verificationError=String(error?.message||error)}
+    }
+  }
+  await persistWbStockObservations(id,warehouse,items,actual,pending,observedAt);
+  return {ok:true,market:id,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),
+    changed:changed.length,initial,sent:write&&changed.length>0,confirmed:write&&initialUploads?changed.length-pending.size:undefined,
+    verificationError,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
 }
