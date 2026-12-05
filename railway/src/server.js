@@ -198,7 +198,7 @@ app.post('/api/wb3/sync', requireTrustedOrigin, async (_req,res,next) => {
     const stock=fbs.stockSync || await syncWbStockMarket('WB').catch(error=>({ok:false,error:String(error?.message||error)}));
     console.info('WB3_FBS_REFRESH',JSON.stringify({
       ok:stock.ok,reason:stock.reason,error:stock.error,linked:stock.linked,mapped:stock.mapped,
-      changed:stock.changed,sent:stock.sent,unresolved:stock.unresolved?.length
+      changed:stock.changed,initial:stock.initial,sent:stock.sent,confirmed:stock.confirmed,warehouseId:stock.warehouseId,verificationError:stock.verificationError,unresolved:stock.unresolved?.length
     }));
     res.json({ok:true,fbs,stock,history:value(results[1]),inventory:value(results[2])});
   } catch(error) { next(error); }
