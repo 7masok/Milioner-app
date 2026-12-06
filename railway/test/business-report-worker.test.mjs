@@ -220,3 +220,25 @@ test('a Kaspi gap only marks the affected day inside a calculated range',async()
  assert.equal(days[1].summary.revenue,null);
  assert.equal(days[2].summary.revenue,0);
 });
+
+test('recent unchanged reports skip recalculation and are rebuilt after an input revision changes',async()=>{
+ const db=await database(),original=pool.query,now=FROM+DAY,completed=now-5*60_000;
+ pool.query=(...args)=>db.query(...args);
+ const client={release(){},async query(q,args){if(q.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};if(q.includes('pg_advisory_unlock'))return {rows:[]};return db.query(q,args)}};
+ try{
+  const day={...await knownDay(),serverPrepared:true};
+  const revision=await sourceRevision();
+  await db.query('INSERT INTO business_dashboard_cache VALUES($1,$2,$3,$4,$5)',['base:'+FROM+':Kaspi','calendar-v2',revision,JSON.stringify(day),completed]);
+  await db.query('UPDATE business_report_jobs SET started_at=$1,completed_at=$1,source_revision=$2',[completed,revision]);
+  let calculations=0;
+  const run=()=>runBusinessReportWorker({clientPool:{connect:async()=>client},now,calculate:async()=>{calculations++;return [day]}});
+  assert.equal((await run()).reused,true);
+  const saved=(await db.query('SELECT generated_at FROM business_dashboard_cache')).rows[0];
+  assert.equal(Number(saved.generated_at),completed);
+  assert.equal(calculations,0);
+  await db.query('UPDATE warehouse_state SET revision=revision+1');
+  await db.query('UPDATE business_report_jobs SET next_at=0');
+  assert.equal((await run()).days,1);
+  assert.equal(calculations,1);
+ }finally{pool.query=original;await db.close()}
+});

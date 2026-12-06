@@ -42,6 +42,19 @@ async function deferPreparedArchive(client,job,now){
   [job.job_key,completed+ARCHIVE_RECHECK,to]);
  return updated.rowCount===1;
 }
+async function unchangedReportDays(client,job,now){
+ const from=Number(job.range_from),to=Number(job.range_to),completed=Number(job.completed_at);
+ if(!completed||now-completed>=30*MINUTE||!job.source_revision||job.last_error||Number(job.priority)>=3)return false;
+ const revision=await withDatabaseReadClient(client,sourceRevision);
+ if(job.source_revision!==revision)return false;
+ const keys=[];
+ for(let day=from;day<to;day+=REPORT_DAY)keys.push('base:'+day+':'+job.market);
+ const result=await client.query(`SELECT count(*)::int AS count FROM business_dashboard_cache
+  WHERE cache_key=ANY($1::text[]) AND version=$2 AND source_revision=$3 AND payload->>'serverPrepared'='true'`,
+  [keys,BUSINESS_CACHE_VERSION,revision]);
+ return keys.length>0&&Number(result.rows[0]?.count)===keys.length;
+}
+
 export function businessOzonFeed(payload,products){
  const aliases=new Map();for(const p of products||[])for(const key of [p.ozon,...(Array.isArray(p.ozonAliases)?p.ozonAliases:[])].filter(Boolean)){const k=String(key),old=aliases.get(k);aliases.set(k,old===undefined?p.id:old===p.id?old:null)}
  const out=[];for(const a of payload.accounts||[])for(const posting of a.postings?.rows||[])for(const [i,p]of(posting.products||[]).entries()){
@@ -109,10 +122,16 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
   locked=Boolean((await client.query('SELECT pg_try_advisory_lock(730150,1) AS locked')).rows[0]?.locked);if(!locked)return;
   job=(await client.query('SELECT * FROM business_report_jobs WHERE next_at<=$1 ORDER BY priority DESC,(started_at=0) DESC,started_at,range_to DESC LIMIT 1',[now])).rows[0];if(!job)return;
   if(await deferPreparedArchive(client,job,now))return;
-  await client.query('UPDATE business_report_jobs SET started_at=$2,next_at=$2::bigint+120000,last_error=\'\' WHERE job_key=$1',[job.job_key,now]);
+  if(await unchangedReportDays(client,job,now)){
+   const updated=await client.query(`UPDATE business_report_jobs SET next_at=$2
+    WHERE job_key=$1 AND range_to=$3 AND priority<3 AND last_error=''`,
+    [job.job_key,now+5*MINUTE,job.range_to]);
+   if(updated.rowCount)console.info('BUSINESS_REPORT_REUSED', JSON.stringify({market:job.market,from:Number(job.range_from),to:Number(job.range_to)}));
+   return {reused:updated.rowCount===1};
+  }
+  await client.query("UPDATE business_report_jobs SET started_at=$2,next_at=$2::bigint+120000,last_error='' WHERE job_key=$1",[job.job_key,now]);
   let days,revision;
-  // The same database connection is inherited by existing report GET handlers.
-  // Database READ ONLY is an additional guard against accidental inventory writes.
+  // Read the inputs under the same database snapshot used for the calculation.
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try{await client.query("SET LOCAL statement_timeout='25s'");await withDatabaseReadClient(client,async()=>{revision=await sourceRevision();days=await calculate(job,{client,now,revision})});await client.query('COMMIT')}
   catch(error){await client.query('ROLLBACK');throw error}

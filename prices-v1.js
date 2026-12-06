@@ -260,7 +260,10 @@ function priceInlineEditor(row,index){
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span><b>Зафиксировать цену продавца</b><br><span class="muted">Блокирует наши автоматические изменения цены и скидки.</span></span></label>'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span><b>Не участвовать в акциях</b><br><span class="muted">Поддерживает скидку продавца 0%. Склад регулярно проверяет WB и убирает появившуюся скидку.</span></span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.autoZeroEnabled?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'autoZeroEnabled\',this.checked)"> <span><b>'+(row.autoZeroStockSource==='fbo'?'Защита при нулевом остатке FBO':'Защита при нулевом моём остатке')+'</b><br><span class="muted">'+(row.autoZeroStockSource==='fbo'?'При нуле на всех складах WB удерживает скидку продавца на 0%.':'При подтверждённом доступном остатке 0 удерживает скидку продавца на 0%.')+'</span></span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.autoZeroEnabled?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'autoZeroEnabled\',this.checked)"> <span><b>Защита при нулевом остатке</b><br><span class="muted">При подтверждённом нуле удерживает скидку продавца на 0%.</span></span></label>'+
+        (row.autoZeroStockSourceSelectable?'<label class="field">Какой остаток проверять<select onchange="togglePriceProtection('+Number(index)+',\'autoZeroStockSource\',this.value)">'+
+          [['fbs','FBS · склад продавца'],['fbo','FBO · склады WB'],['both','FBS и FBO']].map(([value,label])=>
+            '<option value="'+value+'" '+(row.autoZeroStockSource===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>':'')+
       '</div></details>'+
       pricePromoStopEditor(row,index)+
       '<div class="price-inline-actions"><button type="button" class="btn" onclick="openPriceWorkbench(\'enter\','+Number(index)+')">В акцию</button><button type="button" class="btn" onclick="openPriceWorkbench(\'exit\','+Number(index)+')">Выйти из акции</button></div>'+
@@ -780,24 +783,29 @@ window.savePriceBulkPromoStop=async function(enabled){
 };
 window.togglePriceProtection=async function(index,field,enabled){
   const row=activeRows()[Number(index)];if(!row||!priceIsWbMarket(row.market))return;
-  const body={market:row.market,remoteId:row.remoteId};body[field]=Boolean(enabled);
+  const body={market:row.market,remoteId:row.remoteId};body[field]=field==='autoZeroStockSource'?enabled:Boolean(enabled);
   try{
     await remotePriceProtection(body);
     bumpPriceEpoch(row.market);
     await window.renderPrices(true);
-    setPriceStatus(enabled?'Защита включена':'Настройка защиты выключена','ok');
+    setPriceStatus(field==='autoZeroStockSource'?'Источник остатка сохранён':enabled?'Защита включена':'Настройка защиты выключена','ok');
   }catch(error){paintPrices();alert(priceErrorText(error))}
 };
+const priceBulkStockSources={fbs:'FBS · склад продавца',fbo:'FBO · склады WB',both:'FBS и FBO'};
+function priceUsesWb3StockSources(){return priceUi.market==='WB3'||Boolean(window.WB3_ONLY);}
 window.openPriceBulkProtection=function(){
   if(!priceIsWbMarket())return;
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;
   showSheet('<h3>Защита · '+ids.length+' товаров</h3>'+
-    '<div class="muted">Ручной замок блокирует наши автоматические изменения цены и акции. Автозащита по остатку включается только при подтверждённом нуле нашего склада.</div>'+
+    '<div class="muted">Ручной замок блокирует наши автоматические изменения цены и акции. Автозащита по остатку включается только при подтверждённом нуле по выбранному источнику остатка.</div>'+
     '<div class="price-protection-grid">'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',true)">🔒 Зафиксировать цену</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',false)">Снять ручной замок</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',true)">Блок скидок · 0%</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',false)">Снять блок скидок</button>'+
+      (priceUsesWb3StockSources()?'<label class="field">Какой остаток проверять<select id="priceBulkZeroStockSource">'+
+        '<option value="">Выберите FBS или FBO</option>'+Object.entries(priceBulkStockSources).map(([value,label])=>
+          '<option value="'+value+'">'+label+'</option>').join('')+'</select></label>':'')+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'autoZeroEnabled\',true)">Автозащита при 0 · вкл</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'autoZeroEnabled\',false)">Автозащита при 0 · выкл</button>'+
     '</div><div class="price-inline-warning">Блок скидок поддерживает скидку продавца 0%. «В акцию» снимает блок. Скидки самой площадки отдельно.</div>');
@@ -806,8 +814,14 @@ window.applyPriceBulkProtection=async function(field,enabled){
   if(!priceIsWbMarket())return;
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;
   const label=field==='manualPriceLock'?'ручную защиту цены':field==='promoBlock'?'запрет акций':'автозащиту при нулевом остатке';
-  if(!confirm((enabled?'Включить ':'Выключить ')+label+' для '+ids.length+' товаров?'))return;
   const body={market:priceUi.market,remoteIds:ids};body[field]=Boolean(enabled);
+  if(field==='autoZeroEnabled'&&enabled&&priceUsesWb3StockSources()){
+    const source=document.getElementById('priceBulkZeroStockSource')?.value;
+    if(!Object.hasOwn(priceBulkStockSources,source)){alert('Выберите, какой остаток проверять');return;}
+    body.autoZeroStockSource=source;
+  }
+  const sourceLabel=body.autoZeroStockSource?' ('+priceBulkStockSources[body.autoZeroStockSource]+')':'';
+  if(!confirm((enabled?'Включить ':'Выключить ')+label+sourceLabel+' для '+ids.length+' товаров?'))return;
   try{
     const result=await remotePriceProtection(body);
     priceSelection().clear();closeModal();bumpPriceEpoch(priceUi.market);await window.renderPrices(true);

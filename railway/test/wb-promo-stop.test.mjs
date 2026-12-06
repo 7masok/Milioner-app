@@ -7,7 +7,7 @@ import {promoStopSpec,promoStopCrossed,saveWbPromoStop,saveWbPromoStops,syncWbPr
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 async function fixture(){
  const pg=new PGlite();
- for(const name of ['131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops'])await pg.exec(read('../migrations/'+name+'.sql'));
+ for(const name of ['131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source'])await pg.exec(read('../migrations/'+name+'.sql'));
  const client={query:(sql,args)=>sql.includes('pg_advisory_xact_lock')?Promise.resolve({rows:[]}):pg.query(sql,args),release(){}},db={connect:async()=>client};
  const snapshot=async(market,price,discount)=>pg.query(`INSERT INTO wb_price_snapshots(market,payload) VALUES($1,$2) ON CONFLICT(market) DO UPDATE SET payload=excluded.payload`,[market,JSON.stringify({rows:[{remoteId:'1',price,discount}]})]);
  await snapshot('WB',1000,0);await snapshot('WB2',1000,0);

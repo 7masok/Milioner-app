@@ -55,7 +55,7 @@ test('completed orders stay ready during finance preparation, while an unsaved-w
 test('a late poll cannot show a different store or keep polling after leaving Reports',async()=>{
  const f=fixture();let resolve,requests=0;f.ctx.fetch=()=>{requests++;return new Promise(r=>{resolve=r})};const first=f.api.businessPollLoadProgress();assert.equal(f.api.businessPollLoadProgress(),first);assert.equal(requests,1);
  f.state.settings.reportMarket='WB';f.api.businessSyncMarket();resolve({ok:true,json:async()=>({ok:true,market:'Ozon',sources:[{kind:'orders',status:'loading'}]})});await first;assert.equal(f.api.businessProgressSnapshots.has('Ozon'),false);assert.equal(f.timers.length,0);
- f.ctx.fetch=async()=>{throw Error('offline')};await f.api.businessPollLoadProgress();assert.equal(f.api.businessProgressInfo().state,'unknown');assert.equal(f.timers.at(-1).ms,15000);f.active.value=false;await f.api.businessPollLoadProgress();assert.equal(f.timers.length,1);
+ f.ctx.fetch=async()=>{throw Error('offline')};await f.api.businessPollLoadProgress();assert.equal(f.api.businessProgressInfo().state,'unknown');assert.equal(f.timers.at(-1).ms,60000);f.active.value=false;await f.api.businessPollLoadProgress();assert.equal(f.timers.length,1);
 });
 test('the selected 2025 counter excludes 2026 and the pre-opening period has an explicit zero-day status',()=>{
  const f=fixture({period:'year',yearDate:'2025-01-01'});for(let t=GOAL;t<=TODAY;t+=DAY)f.api.businessDays.set(t,{data:{ordersReady:true,summary:{revenue:0,qty:0}}});

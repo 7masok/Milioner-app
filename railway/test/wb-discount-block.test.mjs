@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/db.js';
-import { syncWbDiscountBlocks, setWbDiscountBlock } from '../src/wb-price-protection.js';
+import { protectionStock, syncWbDiscountBlocks, setWbDiscountBlock } from '../src/wb-price-protection.js';
 import { pricesRouter } from '../src/prices.js';
 
 test('persistent block corrects WB discounts repeatedly, preserves price targets and waits for sent uploads', async () => {
@@ -108,4 +108,15 @@ test('bulk exit enables block even during upload; enter clears it and SQL failur
     const schedule=calls.find(c=>c.sql.includes('UPDATE wb_price_schedules'));
     assert.equal(schedule.params[3],false,'discount exit must not suppress the night window');
   } finally {pool.connect=original;}
+});
+
+test('WB3 confirms zero only for the selected stock sources', () => {
+  assert.equal(protectionStock('fbs', 0, 5), 0);
+  assert.equal(protectionStock('fbo', 5, 0), 0);
+  assert.equal(protectionStock('both', 0, 5), 5);
+  assert.equal(protectionStock('both', 5, null), 5);
+  assert.equal(protectionStock('both', 0, null), null);
+  assert.equal(protectionStock('both', null, 0), null);
+  assert.equal(protectionStock('both', 0, 0), 0);
+  assert.equal(protectionStock('fbo', 0, null), null);
 });
