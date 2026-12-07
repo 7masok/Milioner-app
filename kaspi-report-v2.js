@@ -431,7 +431,8 @@ function productReportCard(row,opened){
    return '<div style="border-top:1px solid #eee;margin-top:8px;padding-top:6px"><div class="row"><b class="grow">'+esc(productReportStoreName(market))+'</b>'
     +'<span>'+(values&&coverage!=='missing'?values.qty+' шт.':linked&&coverage==='ready'?'0 шт.':'—')+'</span><b>'+productReportMoney(profit,d?.estimated||coverage==='partial')+'</b></div>'
     +(d?'<div class="muted" style="line-height:1.5">'+labels.filter(([,key])=>key!=='fbo'||d.fbo).map(([label,key])=>label+' '+productReportMoney(d[key])).concat('Реклама '+productReportMoney(d.adsKnown?values.ads:null)).join(' · ')+'</div>':'')
-    +(status?'<div class="muted">'+status+'</div>':'')+'</div>';
+    +(status?'<div class="muted">'+status+'</div>':'')
+    +(linked&&['WB','WB2'].includes(market)?'<button type="button" class="btn" style="margin-top:6px" data-product-report-audit="'+market+'" data-product-id="'+esc(item.id)+'">Детализация операций</button>':'')+'</div>';
   }).join('')+'</details>';
 }
 function paintProductReport(){
@@ -485,6 +486,19 @@ function openProductSalesReport(){
  }
  root.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b)return;
+  const auditMarket=b.dataset.productReportAudit;
+  if(auditMarket&&typeof window.openWbOperationAudit==='function'){
+   const item=(state.products||[]).find(p=>String(p.id)===b.dataset.productId);
+   if(!item)return;
+   const bounds=s.range?{start:Date.parse(s.range.from+'T00:00:00+05:00'),end:Date.parse(s.range.to+'T00:00:00+05:00')+86400000}:null;
+   window.openWbOperationAudit(auditMarket,s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport:()=>{
+    showSheet('<div data-report-sheet id="productReportReturn"></div>');
+    document.getElementById('productReportReturn')?.replaceWith(root);
+    if(!s.metrics)loadProductReport();
+    root.querySelectorAll('[data-product-report-item]').forEach(card=>{if(card.dataset.productReportItem===String(item.id))card.scrollIntoView?.({block:'nearest'});});
+   }});
+   return;
+  }
   const {productReportDays:period,productReportSign:sign}=b.dataset;
   if(period!==undefined){form.hidden=Number(period)!==0;if(form.hidden)changePeriod(Number(period),null);else form.elements.from.focus();}
   if(sign){s.sign=sign;s.limit=40;for(const chip of root.querySelectorAll('[data-product-report-sign]'))chip.classList.toggle('active',chip===b);paintProductReport();}
