@@ -631,3 +631,38 @@ test('Kaspi flags zero free stock beside the product name and keeps positive and
    assert.equal((body.match(/>Нет в наличии</g)||[]).length,stock===0?1:0);
  }
 });
+
+test('Kaspi competition ranks weekly profit, shows place and percent separately, and explains the profit difference',()=>{
+ const from='2026-11-23', end='2026-11-29';
+ const at=Date.parse(from+'T11:00:00+05:00');
+ const row=(productId,name,profit,spend=20)=>({productId,name,profit,spend,orderCount:5,clicks:18,bids:[15]});
+ const old={week:1,from:'2026-11-16',to:'2026-11-22',status:'done',totals:{basis:'orders',products:[
+   row('p','Брелок',100,50),row('q','Кулон',300,100),row('out','Не в рекламе на этой неделе',400),row('zero','Нулевая база',0)
+ ]}};
+ const test={productId:'p',startedAt:at,before:700,after:650,days:14,automatic:true};
+ const now={week:2,from,to:end,status:'done',comparison:old,totals:{basis:'orders',products:[
+   row('organic','Органика без рекламы',99999,0),row('p','Брелок',500,40),row('q','Кулон',250,200),
+   row('new','Новый',200),row('bad','Себес неизвестен',null),row('zero','Нулевая база',200)
+ ]},weekBidChanges:[{productId:'q',before:15,bid:18,at:at+1000,status:'applied'}],priceTests:[test]};
+ now.totals.products[0].clicks=0;
+ const render=()=>{
+  const panel=mount([],{},[],{},{state:{kaspiAdExpenses:[],products:[],settings:{kaspiWeeklyReports:{1:old,2:now},kaspiPriceTests:{p:test}}}});
+  panel.click({kaMode:'weekly'});return panel.innerHTML;
+ };
+ const section=render().split('<section aria-label="Соревнование Kaspi">')[1].split('</section>')[0];
+ assert.match(section,/<b>1<\/b><small[^>]*>↑ \+2<\/small>.*?Брелок.*?≈ 500 ₸.*?\+400%/);
+ assert.match(section,/<b>2<\/b><small[^>]*>=<\/small>.*?Без рекламы.*?-16,67%/);
+ assert.equal((section.match(/<b>3<\/b><small/g)||[]).length,2,'equal profit shares the same rank');
+ assert.match(section,/Нулевая база<\/span><b[^>]*>≈ 200 ₸<\/b><b[^>]*>—/);
+ assert.match(section,/прибыль до рекламы \+390 ₸; влияние изменения расхода на рекламу \+10 ₸/);
+ assert.match(section,/Ставка 15 ₸ → 18 ₸/);
+ assert.match(section,/Цена в прайсе 700 ₸ → 650 ₸/);
+ assert.match(section,/Без места из-за неполного расчёта по товару: 1/);
+ assert.match(section,/Не в рекламе на этой неделе · было место 1/);
+ assert.doesNotMatch(section,/Органика без рекламы/);
+ const starts=render().split('Старты тестов цены · 1')[1].split('</details>')[0];
+ assert.equal((starts.match(/запуск не записан/g)||[]).length,6);
+ assert.match(starts,/Брелок: 700 ₸ → 650 ₸/);
+ now.preliminary=true;
+ assert.match(render().split('<section aria-label="Соревнование Kaspi">')[1],/^<h4>[^<]+<\/h4><p[^>]*>Места появятся/);
+});

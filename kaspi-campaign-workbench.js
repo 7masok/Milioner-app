@@ -359,6 +359,16 @@
     .kaw-weekly-title .kaw-history-link { flex:none; min-height:32px; padding-inline:8px; }
     .kaw-weekly-decision > summary { padding-block:6px; font-size:11px; color:var(--ka-muted); }
     .kaw-weekly-item p,.kaw-weekly-body p { margin:4px 0; }
+    .kaw-race-head,.kaw-race-row > summary { display:grid; grid-template-columns:35px minmax(0,1fr) minmax(65px,auto) minmax(58px,auto); gap:6px; align-items:center; font-size:12px; }
+    .kaw-race-head { color:var(--ka-muted); padding:4px 0; }
+    .kaw-race-row { border-top:1px solid var(--ka-border); }
+    .kaw-race-row > summary { cursor:pointer; min-height:42px; }
+    .kaw-race-name { min-width:0; overflow-wrap:anywhere; }
+    .kaw-race-money,.kaw-race-percent { text-align:right; font-variant-numeric:tabular-nums; }
+    .kaw-race-place small { display:block; white-space:nowrap; }
+    .kaw-race-body { padding:4px 0 9px; font-size:12px; }
+    .kaw-race-body ul { margin:5px 0; padding-left:20px; }
+
     .kaw-weekly-filters { flex-wrap:wrap; overflow:visible; padding-block:8px; }
     .kaw-testing > small { display:block; font-size:8px; color:#1854a1; }
     .kaw-product-summary .kaw-testing > b { -webkit-line-clamp:2; }
@@ -906,6 +916,34 @@
       return {...row,cpc:number(row?.spend)!=null&&row?.clicks>0?row.spend/row.clicks:null};
     }
     const hasRateChange=bid=>bid.status==='applied'||!bid.status&&number(bid.before)!=null&&number(bid.before)!==number(bid.bid);
+    const raceReady=period=>!!period&&!period.preliminary&&!period.missing?.length&&period.status!=='waiting'
+      &&dayStart(period.to)-dayStart(period.from)===6*DAY&&period.totals?.basis==='orders'
+      &&Array.isArray(period.totals.products);
+    const advertised=row=>['spend','views','clicks','orders'].some(key=>number(row?.[key])>0);
+    const cents=x=>Math.round(x*100);
+    function racePlaces(totals) {
+      const sorted=totals.products.filter(row=>row.productId&&advertised(row)&&number(row.profit)!=null)
+        .sort((a,b)=>cents(b.profit)-cents(a.profit)||String(a.productId).localeCompare(String(b.productId)));
+      let place=0;
+      return new Map(sorted.map((row,index)=>{
+        if(!index||cents(row.profit)!==cents(sorted[index-1].profit))place=index+1;
+        return [String(row.productId),place];
+      }));
+    }
+    const pct=(before,after)=>{
+      const diff=delta(before,after);
+      return diff==null||number(before)===0?null:diff/Math.abs(Number(before))*100;
+    };
+    const tone=n=>n>0?'kaw-positive':n<0?'kaw-negative':'kaw-note';
+    const signedPercent=n=>n==null?'—':(n>0&&n>=0.005?'+':'')+value(Math.abs(n)<0.005?0:n,'%');
+    const signedCash=n=>(n>0?'+':'')+cash(n);
+    const priceStarts=new Map();
+    for(const test of [...reports.flatMap(report=>[report.priceTest,...(report.priceTests||[])]),
+      ...Object.values(state.settings.kaspiPriceTests||{}).filter(test=>test?.daily||test?.automatic)]){
+      if(test?.productId&&number(test.startedAt)>0&&number(test.before)>0&&number(test.after)>0&&number(test.before)!==number(test.after)){
+        priceStarts.set(test.productId+'|'+test.startedAt,test);
+      }
+    }
     return reports.map((report,index)=>{
       const forOrders=totals=>totals?.basis==='orders'?totals:totals&&{...totals,profit:null,
         products:totals.products?.map(row=>({...row,profit:null}))};
@@ -1008,6 +1046,65 @@
           +'<div class="kaw-note"><b>После недели</b>'+bids+(rate?'<p>'+esc(rate)+'</p>':'')
           +(price?'<p>'+esc(price)+'</p>':'<p>Тест цены по этому товару не записан.</p>')+'</div></details></section>';
       };
+      const priorFull=[comparison,previousReport].find(entry=>raceReady(entry)&&entry.to===iso(from-DAY));
+      const currentFull=raceReady(report);
+      const priorPlaces=priorFull?racePlaces(priorFull.totals):null;
+      const places=currentFull?racePlaces(totals):null;
+      const beforeById=new Map((priorFull?.totals.products||[]).map(row=>[String(row.productId),row]));
+      const notRanked=(totals?.products||[]).filter(row=>advertised(row)&&number(row.profit)==null).length;
+      const raceEntry=row=>{
+        const position=places.get(row.id),before=beforeById.get(row.id),after=row.current;
+        const oldPlace=priorPlaces?.get(row.id);
+        const movement=oldPlace==null?null:oldPlace-position;
+        const change=pct(before?.profit,after?.profit);
+        const movementText=movement==null?(priorPlaces?'Нов.':'—'):movement>0?'↑ +'+movement:movement<0?'↓ −'+Math.abs(movement):'=';
+        const name=prod(row.id)?.name||row.name||row.id;
+        const events=[...(periodEvents.get(row.id)?.values()||[])].sort((a,b)=>a.at-b.at);
+        const netDelta=delta(before?.profit,after?.profit);
+        const spendDelta=delta(before?.spend,after?.spend);
+        const driverLines=netDelta!=null&&spendDelta!=null
+          ? '<p><b>Из чего сложилась разница:</b> прибыль до рекламы '+signedCash(delta(0,netDelta+spendDelta))
+            +'; влияние изменения расхода на рекламу '+signedCash(-spendDelta)+'.</p>'
+          : '<p>Не хватает данных, чтобы разложить изменение прибыли.</p>';
+        return '<details class="kaw-race-row"><summary><span class="kaw-race-place"><b>'+position+'</b><small class="'+tone(movement)+'" title="Изменение места">'
+          +esc(movementText)+'</small></span><span class="kaw-race-name">'+esc(name)+'</span><b class="kaw-race-money">'
+          +esc(money(after?.profit))+'</b><b class="kaw-race-percent '+tone(change)+'">'+esc(signedPercent(change))+'</b></summary>'
+          +'<div class="kaw-race-body"><p><b>Прибыль после рекламы:</b> '+money(before?.profit)+' → '+money(after?.profit)+' · '+difference(netDelta)+'</p>'
+          +driverLines+table(withCpc(before),withCpc(after),span(priorFull),next,[...metrics.slice(1),
+            ['bids','Ставки в отчёте',bids=>Array.isArray(bids)&&bids.length?bids.map(cash).join(', '):'—']])
+          +'<p><b>Что сделали за неделю:</b></p>'+(events.length?'<ul>'+events.map(event=>'<li>'
+            +esc(dateTime.format(event.at)+' · '+event.label)+'</li>').join('')+'</ul>'
+            :'<p>В журнале нет подтверждённых изменений цены или ставки.</p>')
+          +'<p class="kaw-note">Сравнение показывает, что изменилось, но не доказывает причину.</p>'
+          +weeklyProductButton(row.id,'История',name)+'</div></details>';
+      };
+      const raceRows=places?rows.filter(row=>places.has(row.id)).sort((a,b)=>places.get(a.id)-places.get(b.id)||a.id.localeCompare(b.id)):[];
+      const left=places&&priorPlaces?[...priorPlaces].filter(([id])=>!places.has(id)):[];
+      const leftList=left.length?'<details class="kaw-weekly-decision"><summary>Не вошли в топ этой недели · '+left.length+'</summary>'
+        +left.map(([id,position])=>{
+          const row=products.get(id),reason=advertised(row?.current)?'расчёт неполный':'нет зафиксированной рекламной активности';
+          return '<p>'+esc((prod(id)?.name||row?.name||id)+' · было место '+position+' · '+reason)+'</p>';
+        }).join('')+'</details>':'';
+      const race='<section aria-label="Соревнование Kaspi"><h4>Соревнование · топ по прибыли</h4>'
+        +(!places?'<p class="kaw-note">Места появятся, когда расчёт за неделю будет полным.</p>'
+          :raceRows.length?'<div class="kaw-race-head"><span>Место</span><span>Товар</span><span class="kaw-race-money">Прибыль</span><span class="kaw-race-percent">Прирост</span></div>'
+            +raceRows.map(raceEntry).join('')+'<p class="kaw-note">Место по расчётной прибыли по заказам после рекламы. Прирост к прошлой неделе: разница / модуль прошлой прибыли. При нулевой базе процент не считаем.</p>'
+          :'<p class="kaw-note">Нет товаров с рекламой и рассчитанной прибылью за эту неделю.</p>')
+        +(notRanked?'<p class="kaw-note">Без места из-за неполного расчёта по товару: '+notRanked+'.</p>':'')+leftList+'</section>';
+      const starts=[...priceStarts.values()].filter(test=>test.startedAt>=from&&test.startedAt<from+7*DAY)
+        .sort((a,b)=>a.startedAt-b.startedAt);
+      const startsByDay=new Map();
+      for(const test of starts){
+        const key=iso(test.startedAt),list=startsByDay.get(key)||[];
+        list.push(test);startsByDay.set(key,list);
+      }
+      const dailyTests=Number.isFinite(from)?'<details class="kaw-weekly-decision"><summary><b>Старты тестов цены · '+starts.length+'</b></summary>'
+        +Array.from({length:7},(_,i)=>{
+          const date=from+i*DAY,items=startsByDay.get(iso(date))||[];
+          return '<p>'+esc(weekDate.format(date)+' · '+(items.length?items.map(test=>
+            (prod(String(test.productId))?.name||test.name||test.productId)+': '+cash(test.before)+' → '+cash(test.after)).join('; ')
+            :'запуск не записан'))+'</p>';
+        }).join('')+'<p class="kaw-note">Нет записи о старте не означает, что проверка не запускалась.</p></details>':'';
       const outcomes=rows.filter(row=>periodEvents.has(row.id));
       const outcomeCards=outcomes.map(row=>{
         const events=[...periodEvents.get(row.id).values()].sort((a,b)=>a.at-b.at);
@@ -1052,7 +1149,7 @@
         +' · недельный результат в отчёте за '+esc(span({from:iso(from+7*DAY),to:iso(from+13*DAY)}))+'.</p>':'';
       return '<details class="kaw-campaign"'+(index===0?' open':'')+'><summary class="kaw-overview"><b>'
         +esc(next+' '+String(report.to).slice(0,4))+'</b><span class="kaw-caret">▾</span></summary><div class="kaw-weekly-body">'
-        +outcomeSection+summary+(report.totals&&report.totals.basis!=='orders'?'<p class="kaw-note">За эту неделю прогноз по заказам ещё не рассчитан.</p>':'')
+        +race+dailyTests+outcomeSection+summary+(report.totals&&report.totals.basis!=='orders'?'<p class="kaw-note">За эту неделю прогноз по заказам ещё не рассчитан.</p>':'')
         +(report.preliminary||comparison?.preliminary?'<p class="kaw-note">Итоги предварительные</p>':'')
         +(statuses[report.status]||reasons[report.reason]?'<p class="kaw-note">'+[statuses[report.status],reasons[report.reason]].filter(Boolean).map(esc).join(' · ')+'</p>':'')
         +(actions.length?'<p class="kaw-note">После недели Kaspi подтвердил ставки · '+applied+' из '+actions.length+'</p>':'')
