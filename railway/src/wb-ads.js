@@ -664,11 +664,14 @@ wbAdsRouter.put('/promotion/limits/:market/:campaignId', asyncRoute(async (req, 
   res.json({ ok: true, market: marketName, campaignId: id, dailyLimit: limit, enabled, scheduleEnabled, startTime });
 }));
 
-async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null} = {}) {
+async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null, scheduleEnabled = null, lowStockMode = null} = {}) {
   const reject = (message, status = 400) => Object.assign(new Error(message), {status});
   if (!allowed(marketName) || !Array.isArray(campaignIds) || !campaignIds.length
     || campaignIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw reject('Выберите кампании одного кабинета WB.');
-  if (dailyLimit === null && startTime === null) throw reject('Укажите дневной лимит или время запуска.');
+  if (dailyLimit === null && startTime === null && scheduleEnabled === null && lowStockMode === null) throw reject('Выберите настройки для изменения.');
+  if (scheduleEnabled !== null && typeof scheduleEnabled !== 'boolean') throw reject('Неверная настройка расписания.');
+  if (lowStockMode !== null && !['warn', 'pause'].includes(lowStockMode)) throw reject('Неверная настройка защиты запаса.');
+  const schedule = scheduleEnabled ?? (startTime === null ? null : true);
   if (dailyLimit !== null && (!Number.isSafeInteger(dailyLimit) || dailyLimit < 0)) throw reject('Дневной лимит должен быть целым числом от 0 ₸.');
   if (startTime !== null && (typeof startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime))) {
     throw reject('Укажите время запуска в формате ЧЧ:ММ.');
@@ -681,18 +684,19 @@ async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, st
 
   // One statement keeps a bulk edit atomic, and updates only the supplied fields.
   await pool.query(
-    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at)
-     SELECT $1,id,COALESCE($3::numeric,0),COALESCE($3::numeric>0,FALSE),$4::text IS NOT NULL,COALESCE($4::text,'09:00'),$5
+    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode)
+     SELECT $1,id,COALESCE($3::numeric,0),COALESCE($3::numeric>0,FALSE),COALESCE($6::boolean,FALSE),COALESCE($4::text,'09:00'),$5,COALESCE($7::text,'warn')
      FROM unnest($2::bigint[]) AS picked(id) ORDER BY id
      ON CONFLICT(market,campaign_id) DO UPDATE SET
        daily_limit=COALESCE($3::numeric,wb_ad_limits.daily_limit),
        enabled=CASE WHEN $3::numeric IS NULL THEN wb_ad_limits.enabled ELSE EXCLUDED.enabled END,
-       schedule_enabled=CASE WHEN $4::text IS NULL THEN wb_ad_limits.schedule_enabled ELSE TRUE END,
+       schedule_enabled=COALESCE($6::boolean,wb_ad_limits.schedule_enabled),
        start_time=COALESCE($4::text,wb_ad_limits.start_time),
        auto_paused=CASE WHEN $3::numeric=0 THEN FALSE ELSE wb_ad_limits.auto_paused END,
        auto_paused_day=CASE WHEN $3::numeric=0 THEN '' ELSE wb_ad_limits.auto_paused_day END,
+       low_stock_mode=COALESCE($7::text,wb_ad_limits.low_stock_mode),
        updated_at=EXCLUDED.updated_at`,
-    [marketName, ids, dailyLimit, startTime, Date.now()],
+    [marketName, ids, dailyLimit, startTime, Date.now(), schedule, lowStockMode],
   );
   return {ok: true, market: marketName, updated: ids.length};
 }

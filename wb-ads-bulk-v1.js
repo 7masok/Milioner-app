@@ -19,12 +19,14 @@ window.openWbAdsBulkSettings=function(){
   const id=Number(row.id),rule=row.rule||{};
   const limit=rule.enabled?wbAdsMoneyText(rule.dailyLimit):'без лимита';
   const time=rule.scheduleEnabled?esc(rule.startTime):'без расписания';
-  return `<label><input type="checkbox" name="campaign" value="${id}"><span><b>${esc(row.name||('Кампания '+id))}</b><br><small class="muted">${limit} · ${time}</small></span></label>`;
+  return `<label><input type="checkbox" name="campaign" value="${id}"><span><b>${esc(row.name||('Кампания '+id))}</b><br><small class="muted">${limit} · ${time} · ${rule.lowStockMode==='pause'?'пауза при малом запасе':'предупреждение о запасе'}</small></span></label>`;
  }).join('');
- showSheet(`<h3>Лимит и время · ${name}</h3><form data-market="${selected}" onsubmit="event.preventDefault();saveWbAdsBulkSettings(this)">
+ showSheet(`<h3>Массовые настройки · ${name}</h3><form data-market="${selected}" onsubmit="event.preventDefault();saveWbAdsBulkSettings(this)">
   <div class="wb-ad-bulk-options">
    <label>Лимит в день, ₸<input name="dailyLimit" type="number" min="0" step="1" placeholder="Без изменений"></label>
-   <label>Запуск по Алматы<input name="startTime" type="time"></label>
+   <label>Ежедневный запуск<select name="scheduleEnabled"><option value="">Без изменений</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
+   <label>Запас меньше 5 дней<select name="lowStockMode"><option value="">Без изменений</option><option value="warn">Предупреждать</option><option value="pause">Ставить на паузу</option></select></label>
+   <label>Время запуска, Алматы<input name="startTime" type="time"></label>
   </div>
   <div class="muted">Пустое поле сохраняет текущую настройку. Лимит 0 ₸ отключает остановку по лимиту.</div>
   <label><input type="checkbox" onchange="for(const input of this.form.querySelectorAll('[name=campaign]'))input.checked=this.checked"> Выбрать все кампании</label>
@@ -38,13 +40,16 @@ window.saveWbAdsBulkSettings=async function(form){
  if(selected!==adsMarket||form.dataset.saving)return;
  const values=new FormData(form),campaignIds=values.getAll('campaign').map(Number);
  const limit=String(values.get('dailyLimit')||'').trim(),startTime=values.get('startTime');
- if(!campaignIds.length||(!limit&&!startTime)){
-  error.textContent=campaignIds.length?'Укажите лимит или время запуска.':'Выберите кампании.';
+ const schedule=values.get('scheduleEnabled'),stock=values.get('lowStockMode');
+ if(!campaignIds.length||(!limit&&!startTime&&!schedule&&!stock)){
+  error.textContent=campaignIds.length?'Выберите настройки для изменения.':'Выберите кампании.';
   return;
  }
  const body={campaignIds};
  if(limit)body.dailyLimit=Number(limit);
  if(startTime)body.startTime=startTime;
+ if(schedule)body.scheduleEnabled=schedule==='on';
+ if(stock)body.lowStockMode=stock;
  form.dataset.saving='1';
  const button=form.querySelector('button[type=submit]');
  button.disabled=true;
