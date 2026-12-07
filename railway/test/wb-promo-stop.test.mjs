@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {PGlite} from '@electric-sql/pglite';
-import {promoStopSpec,promoStopCrossed,saveWbPromoStop,saveWbPromoStops,syncWbPromoStops} from '../src/wb-price-protection.js';
+import {promoStopSpec,promoStopCrossed,wbPromoStopObservedPrice,saveWbPromoStop,saveWbPromoStops,syncWbPromoStops} from '../src/wb-price-protection.js';
+import {promoCandidateMeetsStop} from '../src/wb-promotions.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 async function fixture(){
  const pg=new PGlite();
  for(const name of ['131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source'])await pg.exec(read('../migrations/'+name+'.sql'));
  const client={query:(sql,args)=>sql.includes('pg_advisory_xact_lock')?Promise.resolve({rows:[]}):pg.query(sql,args),release(){}},db={connect:async()=>client};
- const snapshot=async(market,price,discount)=>pg.query(`INSERT INTO wb_price_snapshots(market,payload) VALUES($1,$2) ON CONFLICT(market) DO UPDATE SET payload=excluded.payload`,[market,JSON.stringify({rows:[{remoteId:'1',price,discount}]})]);
+ const snapshot=async(market,price,discount,finalPrice)=>pg.query(`INSERT INTO wb_price_snapshots(market,payload) VALUES($1,$2) ON CONFLICT(market) DO UPDATE SET payload=excluded.payload`,[market,JSON.stringify({rows:[{remoteId:'1',price,discount,finalPrice}]})]);
  await snapshot('WB',1000,0);await snapshot('WB2',1000,0);
  return {pg,db,snapshot,one:async table=>(await pg.query('SELECT * FROM '+table+" WHERE market='WB' AND nm_id=1")).rows[0]};
 }
@@ -20,28 +21,33 @@ test('price and percentage stops are equivalent, strict at boundary, reject inva
  for(const input of [{mode:'percent',value:100},{mode:'price',value:1001},{mode:'percent',value:-1},{mode:'price',value:0},{mode:'price',value:'bad'}])assert.throws(()=>promoStopSpec(input,1000));
  assert.equal(promoStopSpec({mode:'percent',value:0},1000).minPrice,1000);
 });
-test('trigger restores frozen original price, blocks re-entry, does not duplicate writes, and verifies actual snapshot',async()=>{
+test('stop restores the frozen price twice without duplicate writes or a permanent block',async()=>{
  const f=await fixture();try{
   await saveWbPromoStop('WB',1,{mode:'percent',value:20},'fixture',f.db);
   await f.snapshot('WB',1000,20);assert.equal((await syncWbPromoStops('WB',100,f.db)).changed,0);
   await f.snapshot('WB',900,15);await syncWbPromoStops('WB',200,f.db);
   let stop=await f.one('wb_promo_stops'),queue=await f.one('wb_price_update_queue'),pref=await f.one('wb_price_protection');
-  assert.equal(stop.base_price,1000);assert.equal(stop.restoring,true);assert.equal(stop.triggered_at,200);assert.equal(pref.promo_block,true);assert.equal(queue.desired_price,1000);assert.equal(queue.desired_discount,0);
+  assert.equal(stop.base_price,1000);assert.equal(stop.restoring,true);assert.equal(stop.triggered_at,200);assert.equal(pref,undefined);assert.equal(stop.enabled,true);assert.equal(queue.desired_price,1000);assert.equal(queue.desired_discount,0);
   await syncWbPromoStops('WB',300,f.db);assert.deepEqual(await f.one('wb_price_update_queue'),queue);
   assert.equal((await f.pg.query("SELECT count(*)::int AS n FROM wb_control_history WHERE action='promo-stop-trigger'")).rows[0].n,1);
   assert.equal((await f.pg.query("SELECT count(*)::int AS n FROM wb_price_protection WHERE market='WB2'")).rows[0].n,0);
   await f.pg.query("UPDATE wb_price_update_queue SET status='sent',upload_id=42 WHERE market='WB'");
   await f.snapshot('WB',1000,0);await syncWbPromoStops('WB',400,f.db);assert.equal((await f.one('wb_promo_stops')).restoring,true);assert.equal((await f.one('wb_price_update_queue')).upload_id,42);
   await f.pg.query("DELETE FROM wb_price_update_queue WHERE market='WB'");await syncWbPromoStops('WB',500,f.db);assert.equal((await f.one('wb_promo_stops')).restoring,false);
+  await f.snapshot('WB',1000,19,810);assert.equal((await syncWbPromoStops('WB',600,f.db)).changed,0);
+  await f.snapshot('WB',1000,0,790);await syncWbPromoStops('WB',700,f.db);
+  stop=await f.one('wb_promo_stops');assert.equal(stop.triggered_at,700);assert.equal(stop.enabled,true);assert.equal(stop.restoring,true);
+  assert.equal((await f.one('wb_price_update_queue')).desired_discount,0);
+  assert.equal((await f.pg.query("SELECT count(*)::int AS n FROM wb_control_history WHERE action='promo-stop-trigger'")).rows[0].n,2);
  }finally{await f.pg.close()}
 });
-test('stop trigger waits on an in-flight upload and blocks promo/night automation before restoring',async()=>{
+test('stop trigger waits on an in-flight upload and retains promotion opt-in while resetting rejected participation and stopping night changes',async()=>{
  const f=await fixture();try{
   await saveWbPromoStop('WB',1,{mode:'price',value:800},'fixture',f.db);
   await f.pg.exec("INSERT INTO wb_promo_preferences(market,nm_id,enabled) VALUES('WB',1,true);INSERT INTO wb_price_schedules(market,nm_id,enabled,base_price) VALUES('WB',1,true,500);");
   await f.pg.exec("INSERT INTO wb_price_update_queue(market,nm_id,desired_discount,status,upload_id,source) VALUES('WB',1,25,'checking',77,'promo')");
   await f.snapshot('WB',1000,25);await syncWbPromoStops('WB',100,f.db);
-  const q=await f.one('wb_price_update_queue');assert.equal(q.upload_id,77);assert.equal(q.status,'checking');assert.equal((await f.one('wb_promo_preferences')).enabled,false);
+  const q=await f.one('wb_price_update_queue');assert.equal(q.upload_id,77);assert.equal(q.status,'checking');const pref=await f.one('wb_promo_preferences');assert.equal(pref.enabled,true);assert.equal(pref.status,'idle');
   const schedule=await f.one('wb_price_schedules');assert.equal(schedule.enabled,false);assert.equal(schedule.base_price,null);
   await assert.rejects(saveWbPromoStop('WB',1,{enabled:false},'fixture',f.db),/дождитесь возврата/);
  }finally{await f.pg.close()}
@@ -99,4 +105,63 @@ test('bulk UI previews individual baselines and submits only the selection captu
  const c={window:null,document:{getElementById:id=>nodes[id]},priceUi:{market:'WB'},priceIsWbMarket:()=>true,priceSelection:m=>selected.get(m||c.priceUi.market),priceSelectionId:r=>String(r.remoteId),activeRows:()=>[{market:'WB',remoteId:1,name:'Первый',price:1000,currency:'RUB'},{market:'WB',remoteId:2,name:'Второй',price:400,promoStop:{enabled:true,basePrice:500},currency:'RUB'}],showSheet(){},pEsc:String,pMoney:x=>String(x),MILLIONER_API:'https://warehouse.test',fetch:async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {ok:true,json:async()=>({ok:true,count:2})}},bumpPriceEpoch(){},closeModal(){},renderPrices:async()=>{},setPriceStatus(){},priceErrorText:e=>e.message};c.window=c;vm.runInNewContext(ui.slice(a,b),c);
  c.openPriceBulkPromoStop();assert.match(nodes.priceBulkStopPreview.innerHTML,/стоп ниже 800/);assert.match(nodes.priceBulkStopPreview.innerHTML,/стоп ниже 400/);assert.equal(nodes.priceBulkStopSave.disabled,false);
  c.priceUi.market='WB2';await c.savePriceBulkPromoStop(true);assert.equal(requests[0].body.market,'WB');assert.deepEqual(requests[0].body.remoteIds,['1','2']);assert.equal(selected.get('WB2').has('3'),true);assert.equal(selected.get('WB').size,0);
+});
+
+test('calendar stop allows the exact floor, rejects below-floor offers and risky discount rounding',()=>{
+ const stop={enabled:true,minPrice:804},row={price:1000,discount:0};
+ assert.equal(promoCandidateMeetsStop(stop,row,{planPrice:803}),false);
+ assert.equal(promoCandidateMeetsStop(stop,row,{planPrice:805}),false);
+ assert.equal(promoCandidateMeetsStop({...stop,minPrice:800},row,{planPrice:800}),true);
+ assert.equal(promoCandidateMeetsStop(stop,row,{planPrice:810}),true);
+ assert.equal(promoCandidateMeetsStop(stop,{...row,discount:25},{planPrice:850}),false);
+ assert.equal(promoCandidateMeetsStop({...stop,restoring:true},row,{planPrice:900}),false);
+ assert.equal(promoCandidateMeetsStop({enabled:false},row,{planPrice:600}),true);
+});
+test('migration re-arms only untouched system blocks, on both stores without losing active returns',async()=>{
+ const f=await fixture();try{
+  await f.pg.exec(`
+    INSERT INTO wb_promo_stops(market,nm_id,base_price,min_price,value,triggered_at,restoring) VALUES
+      ('WB',1,1000,800,800,100,true),('WB',2,1000,800,800,100,false),('WB',3,1000,800,800,100,false),
+      ('WB',4,1000,800,800,100,false),('WB2',1,1100,850,850,100,false),('WB',5,1000,800,800,100,false);
+    INSERT INTO wb_price_protection(market,nm_id,promo_block,updated_at) VALUES
+      ('WB',1,true,100),('WB',2,true,101),('WB',3,true,100),('WB',4,true,100),('WB2',1,true,100),('WB',5,false,100);
+    INSERT INTO wb_control_history(market,nm_id,action,actor,created_at) VALUES
+      ('WB',1,'promo-stop-trigger','system',100),('WB',2,'promo-stop-trigger','system',100),
+      ('WB',4,'promo-stop-trigger','system',100),('WB',4,'promo-stop','owner',200),
+      ('WB2',1,'promo-stop-trigger','system',100),('WB',5,'promo-stop-trigger','system',100);`);
+  await f.pg.exec(read('../migrations/161_wb_repeat_promo_stops.sql'));
+  const changed=await f.pg.query('SELECT s.market,s.nm_id,s.restoring,p.promo_block FROM wb_promo_stops s JOIN wb_price_protection p USING (market,nm_id) WHERE s.enabled ORDER BY s.market');
+  assert.deepEqual(changed.rows.map(x=>[x.market,x.nm_id,x.restoring,x.promo_block]),[['WB',1,true,false],['WB2',1,false,false]]);
+  await f.pg.exec(read('../migrations/161_wb_repeat_promo_stops.sql'));
+  assert.equal((await f.pg.query('SELECT count(*)::int n FROM wb_promo_stops WHERE enabled')).rows[0].n,2);
+ }finally{await f.pg.close()}
+});
+
+test('calendar scan skips the cheap offer in favor of one at the floor, then rechecks before upload',async()=>{
+ const source=read('../src/wb-promotions.js');
+ const begin=source.indexOf('async function promoEligibleStep('),end=source.indexOf('async function promoVerifyStep(');
+ const marks=[],queued=[],uploads=[];
+ const ctx={promoCandidateMeetsStop,wbPromoStopObservedPrice,number:v=>Number(v)||0,promotionPayload:x=>x,candidateFromRaw:(raw,p)=>({...raw,...p}),
+   betterPromoCandidate:(a,b)=>!a||b.planPrice<a.planPrice?b:a,clampDiscount:Number,
+   markPromoMarketState:async(_m,x)=>marks.push(x),updatePreference:async()=>{},
+   requestPromo:async(_t,path,options)=>{
+    if(options.method==='POST'){uploads.push(JSON.parse(options.body));return {data:{uploadID:9}};}
+    return {data:{nomenclatures:[{nmId:'1',planPrice:path.includes('promotionID=10')?700:800}]}}
+   },
+   queuePromoDiscount:async(...x)=>{queued.push(x);return true},requiredDiscount:(row,candidate)=>Math.ceil((1-candidate.planPrice/row.price)*100-1e-6),
+   currentQueueRow:async()=>null,WB_PROMO_SLOT_MS:15,WB_PROMO_RESCAN_MS:60,WB_PROMO_PRICE_WAIT_MS:15,console:{info(){}}
+ };
+ vm.runInNewContext(source.slice(begin,end),ctx);
+ const byNm=new Map([['1',{price:1000,discount:0}]]),prefs=[{nmId:'1',status:'idle'}],stops=new Map([['1',{enabled:true,minPrice:800}]]);
+ let state={payload:{promotions:[{promotionId:10},{promotionId:11}]}};
+ await ctx.promoEligibleStep('WB','fake',prefs,byNm,state,100,stops);
+ state=marks.at(-1);assert.equal(state.payload.candidates.length,0);
+ await ctx.promoEligibleStep('WB','fake',prefs,byNm,state,200,stops);
+ state=marks.at(-1);assert.equal(state.payload.assignments.length,1);assert.equal(state.payload.assignments[0].promotionId,11);
+ assert.equal(queued.length,1);assert.equal(queued[0][2],20);
+ byNm.get('1').discount=20;
+ await ctx.promoUploadStep('WB','fake',prefs,byNm,state,300,new Map([['1',{enabled:true,minPrice:810}]]));
+ assert.equal(uploads.length,0);
+ await ctx.promoUploadStep('WB','fake',prefs,byNm,state,400,stops);
+ assert.equal(uploads[0].data.promotionID,11);
 });

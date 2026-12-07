@@ -715,9 +715,10 @@ async function remotePriceProtection(body){
 function pricePromoStopEditor(row,index){
   const stop=row.promoStop;
   if(row.canEditPrice===false&&!stop?.restoring)return '<div class="muted">Стоп недоступен при разных ценах размеров.</div>';
-  if(row.promoBlocked)return stop?.triggeredAt?'<div class="price-inline-warning">Стоп сработал · '+(stop.restoring?'возвращаем ':'возвращена ')+pMoney(stop.basePrice,row.currency)+'. Акции заблокированы.</div>':'';
+  if(stop?.restoring)return '<div class="price-inline-warning">Стоп сработал · возвращаем '+pMoney(stop.basePrice,row.currency)+'. После возврата лимит продолжит действовать.</div>';
+  if(row.promoBlocked)return stop?.enabled?'<div class="muted">Стоп на паузе, пока включён запрет акций.</div>':'';
   const base=Number(stop?.enabled?stop.basePrice:(row.confirmedPrice??row.price)),floor=stop?.enabled?Number(stop.minPrice):'',percent=stop?.enabled?100*(1-floor/base):'';
-  return '<div class="price-promo-stop"><b>Стоп акции</b><div class="muted">Исходная цена: '+pMoney(base,row.currency)+'. При пересечении стопа вернём её и включим блок акций.</div>'+
+  return '<div class="price-promo-stop"><b>Стоп акции</b><div class="muted">Исходная цена: '+pMoney(base,row.currency)+'. При цене ниже лимита вернём исходную цену. Лимит останется включённым и не помешает подходящим акциям.</div>'+
     '<input id="priceStopBase" type="hidden" value="'+pEsc(base)+'"><input id="priceStopMode" type="hidden" value="'+pEsc(stop?.mode||'price')+'">'+
     '<div class="price-inline-fields"><div class="field"><label>Минимальная цена, ₽</label><input id="priceStopAmount" type="number" min="0.01" step="0.01" value="'+pEsc(floor===''?'':Number(floor.toFixed(2)))+'" oninput="pricePromoStopInput(\'price\')"></div>'+
     '<div class="field"><label>Максимальная скидка, %</label><input id="priceStopPercent" type="number" min="0" max="99.99" step="0.01" value="'+pEsc(percent===''?'':Number(percent.toFixed(2)))+'" oninput="pricePromoStopInput(\'percent\')"></div></div>'+

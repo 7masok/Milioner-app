@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { credentialFor } from './connections.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
-import { setWbDiscountBlock, protectionFor } from './wb-price-protection.js';
+import { setWbDiscountBlock, protectionFor, promoStopRows, promoStopCrossed, wbPromoStopObservedPrice } from './wb-price-protection.js';
 
 const WB_PROMO_API = 'https://dp-calendar-api.wildberries.ru';
 const WB_PROMO_SLOT_MS = 60 * 60 * 1000 + 5_000;
@@ -273,6 +273,20 @@ function requiredDiscount(row, candidate) {
   return Math.max(0, Math.min(99, Math.ceil((1 - planPrice / basePrice) * 100)));
 }
 
+// WB accepts integer seller discounts: validate the price we would actually send,
+// not just the displayed target. An active return pauses all new joins.
+export function promoCandidateMeetsStop(stop,row,candidate){
+  if(stop?.restoring)return false;
+  if(!stop?.enabled)return true;
+  const floor=Number(stop.minPrice),base=number(row?.price),plan=number(candidate?.planPrice);
+  if(!(floor>0)||!(base>0)||plan<floor-0.000001)return false;
+  const current=wbPromoStopObservedPrice(row);
+  if(current===null)return false;
+  if(current<=plan+0.01)return current>=floor-0.000001;
+  const discount=requiredDiscount(row,candidate);
+  return discount!==null&&base*(1-discount/100)>=floor-0.000001;
+}
+
 function regularPromotions(rawPromotions, now) {
   return (Array.isArray(rawPromotions) ? rawPromotions : [])
     .filter(item => cleanText(item?.type).toLowerCase() === 'regular')
@@ -392,7 +406,7 @@ async function promoListStep(market, token, prefs, byNm, now) {
   return { ok: true, market, action: 'list', promotions: promotions.length, autoCount };
 }
 
-async function promoEligibleStep(market, token, prefs, byNm, state, now) {
+async function promoEligibleStep(market, token, prefs, byNm, state, now, stops) {
   const promotions = (Array.isArray(state.payload?.promotions) ? state.payload.promotions : [])
     .map(promotionPayload).filter(item => item.promotionId > 0);
   if (!promotions.length) {
@@ -414,12 +428,14 @@ async function promoEligibleStep(market, token, prefs, byNm, state, now) {
   const enabled = new Set(prefs.map(pref => pref.nmId));
   const best = new Map(
     (Array.isArray(state.payload?.candidates) ? state.payload.candidates : [])
-      .filter(candidate => candidate?.nmId)
+      .filter(candidate => candidate?.nmId && enabled.has(String(candidate.nmId))
+        && promoCandidateMeetsStop(stops.get(String(candidate.nmId)),byNm.get(String(candidate.nmId)),candidate))
       .map(candidate => [String(candidate.nmId), candidate])
   );
   for (const raw of (Array.isArray(data?.data?.nomenclatures) ? data.data.nomenclatures : [])) {
     const candidate = candidateFromRaw(raw, promotion);
-    if (!candidate.nmId || !enabled.has(candidate.nmId) || !(candidate.planPrice > 0)) continue;
+    if (!candidate.nmId || !enabled.has(candidate.nmId) || !(candidate.planPrice > 0)
+      || !promoCandidateMeetsStop(stops.get(candidate.nmId),byNm.get(candidate.nmId),candidate)) continue;
     best.set(candidate.nmId, betterPromoCandidate(best.get(candidate.nmId), candidate, now));
   }
 
@@ -455,7 +471,7 @@ async function promoEligibleStep(market, token, prefs, byNm, state, now) {
       continue;
     }
 
-    const currentFinal = number(row.finalPrice) || (number(row.price) * (1 - clampDiscount(row.discount) / 100));
+    const currentFinal = wbPromoStopObservedPrice(row) ?? Number.POSITIVE_INFINITY;
     if (currentFinal <= candidate.planPrice + 0.01) {
       await updatePreference(market, pref.nmId, {
         status: 'ready', promotion_id: candidate.promotionId, promotion_name: candidate.promotionName,
@@ -490,7 +506,7 @@ async function promoEligibleStep(market, token, prefs, byNm, state, now) {
   return { ok: true, market, action: 'eligible', candidates: assignments.length };
 }
 
-async function promoUploadStep(market, token, prefs, byNm, state, now) {
+async function promoUploadStep(market, token, prefs, byNm, state, now, stops) {
   const assignments = (Array.isArray(state.payload?.assignments) ? state.payload.assignments : [])
     .filter(candidate => candidate?.nmId && number(candidate?.promotionId) > 0);
   if (!assignments.length) {
@@ -501,8 +517,11 @@ async function promoUploadStep(market, token, prefs, byNm, state, now) {
   }
 
   const enabled = new Set(prefs.map(pref => pref.nmId));
-  const activeAssignments = assignments.filter(candidate => enabled.has(String(candidate.nmId)) && byNm.has(String(candidate.nmId)));
   const uploaded = new Set((Array.isArray(state.payload?.uploadedNmIds) ? state.payload.uploadedNmIds : []).map(String));
+  const activeAssignments = assignments.filter(candidate => {
+    const id=String(candidate.nmId);
+    return enabled.has(id)&&byNm.has(id)&&(uploaded.has(id)||promoCandidateMeetsStop(stops.get(id),byNm.get(id),candidate));
+  });
 
   if (!activeAssignments.length) {
     await markPromoMarketState(market, {
@@ -523,7 +542,7 @@ async function promoUploadStep(market, token, prefs, byNm, state, now) {
       continue;
     }
 
-    const currentFinal = number(row?.finalPrice) || (number(row?.price) * (1 - clampDiscount(row?.discount) / 100));
+    const currentFinal = wbPromoStopObservedPrice(row) ?? Number.POSITIVE_INFINITY;
     if (currentFinal <= number(candidate.planPrice) + 0.01) {
       const promotionId = number(candidate.promotionId);
       if (!readyByPromotion.has(promotionId)) readyByPromotion.set(promotionId, []);
@@ -597,7 +616,7 @@ async function promoUploadStep(market, token, prefs, byNm, state, now) {
   return { ok: true, market, skipped: true, reason: waitingForPrice ? 'waiting-price' : 'not-ready' };
 }
 
-async function promoVerifyStep(market, token, prefs, byNm, state, now) {
+async function promoVerifyStep(market, token, prefs, byNm, state, now, stops) {
   const assignments = (Array.isArray(state.payload?.assignments) ? state.payload.assignments : [])
     .filter(candidate => candidate?.nmId && number(candidate?.promotionId) > 0);
   const uploaded = new Set((Array.isArray(state.payload?.uploadedNmIds) ? state.payload.uploadedNmIds : []).map(String));
@@ -626,9 +645,14 @@ async function promoVerifyStep(market, token, prefs, byNm, state, now) {
   const participants = (Array.isArray(data?.data?.nomenclatures) ? data.data.nomenclatures : [])
     .map(raw => candidateFromRaw(raw, promotion))
     .filter(candidate => candidate.nmId);
+  const rejected = id => {
+    const stop=stops.get(id);
+    return stop?.restoring||(stop?.enabled&&promoStopCrossed(stop,byNm.get(id)));
+  };
   const participantIds = new Set(participants.map(item => item.nmId));
 
   for (const participant of participants) {
+    if(rejected(participant.nmId))continue;
     const row = byNm.get(participant.nmId);
     const baseDiscount = row ? clampDiscount(row.discount) : null;
     await pool.query(`INSERT INTO wb_promo_preferences
@@ -647,7 +671,7 @@ async function promoVerifyStep(market, token, prefs, byNm, state, now) {
       number(candidate.promotionId) === promotionId &&
       uploaded.has(pref.nmId)
     );
-    if (!expected) continue;
+    if (!expected || rejected(pref.nmId)) continue;
     if (participantIds.has(pref.nmId)) {
       await updatePreference(market, pref.nmId, { status: 'participating', last_error: '' });
     } else {
@@ -706,12 +730,13 @@ async function syncWbPromotionsMarket(market) {
     }
 
     try {
-      const rows = await priceSnapshotRows(market);
+      const [rows,stopRows] = await Promise.all([priceSnapshotRows(market),promoStopRows(market)]);
+      const stops=new Map(stopRows.map(stop=>[String(stop.nmId),stop]));
       const byNm = new Map(rows.map(row => [String(row?.remoteId || ''), row]));
       let result;
-      if (state.phase === 'eligible') result = await promoEligibleStep(market, token, prefs, byNm, state, now);
-      else if (state.phase === 'upload') result = await promoUploadStep(market, token, prefs, byNm, state, now);
-      else if (state.phase === 'verify') result = await promoVerifyStep(market, token, prefs, byNm, state, now);
+      if (state.phase === 'eligible') result = await promoEligibleStep(market, token, prefs, byNm, state, now, stops);
+      else if (state.phase === 'upload') result = await promoUploadStep(market, token, prefs, byNm, state, now, stops);
+      else if (state.phase === 'verify') result = await promoVerifyStep(market, token, prefs, byNm, state, now, stops);
       else result = await promoListStep(market, token, prefs, byNm, now);
       console.info('WB promo sync step', JSON.stringify({ market, phase: state.phase, result }));
       return result;

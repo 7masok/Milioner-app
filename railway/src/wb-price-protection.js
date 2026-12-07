@@ -363,12 +363,20 @@ export function promoStopSpec(input,basePrice){
   if(minPrice>base)throw promoStopError('Минимальная цена не может быть выше исходной цены.');
   return {mode,value,basePrice:base,minPrice};
 }
-export function promoStopCrossed(stop,row){
-  const price=Number(row?.price),discount=Number(row?.discount);
-  return Number.isFinite(price)&&price>0&&Number.isFinite(discount)&&discount>=0&&discount<100&&
-    price*(1-discount/100)<Number(stop.minPrice)-0.000001;
+// Use the confirmed seller price reported by WB (not its buyer/Club price).
+// Older snapshots may only contain the seller's price and discount.
+export function wbPromoStopObservedPrice(row){
+  const price=Number(row?.price),discount=Number(row?.discount),actual=Number(row?.finalPrice);
+  if(!Number.isFinite(price)||price<=0)return null;
+  if(Number.isFinite(actual)&&actual>0&&actual<=price+0.000001)return actual;
+  if(!Number.isFinite(discount)||discount<0||discount>=100)return null;
+  return price*(1-discount/100);
 }
-async function promoStopRows(market,client=pool){
+export function promoStopCrossed(stop,row){
+  const actual=wbPromoStopObservedPrice(row);
+  return actual!==null&&actual<Number(stop.minPrice)-0.000001;
+}
+export async function promoStopRows(market,client=pool){
   return (await client.query(`SELECT nm_id AS "nmId",enabled,mode,value,base_price AS "basePrice",
     min_price AS "minPrice",triggered_at AS "triggeredAt",restoring FROM wb_promo_stops WHERE market=$1`,[market])).rows;
 }
@@ -424,20 +432,24 @@ export async function syncWbPromoStops(market,now=Date.now(),db=pool){
       if(!restoring){
         const pref=await protectionFor(market,stop.nmId,client);
         if(pref.promoBlock||!promoStopCrossed(stop,row))continue;
-        await client.query('UPDATE wb_promo_stops SET enabled=false,restoring=true,triggered_at=$3,updated_at=$3 WHERE market=$1 AND nm_id=$2',[market,stop.nmId,now]);
-        await setWbDiscountBlock(market,stop.nmId,true,client,now);
-        await disableAutomationForLock(market,stop.nmId,client,now);
+        await client.query('UPDATE wb_promo_stops SET restoring=true,triggered_at=$3,updated_at=$3 WHERE market=$1 AND nm_id=$2',[market,stop.nmId,now]);
+        await client.query(`DELETE FROM wb_price_update_queue WHERE market=$1 AND nm_id=$2
+          AND source IN ('promo','schedule') AND status IN ('pending','held')`,[market,stop.nmId]);
+        // Drop the rejected participation, not the seller's opt-in to future promotions.
+        await client.query(`UPDATE wb_promo_preferences SET status=CASE WHEN enabled THEN 'idle' ELSE 'off' END,
+          promotion_id=0,promotion_name='',plan_price=NULL,plan_discount=NULL,last_error='',updated_at=$3
+          WHERE market=$1 AND nm_id=$2`,[market,stop.nmId,now]);
         await client.query("UPDATE wb_price_schedules SET enabled=false,base_price=NULL,window_key='',phase='off' WHERE market=$1 AND nm_id=$2",[market,stop.nmId]);
         // Protected return must agree with a pre-existing manual/zero-stock lock.
         await client.query('UPDATE wb_price_protection SET locked_price=$3,locked_discount=0 WHERE market=$1 AND nm_id=$2',[market,stop.nmId,stop.basePrice]);
-        await history(client,market,stop.nmId,'promo-stop-trigger','system',{basePrice:stop.basePrice,minPrice:stop.minPrice,observedPrice:row.price,observedDiscount:row.discount},now);
+        await history(client,market,stop.nmId,'promo-stop-trigger','system',{basePrice:stop.basePrice,minPrice:stop.minPrice,observedPrice:row.price,observedDiscount:row.discount,observedSellerPrice:wbPromoStopObservedPrice(row)},now);
         restoring=true;changed++;
       }
       const queue=(await client.query(`SELECT desired_price AS "desiredPrice",desired_discount AS "desiredDiscount",status,source
         FROM wb_price_update_queue WHERE market=$1 AND nm_id=$2 FOR UPDATE`,[market,stop.nmId])).rows[0];
       // Preserve the WB upload ID, and preserve rejections instead of retrying blindly.
       if(queue&&(['sent','checking'].includes(queue.status)||queue.status==='error'))continue;
-      if(Math.abs(Number(row.price)-Number(stop.basePrice))<0.000001&&Number(row.discount)===0&&!queue){
+      if(Math.abs(Number(row.price)-Number(stop.basePrice))<0.000001&&Number(row.discount)===0&&Math.abs(wbPromoStopObservedPrice(row)-Number(stop.basePrice))<0.000001&&!queue){
         await client.query('UPDATE wb_promo_stops SET restoring=false,updated_at=$3 WHERE market=$1 AND nm_id=$2',[market,stop.nmId,now]);changed++;continue;
       }
       if(row.canEditPrice===false)continue;
