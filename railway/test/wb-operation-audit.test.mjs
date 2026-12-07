@@ -225,7 +225,7 @@ test('both report paths expose product entry without a separate audit button, be
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   const report = readFileSync(new URL('../../kaspi-report-v2.js', import.meta.url), 'utf8');
-  const tag = '<script src="./wb-operation-audit-v1.js?v=20261015-report-reconciliation"></script>';
+  const tag = '<script src="./wb-operation-audit-v1.js?v=20261208-keep-product-scope"></script>';
   assert.ok(html.includes(tag)); assert.ok(html.indexOf(tag) < html.lastIndexOf('initOwnerAuth()'));
   assert.ok(html.includes('async function openWbFinanceReport(market,days){return openStoreDetail(market,days)}'));
   assert.ok(report.includes('wbReportProductAuditAction(market,days,'));
@@ -788,4 +788,30 @@ test('history reads prior advertising and intervening orders, and shows transfer
 test('unknown ad currency and ambiguous physical sticker do not produce a guessed net profit',()=>{
  const options=orderAdExample(),unknown=buildWbOperationAudit({...options,allocationAdRows:[{day:'2026-10-01',nmIds:['100'],amount:5000,currency:'UNKNOWN'}],allDates:true});const unit=unknown.operations.filter(r=>r.shkId==='58347387921'),html=uiFixture().context.window.fixture.unitSummaryHtml(unit);assert.ok(html.includes('>—</b>'));assert.ok(html.includes('Валюты рекламы'));
  const other={...options.rows[0],rrd_id:'999',raw_json:JSON.stringify({...JSON.parse(options.rows[0].raw_json),shkId:'99999999'})},ambiguous=buildWbOperationAudit({...options,rows:[...options.rows,other],orderFinanceRows:[...options.rows,other],allDates:true});const piece=ambiguous.operations.filter(r=>r.shkId==='58347387921');assert.ok(piece.some(r=>r.adUnknown));assert.ok(uiFixture().context.window.fixture.unitSummaryHtml(piece).includes('Не хватает связи с заказом'));assert.equal(ambiguous.operations.find(r=>r.kind==='advertising'&&r.srid==='placed-0').shkId,'');
+});
+
+test('product sales report keeps its exact warehouse key when catalog metadata has only id and name', async () => {
+ const f=uiFixture(), data=build([
+   row(1,'Продажа',{shkId:'right-unit',forPay:700}),
+   row(2,'Логистика',{shkId:'right-cost',deliveryService:210}),
+   row(3,'Продажа',{sku:'barcode-b',shkId:'wrong-unit',forPay:123})
+ ]);
+ f.context.apiJson=async()=>({ok:true,...data});
+ f.context.window.openWbOperationAudit('WB',0,{start:START,end:START+DAY},{
+   product:'p:a',item:{id:'a',name:'Балерина Красная'},mode:'operations',productOnly:true
+ });
+ await new Promise(r=>setImmediate(r));
+ const current=()=>f.context.window.fixture.active;
+ assert.equal(current().product,'p:a');
+ let body=f.elements.get('[data-audit-body]').innerHTML;
+ assert.match(body,/Продажа/);assert.match(body,/Логистика/);assert.doesNotMatch(body,/Нет загруженных операций|wrong-unit/);
+ f.context.window.openWbOperationAudit('WB',7);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(current().product,'p:a');
+ body=f.elements.get('[data-audit-body]').innerHTML;
+ assert.match(body,/Продажа/);assert.doesNotMatch(body,/wrong-unit/);
+ f.context.window.openWbOperationAudit('WB',7,null,{product:'p:unknown',item:{id:'unknown',name:'Другая'},mode:'operations',productOnly:true});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(current().product,'p:unknown');
+ assert.match(f.elements.get('[data-audit-body]').innerHTML,/Нет загруженных операций/);
 });
