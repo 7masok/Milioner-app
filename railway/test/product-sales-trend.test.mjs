@@ -43,7 +43,7 @@ test('a real source history gap remains unknown but adjoining intervals permit a
 });
 test('compact card and details explicitly say orders while the source uses placed-order cache',async()=>{
  const f=fixture();let request='';f.ctx.apiJson=async url=>{request=url;return{ok:true,rows:f.rows,history:f.history}};await f.ctx.window.ensureProductSalesTrends({days:7});assert.match(request,/product-order-series/);assert.doesNotMatch(request,/wb-product-sales-series/);
- assert.match(f.ctx.window.productSalesTrendHtml(f.products[0],{days:7}),/Заказы ↓ -40%/);await f.ctx.window.openProductSalesTrend('a');assert.match(f.sheet,/Количество заказанных штук по дате оформления/);assert.match(f.sheet,/Последующая отмена или возврат не убирает исходный заказ/);assert.doesNotMatch(f.sheet,/завершённым продажам/);
+ assert.match(f.ctx.window.productSalesTrendHtml(f.products[0],{days:7}),/Заказы 12 шт\. · ↓ -40%/);await f.ctx.window.openProductSalesTrend('a');assert.match(f.sheet,/Количество заказанных штук по дате оформления/);assert.match(f.sheet,/Последующая отмена или возврат не убирает исходный заказ/);assert.doesNotMatch(f.sheet,/завершённым продажам/);
 });
 
 test('growth and decline sort the same known percentages in opposite directions without moving unknown data first',async()=>{
