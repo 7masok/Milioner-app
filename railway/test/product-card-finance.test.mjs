@@ -11,7 +11,7 @@ const compat=readFileSync(new URL('../../kaspi-status-compat-v1.js',import.meta.
 test('product list uses one selected period for sales profit and stock days',()=>{
   const line=html.split('\n').find(row=>row.startsWith('function productCard('))||'';
   assert.match(line,/period=productRankSpec\(\)/);
-  assert.match(line,/Продано · \$\{esc\(period\.label\)\}/);
+  assert.match(line,/Выкупы · \$\{esc\(period\.label\)\}/);
   assert.match(line,/Прибыль · \$\{esc\(profitLabel\)\}/);
   assert.match(line,/profitLabel=period\?\.label\|\|'30 дней'/);
   assert.match(line,/avgPerDay=periodReady&&period\.dayCount>0\?qty\/period\.dayCount:0/);
@@ -124,7 +124,7 @@ test('product details opened from Products use the same selected period',()=>{
   assert.match(html,/productListContext=!market&&\(days===null\|\|days===undefined\)/);
   assert.match(html,/selectedSpec=productListContext\?productRankSpec\(\):null/);
   assert.match(html,/await ensureProductRankStats\(\)/);
-  assert.match(html,/Продано · \$\{esc\(selectedSpec\.label\)\}/);
+  assert.match(html,/Выкупы · \$\{esc\(selectedSpec\.label\)\}/);
   assert.match(html,/Чистая прибыль · '\+esc\(selectedSpec\.label\)/);
   assert.match(html,/Реклама Kaspi \+ WB1 \+ WB2 \+ Ozon · '\+esc\(selectedSpec\.label\)/);
   assert.match(html,/после себестоимости, комиссий, логистики, рекламы и возвратов/);

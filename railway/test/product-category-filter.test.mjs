@@ -15,7 +15,8 @@ function fixture(saved={},products=[
  const element=id=>{if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null;},setAttribute(){},removeAttribute(name){this.removed=name;}});return elements.get(id);};
  let storage=JSON.stringify(saved),renders=0;
  const stats={products,searchMap:new Map(products.map(p=>[p.id,(p.name+' '+p.sku).toLowerCase()])),fboMap:new Map([['blue',3],['empty',2]])};
- const metrics=new Map(products.map((p,i)=>[p.id,{qty:i+1}]));
+ const metrics=new Map(products.map((p,i)=>[p.id,{qty:products.length-i}]));
+ const orders=new Map(products.map((p,i)=>[p.id,i+1]));
  const ctx={console,Map,Set,Number,String,Math,JSON,KEY:'fixture',PRODUCT_UI_KEY:'fixture_product_ui_v1',PRODUCT_PAGE_SIZE:2,productPage:1,
   state:{products,settings:{}},document:{getElementById:element},
   localStorage:{getItem:()=>storage,setItem:(key,value)=>{storage=value;}},
@@ -24,6 +25,7 @@ function fixture(saved={},products=[
   renderProductSummary(){},syncProductRankButton(){},scheduleProductHeavyMetrics(){},
   normalizeName:x=>String(x??'').trim().toLowerCase(),esc:x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c])),
   productInventoryRow:()=>({available:0}),productCard:p=>p.id+'|',
+  compareProductOrderQuantity:(a,b,direction)=>(orders.get(a.id)-orders.get(b.id))*(direction==='asc'?1:-1),
   compareProductsForList:(a,b,sort,direction,stats,metrics)=>(metrics.get(a.id).qty-metrics.get(b.id).qty)*(direction==='asc'?1:-1),
   save(){throw new Error('category filter must not write warehouse data');}
  };
@@ -51,6 +53,14 @@ test('uncategorized and all-category choices reset pagination while preserving s
  assert.equal(f.element('q').value,'Леденец');
  assert.equal(f.saved().rankSort,'sales');assert.equal(f.saved().rankDays,60);assert.equal(f.saved().rankDirection,'asc');
  assert.equal(f.element('productCategoryPicker').removed,'open');
+});
+
+test('orders and buyouts sort independently with the same search',()=>{
+ const f=fixture({rankSort:'sales',rankDirection:'asc',q:'Леденец'});
+ f.element('q').value='Леденец';
+ f.render();assert.equal(f.list(),'red|blue|');
+ vm.runInContext("productRankSort='buyouts'",f.ctx);
+ f.render();assert.equal(f.list(),'similar|blue|');
 });
 
 test('category choice survives reload and a missing selected category stays explicit',()=>{

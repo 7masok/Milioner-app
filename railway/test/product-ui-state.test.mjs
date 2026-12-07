@@ -201,9 +201,10 @@ test('Products expose one numeric period and use it across card analytics',()=>{
   assert.doesNotMatch(html,/Продажи\/день за 25 дней/);
 });
 
-test('Products rank by sales or total profit for one persistent custom day count',()=>{
+test('Products rank by orders, buyouts or total profit for one persistent custom day count',()=>{
   assert.match(html,/function openProductRankFilter\(\)/);
-  assert.match(html,/option value="sales".*>Количеству продаж<\/option>/);
+  assert.match(html,/option value="sales".*>Количество заказанных штук<\/option>/);
+  assert.match(html,/option value="buyouts".*>Количество выкупленных штук<\/option>/);
   assert.match(html,/option value="profit".*>Общей прибыли<\/option>/);
   assert.match(html,/function applyProductRankFilter\(\)/);
   assert.match(html,/days<1\|\|days>365/);
@@ -213,5 +214,7 @@ test('Products rank by sales or total profit for one persistent custom day count
   const render=html.slice(start,end);
   assert.match(render,/if\(productRankSort!=='name'&&rankReady\)rows\.sort\(\(a,b\)=>compareProductsForList\(a,b,productRankSort,productRankDirection,stats,rankStats,rankSpec,true\)\)/);
   assert.match(render,/else rows\.sort\(\(a,b\)=>String\(a\?\.name\|\|''\)\.localeCompare/);
+  assert.match(render,/productRankSort==='sales'&&typeof compareProductOrderQuantity==='function'\)rows\.sort/);
+  assert.match(render,/productRankSort==='buyouts'&&rankReady\)rows\.sort\(\(a,b\)=>compareProductsForList\(a,b,'sales'/);
   assert.doesNotMatch(render,/currentProductSort\(|productSortDirection\(|data-product-sort/);
 });

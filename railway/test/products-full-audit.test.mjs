@@ -187,7 +187,7 @@ test('Product opened from Products uses the selected Products period',()=>{
   assert.match(detail,/selectedSpec=productListContext\?productRankSpec\(\):null/);
   assert.match(detail,/currentProductPeriodStats\(selectedSpec\)/);
   assert.match(detail,/await ensureProductRankStats\(\)/);
-  assert.match(detail,/Продано · \$\{esc\(selectedSpec\.label\)\}/);
+  assert.match(detail,/Выкупы · \$\{esc\(selectedSpec\.label\)\}/);
 });
 
 

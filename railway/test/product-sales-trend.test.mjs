@@ -31,7 +31,7 @@ test('the existing filter persists decline ordering and selected days without wr
  const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),line=n=>html.split('\n').find(s=>s.startsWith('function '+n+'('));let sheet='',saved=null,requested=0;
  const fields={productRankMetric:{value:'decline'},productRankDaysInput:{value:'14'},productRankDirectionInput:{value:'desc'}};
  const ctx={productRankSort:'decline',productRankDays:7,productRankDirection:'desc',productRankStatsErrorKey:'',productCardProfitStats:null,productCardProfitStatsKey:'',productCardProfitStatsAt:0,productPage:3,document:{getElementById:id=>fields[id]},showSheet:s=>{sheet=s},rememberProductUi:patch=>{saved=patch},closeModal(){},syncProductRankButton(){},productRankHint:()=>'',productUiFrame:fn=>fn(),renderProducts(){},ensureProductRankStats(){requested++},alert:s=>{throw Error(s)},save(){throw Error('Filter must not write stock')}};
- vm.runInNewContext(line('openProductRankFilter')+'\n'+line('applyProductRankFilter'),ctx);ctx.openProductRankFilter();assert.match(sheet,/<option value="decline" selected>Падение заказов, %/);ctx.applyProductRankFilter();assert.equal(saved.rankSort,'decline');assert.equal(saved.rankDays,14);assert.equal(saved.rankDirection,'desc');assert.equal(saved.page,1);assert.equal(requested,1);assert.match(html,/savedRankSort=\['sales','profit','decline','growth','idle','orderIdle','links'\]/);
+ vm.runInNewContext(line('openProductRankFilter')+'\n'+line('applyProductRankFilter'),ctx);ctx.openProductRankFilter();assert.match(sheet,/<option value="decline" selected>Падение заказов, %/);ctx.applyProductRankFilter();assert.equal(saved.rankSort,'decline');assert.equal(saved.rankDays,14);assert.equal(saved.rankDirection,'desc');assert.equal(saved.page,1);assert.equal(requested,1);assert.match(html,/savedRankSort=\['sales','buyouts','profit','decline','growth','idle','orderIdle','links'\]/);
 });
 
 test('a real source history gap remains unknown but adjoining intervals permit a percentage',()=>{
@@ -70,7 +70,7 @@ test('failure to read last sales stays unknown and never retries once per render
 });
 test('new sort modes persist alongside category and do not write warehouse state',()=>{
  const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),line=n=>html.split('\n').find(s=>s.startsWith('function '+n+'('));
- for(const mode of ['growth','idle']){
+ for(const mode of ['buyouts','growth','idle']){
   let saved,sheet='';const ctx={productRankSort:mode,productRankDays:30,productRankDirection:'desc',productRankStatsErrorKey:'',productCardProfitStats:null,productCardProfitStatsKey:'',productCardProfitStatsAt:0,productPage:2,document:{getElementById:id=>({productRankMetric:{value:mode},productRankDaysInput:{value:'14'},productRankDirectionInput:{value:'asc'}}[id])},showSheet:x=>{sheet=x},rememberProductUi:x=>{saved=x},closeModal(){},syncProductRankButton(){},productUiFrame:fn=>fn(),renderProducts(){},ensureProductRankStats(){},alert:x=>{throw Error(x)},save(){throw Error('No warehouse writes')}};
   vm.runInNewContext(['productRankHint','openProductRankFilter','applyProductRankFilter'].map(line).join('\n'),ctx);ctx.openProductRankFilter();assert.match(sheet,new RegExp('value="'+mode+'" selected'));
   ctx.applyProductRankFilter();assert.equal(saved.rankSort,mode);assert.equal(saved.rankDays,14);assert.equal(saved.rankDirection,'asc');assert.equal(saved.page,1);assert.equal(Object.hasOwn(saved,'categoryFilter'),false);
@@ -86,4 +86,21 @@ test('days without orders sort known gaps before unknown history and show lower 
  assert.match(api.productOrderIdleHtml(f.products[0],{days:7}),/Без заказов <b>0 дн\./);
  const reverse=[...f.products].sort((a,b)=>api.compareProductOrderIdleDays(a,b,'asc',{days:7}));
  assert.equal(reverse[0].id,'a');
+});
+
+test('confirmed zero orders stays visible even when the buyout count is positive',async()=>{
+ const f=fixture(),p=f.products[0];
+ f.ctx.apiJson=async()=>({ok:true,rows:[],history:[{market:'Kaspi',firstDate:NOW-60*DAY,lastDate:NOW+DAY}],uncertain:[]});
+ await f.ctx.window.ensureProductSalesTrends({days:7});
+ assert.match(f.ctx.window.productSalesTrendHtml(p,{days:7}),/Заказы 0 шт\./);
+ assert.doesNotMatch(f.ctx.window.productSalesTrendHtml(p,{days:7}),/Выкупы|Продано/);
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ const card=html.split('\n').find(x=>x.startsWith('function productCard('));
+ Object.assign(f.ctx,{productSalesTrendHtml:f.ctx.window.productSalesTrendHtml,productCardUnitCost:()=>288,
+   productStoreLinksHtml:()=>'',wbRelinkNotice:()=>'',productRankSort:'sales',isBundleProduct:()=>false,fmt:String,esc:String});
+ vm.runInNewContext(card,f.ctx);
+ const spec={days:7,dayCount:7,label:'7 дней'},finance={qty:10,profit:4525,unitProfit:452.5};
+ const rendered=f.ctx.productCard(p,finance,spec,0,true,{physical:0,transit:0,warehouse:0},finance,true);
+ assert.match(rendered,/Заказы 0 шт\..*Выкупы · 7 дней: 10 шт\./);
+ assert.doesNotMatch(rendered,/Продано/);
 });
