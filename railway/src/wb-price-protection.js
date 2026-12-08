@@ -1,6 +1,7 @@
 import express from 'express';
 import { pool } from './db.js';
 import { config } from './config.js';
+import { readWbGuardSource, wbGuardFboStock, wbGuardSources, wbGuardStore } from './wb-store-stock-guard.js';
 import { readWb3Inventory } from './wb3-inventory.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
 import { hydrateWarehouseProducts } from './warehouse-products.js';
@@ -38,8 +39,6 @@ export function wb3ProtectionStock(snapshot,nmId,now=Date.now()){
   return Number.isSafeInteger(item.quantity)&&item.quantity>=0?item.quantity:null;
 }
 async function warehouseAvailability(client=pool){
-  const isWb3=config.storeProfile==='WB3';
-  const fbo=isWb3?await readWb3Inventory():null;
   let state={};
   state=await hydrateWarehouseReservations(client,state);
   state=await hydrateWarehouseProducts(client,state);
@@ -67,11 +66,24 @@ async function warehouseAvailability(client=pool){
       const values=components.map(part=>amount(part.productId,next));
       if(values.some(item=>item===null)){cache.set(id,null);return null;}
       value=Math.max(0,Math.floor(Math.min(...components.map((part,index)=>values[index]/part.qty))));
-    }else value=Math.max(0,Math.floor(number(product?.stock)-number(reserved.get(id))));
+    }else if(product?.stock==null||String(product.stock).trim()===''||!Number.isFinite(Number(product.stock)))value=null;
+    else value=Math.max(0,Math.floor(Number(product.stock)-number(reserved.get(id))));
     cache.set(id,value);return value;
   }
-  return {byId,amount,fboAmount:isWb3?(nmId,now)=>wb3ProtectionStock(fbo,nmId,now):null};
+  return {byId,amount};
 }
+async function protectionFbo(market, source, client=pool) {
+  if(source==='fbs')return null;
+  if(config.storeProfile==='WB3'){
+    const fbo=await readWb3Inventory();
+    return (nmId,now)=>wb3ProtectionStock(fbo,nmId,now);
+  }
+  if(!source)return null;
+  const row=(await client.query('SELECT payload,fetched_at,last_error FROM wb_stock_snapshots WHERE market=$1',[market])).rows[0];
+  const fbo={items:row?.payload?.items,fetchedAt:row?.fetched_at,error:row?.last_error};
+  return (nmId,now)=>wbGuardFboStock(fbo,nmId,now);
+}
+
 async function priceRows(market,client=pool){
   const result=await client.query('SELECT payload FROM wb_price_snapshots WHERE market=$1',[market]);
   const payload=parseJson(result.rows[0]?.payload,{});
@@ -113,7 +125,7 @@ export function protectionStock(source,fbs,fbo){
 }
 
 export async function decorateWbProtectionRows(market,rows){
-  const [prefs,inventory,stops]=await Promise.all([protectionRows(market),warehouseAvailability(),promoStopRows(market)]);
+  const [prefs,inventory,stops,storeSource]=await Promise.all([protectionRows(market),warehouseAvailability(),promoStopRows(market),readWbGuardSource(pool,market,config.storeProfile)]);
   const stopsByNm=new Map(stops.map(stop=>[String(stop.nmId),stop]));
   const byNm=new Map(prefs.map(row=>[row.nmId,row]));
   return (Array.isArray(rows)?rows:[]).map(raw=>{
@@ -125,8 +137,9 @@ export async function decorateWbProtectionRows(market,rows){
     row.promoBlocked=Boolean(pref.promoBlock);
     row.promoStop=stopsByNm.get(String(row.remoteId))||null;
     row.priceProtected=Boolean(row.manualPriceLock||row.autoZeroLock);
-    row.autoZeroStockSource=inventory.fboAmount?(pref.autoZeroStockSource||'fbo'):'own';
-    row.autoZeroStockSourceSelectable=Boolean(inventory.fboAmount);
+    row.autoZeroStockSource=storeSource||(config.storeProfile==='WB3'?(pref.autoZeroStockSource||'fbo'):'own');
+    row.storeStockSource=storeSource;
+    row.autoZeroStockSourceSelectable=config.storeProfile==='WB3'&&!storeSource;
     row.protectionReason=row.manualPriceLock?'Включено вручную':row.autoZeroLock
       ?({fbo:'Нет остатка FBO',fbs:'Нет остатка FBS',both:'Нет остатков FBS и FBO'}[row.autoZeroStockSource]||'Нет на моём складе'):'';
     row.ownStockKnown=available!==null;
@@ -179,7 +192,7 @@ export async function syncWbDiscountBlocks(market,now=Date.now(),client=pool){
   let changed=0;
   for(const pref of prefs){
     const autoBlocked=pref.autoZeroEnabled&&pref.autoZeroLock
-      &&(config.storeProfile!=='WB3'||pref.ownStockKnown&&pref.ownAvailable===0);
+      &&pref.ownStockKnown&&pref.ownAvailable===0;
     if(!pref.promoBlock&&!autoBlocked)continue;
     const row=byNm.get(pref.nmId);if(!row)continue;
     const result=await client.query(`SELECT desired_price AS "desiredPrice",desired_discount AS "desiredDiscount",source,status
@@ -247,8 +260,11 @@ async function applyProtection(market,ids,input,actor){
   return {applied,rows:await protectionRows(market)};
 }
 export async function syncWbPriceProtection(market,now=Date.now()){
-  const [rows,prefs,inventory]=await Promise.all([priceRows(market),protectionRows(market),warehouseAvailability()]);
+  const [rows,prefs,inventory,storeSource]=await Promise.all([
+    priceRows(market),protectionRows(market),warehouseAvailability(),readWbGuardSource(pool,market,config.storeProfile),
+  ]);
   if(!rows.length||!prefs.length)return {changed:0};
+  const fboAmount=await protectionFbo(market,storeSource);
   const [nightRows,promoRows]=await Promise.all([
     pool.query(`SELECT nm_id AS "nmId",protection_override AS "protectionOverride",base_price AS "basePrice" FROM wb_price_schedules WHERE market=$1`,[market]),
     pool.query(`SELECT nm_id AS "nmId",enabled,protection_override AS "protectionOverride" FROM wb_promo_preferences WHERE market=$1`,[market])
@@ -259,9 +275,9 @@ export async function syncWbPriceProtection(market,now=Date.now()){
   for(const pref of prefs){
     const row=byNm.get(pref.nmId);
     if(!row)continue;
-    const source=inventory.fboAmount?(pref.autoZeroStockSource||'fbo'):'fbs';
+    const source=storeSource||(config.storeProfile==='WB3'?(pref.autoZeroStockSource||'fbo'):'fbs');
     const fbs=source!=='fbo'&&cleanText(row.productId)?inventory.amount(row.productId):null;
-    const fbo=source!=='fbs'&&inventory.fboAmount?inventory.fboAmount(row.remoteId,now):null;
+    const fbo=source!=='fbs'&&fboAmount?fboAmount(row.remoteId,now):null;
     const available=protectionStock(source,fbs,fbo);
     const known=available!==null;
     let autoLock=pref.autoZeroLock;
@@ -292,11 +308,11 @@ export async function syncWbPriceProtection(market,now=Date.now()){
       await pool.query(`UPDATE wb_price_protection SET own_stock_known=$3,own_available=$4,stock_checked_at=$5
         WHERE market=$1 AND nm_id=$2`,[market,pref.nmId,known,known?available:null,now]).catch(()=>{});
     }
-    if(inventory.fboAmount&&pref.autoZeroLock&&(!known||available>0)&&!pref.manualPriceLock&&!pref.promoBlock){
+    if(pref.autoZeroLock&&(!known||available>0)&&!pref.manualPriceLock&&!pref.promoBlock){
       await pool.query(`DELETE FROM wb_price_update_queue WHERE market=$1 AND nm_id=$2
         AND source='protection' AND status IN ('pending','held') AND desired_discount=0`,[market,pref.nmId]);
     }
-    const effectiveAutoLock=autoLock&&(!inventory.fboAmount||known);
+    const effectiveAutoLock=autoLock&&known&&available===0;
     const protectedNow=pref.manualPriceLock||effectiveAutoLock;
     if(!protectedNow)continue;
     const night=nights.get(pref.nmId);
@@ -338,6 +354,42 @@ export async function updateProtectionBaseline(market,nmId,{price,discount},clie
     WHERE market=$1 AND nm_id=$2`,[market,nmId,price==null?null:Number(price),discount==null?null:clampDiscount(discount),Date.now()]);
   return true;
 }
+function guardMarket(value) {
+  const market=marketName(value);
+  const store=wbGuardStore(market,config.storeProfile);
+  if(!store){const error=new Error('Магазин недоступен на этом складе');error.status=400;throw error;}
+  return {market,store};
+}
+wbPriceProtectionRouter.get('/market-prices/stock-guard',asyncRoute(async(req,res)=>{
+  const {market,store}=guardMarket(req.query?.market);
+  const source=await readWbGuardSource(pool,market,config.storeProfile);
+  res.json({ok:true,store,source,defaultSource:store==='WB3'?'both':'fbs'});
+}));
+wbPriceProtectionRouter.post('/market-prices/stock-guard',requireWritesEnabled,asyncRoute(async(req,res)=>{
+  const {market,store}=guardMarket(req.body?.market);
+  const source=req.body?.source;
+  if(req.body?.confirm!==true||!wbGuardSources.has(source))return res.status(400).json({ok:false,error:'Отметьте хотя бы один источник остатков'});
+  const client=await pool.connect(),now=Date.now();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    const current=await readWbGuardSource(client,market,config.storeProfile);
+    if(current!==source){
+      await client.query(`INSERT INTO wb_store_stock_guard(store_id,source,updated_at) VALUES($1,$2,$3)
+        ON CONFLICT(store_id) DO UPDATE SET source=excluded.source,updated_at=excluded.updated_at`,[store,source,now]);
+      // A discount prepared with the previous source must be rechecked before upload.
+      // Never interfere with manual blocks, submitted uploads or other shops.
+      await client.query(`DELETE FROM wb_price_update_queue q USING wb_price_protection p
+        WHERE q.market=$1 AND q.market=p.market AND q.nm_id=p.nm_id AND p.auto_zero_lock
+        AND NOT p.manual_price_lock AND NOT p.promo_block AND q.source='protection'
+        AND q.status IN ('pending','held')`,[market]);
+      await client.query(`UPDATE wb_price_protection SET own_stock_known=false,own_available=NULL
+        WHERE market=$1 AND auto_zero_enabled=true`,[market]);
+    }
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+  res.json({ok:true,store,source});
+}));
 wbPriceProtectionRouter.post('/market-prices/protection',requireWritesEnabled,asyncRoute(async(req,res)=>{
   if(req.body?.confirm!==true)return res.status(400).json({ok:false,error:'Подтвердите изменение защиты'});
   const market=marketName(req.body?.market);

@@ -47,6 +47,7 @@ test('night permission requires named confirmation and cannot flatten size price
 test('protection yields only during approved night restoration and keeps daytime locks and promo price locks',async()=>{
  let base=175,approved=true,promo=false;const calls=[];
  const ctx={Date,Number,Map,Math,cleanText:String,number:Number,clampDiscount:v=>Number(v)||0,protectedReturnPrice:(a,b)=>b,
+  config:{storeProfile:''},readWbGuardSource:async()=>null,protectionFbo:async()=>null,
   priceRows:async()=>[{remoteId:'1',price:5000,discount:10}],protectionRows:async()=>[{nmId:'1',manualPriceLock:true,lockedPrice:175,lockedDiscount:0}],warehouseAvailability:async()=>({amount:()=>null}),
   pool:{query:async(sql,args)=>{calls.push({sql,args});if(sql.includes('FROM wb_price_schedules'))return{rows:[{nmId:'1',basePrice:base,protectionOverride:approved}]};if(sql.includes('FROM wb_promo_preferences'))return{rows:[{nmId:'1',enabled:promo,protectionOverride:promo}]};if(sql.includes('FROM wb_price_update_queue'))return{rows:[{source:promo?'promo':'schedule',status:'pending'}]};return{rows:[],rowCount:1}}}};
  runInNewContext(functionSource(protection,'protectionStock','export async function decorateWbProtectionRows'),ctx);

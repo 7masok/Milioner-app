@@ -23,14 +23,15 @@ export function arrivalDays(row, settings = {}, now = Date.now()) {
   return due < now ? null : (due-now)/DAY;
 }
 
-export function campaignInventory(state, orders, market, campaigns, now = Date.now(), fbo = null) {
+export function campaignInventory(state, orders, market, campaigns, now = Date.now(), fbo = null, source = fbo ? 'both' : 'fbs') {
   const products = list(state.products).filter(p=>p.kind!=='variant-group');
   const byId = new Map(products.map(p=>[String(p.id),p]));
   const demand = new Map(), reserved = new Map();
   const field = market==='WB2'?'wb2':'wb';
   const identity = p => ({...p[field+'Identity'], ...(p.wbVariant?.market===market?p.wbVariant:{})});
   const article = p => String(identity(p).nmId || (p.variantMarket===market?p.variantNmId:'') || '');
-  const fboFresh = Number(fbo?.fetchedAt)>now-FBO_MAX_AGE && Number(fbo.fetchedAt)<=now && fbo.items;
+  const useFbs=source!=='fbo', useFbo=source!=='fbs';
+  const fboFresh = useFbo && Number(fbo?.fetchedAt)>now-FBO_MAX_AGE && Number(fbo.fetchedAt)<=now && fbo.items;
   function fboQuantity(nm) {
     if(!fboFresh)return null;
     const item=fbo.items[nm];
@@ -77,7 +78,7 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     return Math.max(0,...parts(p).map(x=>dailyRate(byId.get(String(x.productId)),next)/Math.max(1,num(x.qty))));
   }
   function productRisk(p, fboUnits = 0) {
-    const ownAvailable=available(p.id),stock=ownAvailable+fboUnits,daily=dailyRate(p);
+    const ownAvailable=available(p.id),stock=(useFbs?ownAvailable:0)+fboUnits,daily=dailyRate(p);
     const days=daily>0?stock/daily:null;
     const inbound=list(state.purchases).filter(x=>String(x.productId)===String(p.id)&&num(x.qty)>0&&['to_forwarder','to_me','at_warehouse'].includes(x.status)).map(x=>({qty:num(x.qty),days:arrivalDays(x,state.settings,now)})).sort((a,b)=>(a.days??Infinity)-(b.days??Infinity));
     // Simulate arrivals through day 5. Late or insufficient lots cannot hide a gap.
@@ -89,7 +90,7 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
       }
       balance-=daily*(5-time);
     }
-    const covered=daily>0&&!gap&&balance>=0;
+    const covered=useFbs&&daily>0&&!gap&&balance>=0;
     return {productId:String(p.id),name:String(p.name||''),available:stock,ownAvailable,fboAvailable:fboUnits,daily,days,inbound:inbound.reduce((s,x)=>s+x.qty,0),arrivalDays:inbound.find(x=>x.days!==null)?.days??null,overdue:inbound.some(x=>x.days===null),status:stock<=0?'empty':days!==null&&days<5&&!covered?'low':days!==null&&days<5&&covered?'inbound':daily>0?'ok':'no_demand'};
   }
   const risks=new Map(products.map(p=>[String(p.id),productRisk(p)]));
@@ -129,14 +130,16 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     });
     const ownAvailable=items.reduce((sum,p)=>sum+p.ownAvailable,0);
     const unallocatedFbo=fboAvailable>items.reduce((sum,p)=>sum+p.fboAvailable,0);
-    const available=ownAvailable+fboAvailable;
-    const known=localKnown&&(available>0||!fbo||fboKnown);
+    const available=(useFbs?ownAvailable:0)+fboAvailable;
+    const confirmed=(!useFbs||localKnown)&&(!useFbo||fboKnown);
+    const known=confirmed||(source==='both'&&available>0&&localKnown);
+    const zeroPossible=useFbo&&(!useFbs||localKnown)&&!fboKnown&&!known;
     const allEmpty=known&&available===0;
-    const allRisky=known&&!unallocatedFbo&&(!fbo||fboKnown)&&items.every(p=>['empty','low'].includes(p.status));
+    const allRisky=confirmed&&items.length>0&&!unallocatedFbo&&items.every(p=>['empty','low'].includes(p.status));
     const status=!known?'unknown':allEmpty?'empty':!unallocatedFbo&&items.some(p=>['low','empty'].includes(p.status))?'low':items.some(p=>p.status==='inbound')?'inbound':items.every(p=>p.daily===0)?'no_demand':'ok';
     return [Number(c.id),{known,status,allEmpty,allRisky,products:items,periodDays:25,thresholdDays:5,
       available:known?available:null,fboAvailable:fboKnown||fboAvailable>0?fboAvailable:null,
-      fboUnconfirmed:localKnown&&!known&&Boolean(fbo),checkedAt:now}];
+      fboUnconfirmed:zeroPossible,source,checkedAt:now}];
   }));
 }
 

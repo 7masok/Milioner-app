@@ -187,6 +187,7 @@ window.priceToggleWithoutStop=function(){
   paintPrices();
 };
 function setPriceTabs(){
+  const stockGuard=document.getElementById('priceStockGuard');if(stockGuard)stockGuard.hidden=!priceIsWbMarket();
   const withoutStop=document.getElementById('priceWithoutStop');
   if(withoutStop){withoutStop.hidden=!priceIsWbMarket();withoutStop.classList.toggle('active',!!priceUi.withoutStop);withoutStop.setAttribute('aria-pressed',String(!!priceUi.withoutStop));}
   document.querySelectorAll('[data-price-market]').forEach(button=>{
@@ -793,7 +794,56 @@ window.togglePriceProtection=async function(index,field,enabled){
   }catch(error){paintPrices();alert(priceErrorText(error))}
 };
 const priceBulkStockSources={fbs:'FBS · склад продавца',fbo:'FBO · склады WB',both:'FBS и FBO'};
-function priceUsesWb3StockSources(){return priceUi.market==='WB3'||Boolean(window.WB3_ONLY);}
+function priceUsesWb3StockSources(){return (priceUi.market==='WB3'||Boolean(window.WB3_ONLY))&&!activeRows().some(row=>row.storeStockSource);}
+let wbStockGuardEditor=null;
+async function wbStockGuardRequest(market,source){
+  const path='/api/market-prices/stock-guard';
+  const options=source?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({market,source,confirm:true})}:{cache:'no-store'};
+  const response=await fetch(MILLIONER_API+path+(source?'':'?market='+encodeURIComponent(market)),options);
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data?.ok)throw new Error(data?.error||'Не удалось загрузить настройку остатков');
+  return data;
+}
+window.openWbStockGuard=async function(market=priceUi.market){
+  if(!['WB','WB2','WB3'].includes(market))return;
+  if(market==='WB3'&&!window.WB3_ONLY){
+    if(!window.WAREHOUSE_SCOPE_CONFIG?.enabled)return alert('Откройте склад «Инферно» и вкладку «Цены».');
+    location.assign('/inferno/?view=prices');return;
+  }
+  const editor={market:window.WB3_ONLY?'WB':market};
+  wbStockGuardEditor=editor;
+  showSheet('<h3>Учёт остатков</h3><div id="wbStockGuardLoading" role="status">Загрузка…</div>');
+  const loading=document.getElementById('wbStockGuardLoading');
+  try{
+    const current=await wbStockGuardRequest(editor.market);
+    if(wbStockGuardEditor!==editor||!loading?.isConnected)return;
+    const source=current.source||current.defaultSource;
+    showSheet('<h3>Учёт остатков · '+pEsc(current.store)+'</h3><div id="wbStockGuardForm">'+
+      '<div class="muted">Автостоп рекламы и включённая у товара защита от акций используют эти остатки.</div>'+
+      '<div class="price-protection-grid">'+
+      '<label class="price-protection-toggle"><input id="wbStockGuardFbs" type="checkbox" '+(source!=='fbo'?'checked':'')+'> <b>Мой склад (FBS)</b></label>'+
+      '<label class="price-protection-toggle"><input id="wbStockGuardFbo" type="checkbox" '+(source!=='fbs'?'checked':'')+'> <b>Склад ВБ (FBO)</b></label></div>'+
+      '<div class="muted">Если отмечены обе галочки, ноль должен подтвердиться на обоих складах.</div>'+
+      (!current.source&&current.store==='WB3'?'<div class="muted">После сохранения выбранный вариант заменит отдельные настройки источника у товаров этого магазина.</div>':'')+
+      '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="closeModal()">Закрыть</button>'+
+      '<button class="btn dark" type="button" onclick="saveWbStockGuard(this)">Сохранить</button></div></div>');
+  }catch(error){if(wbStockGuardEditor===editor&&loading?.isConnected)loading.textContent=error.message;}
+};
+window.saveWbStockGuard=async function(button){
+  const editor=wbStockGuardEditor, status=document.getElementById('wbStockGuardStatus');
+  if(!editor||!status||button.disabled)return;
+  const fbs=document.getElementById('wbStockGuardFbs').checked,fbo=document.getElementById('wbStockGuardFbo').checked;
+  if(!fbs&&!fbo){status.textContent='Отметь хотя бы один склад.';return;}
+  button.disabled=true;
+  try{
+    await wbStockGuardRequest(editor.market,fbs?(fbo?'both':'fbs'):'fbo');
+    bumpPriceEpoch(editor.market);
+    priceCache.delete(editor.market);
+    if(status.isConnected) status.textContent='Сохранено. Новое правило применится при следующей проверке.';
+    if(document.getElementById('prices')?.classList.contains('active'))void window.renderPrices();
+  }catch(error){if(status.isConnected)status.textContent=error.message;}
+  finally{button.disabled=false;}
+};
 window.openPriceBulkProtection=function(){
   if(!priceIsWbMarket())return;
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;

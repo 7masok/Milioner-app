@@ -6,11 +6,11 @@ import { pricesRouter } from '../src/prices.js';
 
 test('persistent block corrects WB discounts repeatedly, preserves price targets and waits for sent uploads', async () => {
   const original=pool.query, calls=[];
-  let discount=12, enabled=true, autoZeroEnabled=false, autoZeroLock=false, queue=null;
+  let discount=12, enabled=true, autoZeroEnabled=false, autoZeroLock=false, ownStockKnown=false, queue=null;
   pool.query=async (sql,params)=>{
     calls.push({sql,params});
     if(sql.includes('FROM wb_price_snapshots'))return {rows:[{payload:{rows:[{remoteId:'1',price:5000,discount}]}}]};
-    if(sql.includes('FROM wb_price_protection'))return {rows:[{nmId:'1',promoBlock:enabled,autoZeroEnabled,autoZeroLock}]};
+    if(sql.includes('FROM wb_price_protection'))return {rows:[{nmId:'1',promoBlock:enabled,autoZeroEnabled,autoZeroLock,ownStockKnown,ownAvailable:ownStockKnown?0:null}]};
     if(sql.includes('FROM wb_price_update_queue'))return {rows:queue?[queue]:[]};
     return {rows:[],rowCount:1};
   };
@@ -44,6 +44,8 @@ test('persistent block corrects WB discounts repeatedly, preserves price targets
     autoZeroEnabled=true;
     assert.equal((await syncWbDiscountBlocks('WB',8)).changed,0,'enabled protection waits for confirmed zero stock');
     autoZeroLock=true;
+    assert.equal((await syncWbDiscountBlocks('WB',9)).changed,0,'old lock cannot set 0% when new source is unknown');
+    ownStockKnown=true;
     assert.equal((await syncWbDiscountBlocks('WB',9)).changed,1,'an already-locked row loses an existing discount');
     assert.match(inserts().at(-1).sql,/VALUES\(\$1,\$2,NULL,0/);
     autoZeroLock=false;

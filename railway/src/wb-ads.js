@@ -6,6 +6,7 @@ import { pool } from './db.js';
 import { config } from './config.js';
 import { credentialFor } from './connections.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
+import { readWbGuardSource, wbGuardStore } from './wb-store-stock-guard.js';
 import { campaignInventory, parseAdWarehouse, stockBlock } from './wb-ad-inventory.js';
 import { hydrateWarehousePurchases } from './warehouse-purchases.js';
 import { hydrateWarehouseReservations } from './warehouse-reservations.js';
@@ -451,19 +452,21 @@ async function fetchCampaigns(marketName, previous) {
 
 async function inventoryFor(marketName, campaigns) {
   const now=Date.now();
+  const store=wbGuardStore(marketName,config.storeProfile);
+  const source=await readWbGuardSource(pool,marketName,config.storeProfile) || (store==='WB1'||store==='WB2'?'fbs':'both');
   const [warehouse, orders, stock] = await Promise.all([
     pool.query('SELECT payload FROM warehouse_state WHERE id=1'),
     pool.query(`SELECT market,sku,status,state,SUM(qty) AS qty FROM marketplace_order_lines
       WHERE creation_date >= $1 AND creation_date <= $2 GROUP BY market,sku,status,state`,
       [now-25*86400000, now]),
-    pool.query('SELECT payload, fetched_at FROM wb_stock_snapshots WHERE market=$1',[marketName]),
+    source==='fbs'?{rows:[]}:pool.query('SELECT payload, fetched_at, last_error FROM wb_stock_snapshots WHERE market=$1',[marketName]),
   ]);
   const state = await hydrateWarehouseProducts(pool, await hydrateWarehouseReservations(pool, await hydrateWarehousePurchases(pool, parseAdWarehouse(warehouse.rows[0]?.payload))));
   const fbo=stock.rows[0];
   return campaignInventory(state, orders.rows, marketName, campaigns, now, {
-    items:fbo?.payload?.items, sizes:fbo?.payload?.sizes, fetchedAt:Number(fbo?.fetched_at),
+    items:fbo?.last_error||fbo?.payload?.staging?null:fbo?.payload?.items, sizes:fbo?.payload?.sizes, fetchedAt:Number(fbo?.fetched_at),
     fullCatalog:config.storeProfile==='WB3'&&Boolean(fbo?.payload?.sizes),
-  });
+  },source);
 }
 
 

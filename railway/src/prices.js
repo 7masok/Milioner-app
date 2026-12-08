@@ -328,8 +328,11 @@ async function syncWbWarehouseStocksMaybe(market, token, now = Date.now()) {
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text.slice(0, 500) }; }
     if (!response.ok) throw new Error(cleanText(data?.message || data?.errorText || data?.error) || ('WB Analytics HTTP ' + response.status));
+    const stockRows=data?.data?.items;
+    if(!Array.isArray(stockRows)||stockRows.length>=250000||stockRows.some(row=>row?.quantity==null||String(row.quantity).trim()===''||!Number.isSafeInteger(Number(row.quantity))||Number(row.quantity)<0))
+      throw new Error('WB вернул неполные или некорректные остатки FBO');
     const items = Object.fromEntries(ids.map(id => [String(id), { quantity: 0, inWayToClient: 0, inWayFromClient: 0 }]));
-    for (const raw of (Array.isArray(data?.data?.items) ? data.data.items : [])) {
+    for (const raw of stockRows) {
       const key = String(Number(raw?.nmId) || '');
       if (!items[key]) continue;
       items[key].quantity += Math.max(0, Math.floor(number(raw?.quantity)));
