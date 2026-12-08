@@ -348,3 +348,42 @@ test('carrier refresh leaves the shared parcel delivery allocation intact',async
  await f.ctx.openAmanTrans('main');
  assert.equal(row.delivery,0);
 });
+
+test('receipt undo holds its chosen stage on identical carrier snapshots then accepts genuinely changed carrier status',async()=>{
+ for(const baseline of ['ON_BORDER',null]){
+  const f=stagedFixture(),row=f.ctx.state.purchases[0];
+  row.workflowStageId='delivery_warehouse';row.status='to_me';row.amantransReceiptUndoStatus=baseline;
+  f.view.orders[0].status='ON_BORDER';
+  await f.ctx.openAmanTrans('main');
+  assert.equal(row.workflowStageId,'delivery_warehouse');
+  assert.equal(row.amantransReceiptUndoStatus,'ON_BORDER');
+  f.ctx.amanApplyPurchaseStages();
+  assert.equal(row.workflowStageId,'delivery_warehouse');
+  f.view.orders[0].status='SUB_FILIAL';
+  await f.ctx.amanRefresh({});
+  assert.equal(row.workflowStageId,'my_branch');
+  assert.equal(row.amantransReceiptUndoStatus,undefined);
+  assert.ok(f.requests.every(x=>x.options.method==='GET'||x.url.endsWith('/sync')));
+ }
+});
+
+test('receipt undo reads current carrier data, never writes, and rejects stale snapshots or ambiguous tracking',async()=>{
+ const f=stagedFixture(),row=f.ctx.state.purchases[0];
+ row.status='at_warehouse';
+ row.amantransTrack='TRACK-A';
+ f.view.orders[0].track='TRACK-A';
+ f.view.orders[0].status='SUB_FILIAL';
+ let actual=await f.ctx.amanPurchaseReceiptUndoStage([row]);
+ assert.equal(actual.status,'SUB_FILIAL');
+ f.view.orders[0].status='ON_BORDER';
+ actual=await f.ctx.amanPurchaseReceiptUndoStage([row]);
+ assert.equal(actual.status,'ON_BORDER');
+ assert.equal(f.calls.saved,0);
+ assert.ok(f.requests.every(x=>x.options.method==='GET'));
+ delete row.amantransOrderId;
+ await f.ctx.amanPurchaseReceiptUndoStage([row]);
+ f.view.orders[1].track='TRACK-A';
+ await assert.rejects(f.ctx.amanPurchaseReceiptUndoStage([row]),/однозначно/);
+ f.view.fetchedAt=Date.now()-11*60000;
+ await assert.rejects(f.ctx.amanPurchaseReceiptUndoStage([row]),/Нет свежего/);
+});

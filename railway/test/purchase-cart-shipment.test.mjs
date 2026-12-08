@@ -7,6 +7,7 @@ import {normalizedPurchase} from '../src/warehouse-purchases.js';
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),lines=html.split('\n');
 const feature=html.slice(html.indexOf('let purchaseCartPickerDraft='),html.indexOf('function purchaseHistoricalUnitCosts('));
 const fn=name=>lines.find(line=>line.startsWith('function '+name+'('));
+const receiptUndoButton=html.slice(html.indexOf('function purchaseReceiptUndoButton('),html.indexOf('async function purchaseReceiptUndoPlan('));
 const quickEdit=html.slice(html.indexOf('function quickEditPurchaseBatch('),html.indexOf('function saveQuickPurchaseBatch('));
 function fixture(){
   const products=[{id:'a',name:'Товар А',stock:5},{id:'b',name:'Товар Б',stock:8},{id:'c',name:'Новый товар В',stock:0}];
@@ -32,7 +33,7 @@ function fixture(){
     openCorrectReceivedPurchaseShipment(){throw Error('must not enter received correction');},
     openModal:type=>screens.push('open:'+type),purchasePage:1,
   };
-  vm.createContext(ctx);vm.runInContext([fn('purchaseStatus'),fn('isRealPurchase'),fn('purchaseShipmentStage'),fn('purchaseShipmentGroups'),fn('purchaseShipmentRows'),fn('purchaseShipmentTotals'),fn('purchaseDraftCosts'),feature,fn('purchaseWorkflowPhase'),fn('purchaseEditStageField'),fn('purchaseEditStagePlan'),fn('applyPurchaseEditStage'),quickEdit,fn('saveQuickPurchaseBatch'),fn('openEditPurchaseShipment'),fn('savePurchaseShipmentEdit')].join('\n'),ctx);
+  vm.createContext(ctx);vm.runInContext([fn('purchaseStatus'),fn('isRealPurchase'),fn('purchaseShipmentStage'),fn('purchaseShipmentGroups'),fn('purchaseShipmentRows'),fn('purchaseShipmentTotals'),fn('purchaseDraftCosts'),feature,fn('purchaseWorkflowPhase'),fn('purchaseEditStageField'),fn('purchaseEditStagePlan'),fn('applyPurchaseEditStage'),receiptUndoButton,quickEdit,fn('saveQuickPurchaseBatch'),fn('openEditPurchaseShipment'),fn('savePurchaseShipmentEdit')].join('\n'),ctx);
   return {ctx,state,products,elements,element,draft,alerts,screens,deletes,receipts,get saves(){return saves;},set ready(v){ready=v;}};
 }
 

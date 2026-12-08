@@ -16,10 +16,26 @@ function warehouseMovementIdentity(row) {
     String(row?.saleId || ''), warehouseAllocations(row?.warehouseLots)]);
 }
 
+function receiptUndoViolation(previous, next) {
+  const before = rows(previous.purchases), after = new Map(rows(next.purchases).map(row => [String(row.id), row]));
+  const undo = before.filter(row => row.status === 'at_warehouse' && ['to_forwarder', 'to_me'].includes(after.get(String(row.id))?.status));
+  if (!undo.length) return null;
+  const shipment = row => String(row.shipmentId || row.id);
+  const keys = new Set(undo.map(shipment)), ids = new Set(undo.map(row => String(row.id)));
+  if (before.some(row => keys.has(shipment(row)) && (!ids.has(String(row.id)) || row.inventoryAdjustment || row.opening || row.relocation || row.returnAdjustment
+    || Number(row.remainingQty) > 0 || Number(row.receivedAt) > 0 || Number(row.warehouseWrittenOffQty) > 0))) return { reason: 'receipt-undo-used-shipment' };
+  const allocated = lots => rows(lots).some(lot => ids.has(String(lot.purchaseId)));
+  if (rows(previous.reservations).some(row => row.active && allocated(row.warehouseLots))) return { reason: 'receipt-undo-reserved' };
+  if (rows(previous.sales).some(row => allocated(row.fifoLots))) return { reason: 'receipt-undo-used-shipment' };
+  return null;
+}
+
 export function stockLedgerViolation(previous, next, now = Date.now()) {
   const oldState = previous && typeof previous === 'object' ? previous : {};
   const nextState = next && typeof next === 'object' ? next : {};
   const fboViolation=reservationViolation(oldState,nextState)||transferViolation(oldState,nextState);if(fboViolation)return fboViolation;
+  const receiptViolation = receiptUndoViolation(oldState, nextState);
+  if (receiptViolation) return receiptViolation;
   const oldRows = keyedMovements(oldState.movements), nextRows = keyedMovements(nextState.movements);
   const oldMovements = new Map(oldRows.map(row => [String(row.id), row]));
   const nextMovements = new Map(nextRows.map(row => [String(row.id), row]));

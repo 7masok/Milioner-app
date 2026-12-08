@@ -58,6 +58,27 @@
    seen.add(code);
   }
  };
+ window.amanPurchaseReceiptUndoStage=async items=>{
+  const data=await request('/state');
+  const at=Number(data.fetchedAt)||0;
+  if(!data.connected||data.lastError||!at||Date.now()-at>10*60000||!Array.isArray(data.orders))
+   throw Error('Нет свежего статуса Aman Trans. Обновите доставки в «Складе» и попробуйте снова.');
+  const key=row=>String(row.shipmentId||row.id||''),owner=key(items[0]);
+  const ids=new Set(items.map(row=>String(row.amantransOrderId||'')).filter(Boolean));
+  if(ids.size>1||items.some(row=>row.amantransAccountId&&String(row.amantransAccountId)!==String(data.accountId)))
+   throw Error('Проверьте привязку закупки к Aman Trans.');
+  const track=normalizedTrack(purchaseTrack(items)),linkedId=[...ids][0],record=data.purchaseLinks?.[owner];
+  const sameTrack=row=>normalizedTrack(rowTrack(row))===track;
+  const matches=data.orders.filter(order=>(linkedId?String(order.id)===linkedId:!!track&&normalizedTrack(order.track)===track));
+  const carrier=matches[0],id=String(carrier?.id||'');
+  if(matches.length!==1||!id||carrier.hidden||!carrier.status||!track||normalizedTrack(carrier.track)!==track
+    ||items.some(row=>!sameTrack(row))
+    ||(state.purchases||[]).some(row=>key(row)!==owner&&(String(row.amantransOrderId||'')===id||!linkedId&&sameTrack(row)))
+    ||record&&String(record.id)!==id
+    ||Object.entries(data.purchaseLinks||{}).some(([other,link])=>other!==owner&&String(link.id)===id))
+   throw Error('Не удалось однозначно найти эту закупку в Aman Trans. Проверьте трек и привязку.');
+  return {id,status:carrier.status,label:carrier.statusLabel||new Map(carrierStages).get(carrier.status)||carrier.status,fetchedAt:at};
+ };
  window.amanApplyPurchaseStages=function(){
   if(!loaded||!snapshot.connected||snapshot.lastError||!snapshot.fetchedAt||Date.now()-snapshot.fetchedAt>10*60000||typeof warehouseEditReady!=='function'||!warehouseEditReady()||typeof purchaseWorkflow!=='function')return false;
   const workflow=purchaseWorkflow(),targets=new Map(),duplicates=new Set(),groups=new Map(),byId=new Map(snapshot.orders.map(x=>[x.id,x])),paid=workflow.findIndex(x=>x.id==='paid'||x.amantransStatus==='NEW');
@@ -68,7 +89,15 @@
   for(const items of groups.values()){
    const first=items[0],id=String(first.amantransOrderId||''),account=String(first.amantransAccountId||'');
    if(!id||account!==snapshot.accountId||items.some(x=>String(x.amantransOrderId||'')!==id||String(x.amantransAccountId||'')!==account||!['to_forwarder','to_me'].includes(purchaseStatus(x))))continue;
-   const carrier=byId.get(id),target=targets.get(carrier?.status);if(!target||duplicates.has(carrier.status))continue;
+   const carrier=byId.get(id);
+   if(carrier?.status&&Object.hasOwn(first,'amantransReceiptUndoStatus')){
+    const baseline=first.amantransReceiptUndoStatus;
+    if(!baseline){for(const row of items)row.amantransReceiptUndoStatus=carrier.status;changed=true;continue;}
+    if(baseline===carrier.status)continue;
+    for(const row of items)delete row.amantransReceiptUndoStatus;
+    changed=true;
+   }
+   const target=targets.get(carrier?.status);if(!target||duplicates.has(carrier.status))continue;
    const phase=purchaseWorkflowPhase(target.id),targetIndex=workflow.findIndex(x=>x.id===target.id);if(!['to_forwarder','to_me'].includes(phase)||target.id==='arrived'||carrier.status!=='NEW'&&phase!=='to_me'||carrier.status==='NEW'&&phase!=='to_forwarder')continue;
    if(items.some(x=>{const index=workflow.findIndex(s=>s.id===purchaseWorkflowStage(x));return index<paid||index>targetIndex;}))continue;
    for(const row of items){if(row.workflowStageId===target.id&&row.status===phase)continue;row.workflowStageId=target.id;row.workflowStageAt=snapshot.fetchedAt;row.status=phase;row.amantransStageStatus=carrier.status;row.amantransStageObservedAt=snapshot.fetchedAt;changed=true;}
@@ -84,6 +113,7 @@
   for(const items of groups.values()){
    const first=items[0],id=String(first.amantransOrderId||''),carrier=order(id);
    if(!id||used.get(id)!==1||!carrier||!normalizedTrack(carrier.track)||items.some(x=>x.sharedDeliveryWith||String(x.amantransOrderId||'')!==id||String(x.amantransAccountId||'')!==snapshot.accountId||!['to_forwarder','to_me'].includes(purchaseStatus(x))||workflow.findIndex(stage=>stage.id===purchaseWorkflowStage(x))<paid||normalizedTrack(rowTrack(x))!==normalizedTrack(carrier.track)))continue;
+   if(Object.hasOwn(first,'amantransReceiptUndoStatus'))continue;
    if(carrier.totalKzt==null||!Number.isFinite(Number(carrier.totalKzt))||Number(carrier.totalKzt)<=0)continue;
    const total=Math.round(Number(carrier.totalKzt)*100)/100,current=items.reduce((n,x)=>n+Math.max(0,Number(x.delivery)||0),0),previous=first.amantransDeliveryTotal;
    // An entered amount is a manual override. Keep it, including a manual zero
