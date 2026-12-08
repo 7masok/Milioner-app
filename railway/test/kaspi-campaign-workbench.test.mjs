@@ -15,6 +15,7 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}) {
   const panel = {innerHTML:'',closest:()=>null,contains:node=>!!node,querySelectorAll:()=>[],
     addEventListener(type,handler){handlers[type]=handler},
     input(target){handlers.input({target})},
+    change(kaChoice,value){handlers.change({target:{dataset:{kaChoice},value}})},
     querySelector(){return this.content ||= {innerHTML:''}},
     click(dataset){handlers.click({preventDefault(){},target:{closest:()=>({dataset})}})},
     submit(form,submitter){return handlers.submit({preventDefault(){},target:form,submitter})},
@@ -55,7 +56,7 @@ test('live campaign metrics fill orders and bid by SKU and the selected dates wh
   assert.match(html,/<small>Заказы<\/small><b>0<\/b>/);
   assert.match(html,/<small>Ставка ✎<\/small><b>15<\/b>/);
   assert.match(html,/<small>Клики<\/small><b>3<\/b>/);
-  panel.click({kaFilter:'price'});
+  panel.click({kaSort:'clicks'});
   assert.equal(calls,1);
 });
 
@@ -522,6 +523,27 @@ test('weekly bid suggestion uses the live bid and stops proposing changes after 
   await panel.submit({dataset:{kaBidForm:key},values:{bid:'15'},querySelector:()=>({}),querySelectorAll:()=>[]});
   assert.equal(writes,1);
   assert.doesNotMatch(panel.innerHTML,/data-ka-product=/);
+});
+
+test('compact Kaspi controls switch sections and dates without recommendation filters without changing ads',()=>{
+  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])]);
+  assert.match(panel.innerHTML, /data-ka-choice="view"[^>]*>.*Кампании.*Без рекламы.*Тесты.*Отчёт недели.*История кампаний/);
+  assert.doesNotMatch(panel.innerHTML, /data-ka-choice="filter"|data-ka-filter|Фильтр товаров/);
+  assert.match(panel.innerHTML, /aria-label="Поиск товаров Kaspi"/);
+  assert.doesNotMatch(panel.innerHTML, /aria-label="Рекомендации"|Причина отсутствия прибыли|Кампании с активностью в последней выгрузке/);
+  panel.change('days','7');
+  assert.match(panel.innerHTML, /<option value="7" selected>7 дней/);
+  panel.change('view','tests');
+  assert.match(panel.innerHTML, /<option value="tests" selected>/);
+  assert.doesNotMatch(panel.innerHTML, /data-ka-choice="days"|data-ka-choice="filter"/);
+  panel.change('view','weekly');
+  assert.match(panel.innerHTML, /<option value="weekly" selected>/);
+  panel.change('view','history');
+  assert.match(panel.innerHTML, /<option value="history" selected>/);
+  assert.match(panel.innerHTML, /<option value="7" selected>/);
+  assert.doesNotMatch(panel.innerHTML, /data-ka-choice="filter"/);
+  assert.match(html, /<details class="kaspi-load" id="kaspiLoadDetails">[\s\S]*?История загрузок[\s\S]*?<\/details>/);
+  assert.match(html, /body:has\(#ads\.active #adsKaspiPanel:not\(\[hidden\]\)\) \.fab\{display:none\}/);
 });
 
 test('weekly report shows measured results and distinguishes confirmed and skipped actions',()=>{

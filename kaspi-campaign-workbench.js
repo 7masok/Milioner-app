@@ -315,6 +315,12 @@
     .kaw-toolbar > * { flex:none; white-space:nowrap; }
     .kaw-toolbar button { border:1px solid var(--ka-border); border-radius:9px; min-height:36px; padding:4px 11px; background:white; color:var(--ka-ink); font:inherit; font-size:12px; }
     .kaw-toolbar button[aria-pressed="true"] { background:#eee8ff; color:#4b2ca2; border-color:#d9caff; font-weight:700; }
+    .kaw-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; margin:0 0 7px; }
+    .kaw-controls > :only-child { grid-column:1/-1; }
+    .kaw-choice { min-width:0; max-width:100%; min-height:40px; border:1px solid var(--ka-border); border-radius:10px; background:#fff; color:var(--ka-ink); padding:0 8px; font:inherit; font-size:13px; }
+    .kaw-search-row .kaw-search { width:100%; margin:0; }
+    .kaw-report-help { margin:3px 0 7px; color:#595469; font-size:12px; }
+    .kaw-report-help summary { cursor:pointer; padding:5px 0; }
     .kaw-overview { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 10px; margin:3px 0 7px; background:#f3efff; border-radius:10px; font-size:12px; }
     .kaw-note { color:var(--ka-muted); font-size:11px; margin:5px 0; }
     .kaw-campaign { background:white; border:1px solid var(--ka-border); border-radius:10px; margin:5px 0; }
@@ -389,7 +395,7 @@
   `;
   document.head.append(css);
 
-  let days = 30, filter = 'all', mode = 'campaigns', rendered = false, history = false;
+  let days = 30, mode = 'campaigns', rendered = false, history = false;
   let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='all';
   let weeklyProduct = null;
   const sortLabels = {spend:'Расход',clicks:'Клики',orders:'Заказы',bid:'Ставка',price:'Цена',profit:'Прибыль'};
@@ -736,6 +742,23 @@
     return '<button type="button" data-ka-'+attr+'="'+id+'" aria-pressed="'+(chosen === id)+'">'+label+'</button>';
   }
 
+  const views = {campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', weekly:'Отчёт недели', history:'История кампаний'};
+  function choice(kind, label, options, selected) {
+    return '<select class="kaw-choice" data-ka-choice="'+kind+'" aria-label="'+label+'">'
+      +Object.entries(options).map(([key,text])=>'<option value="'+key+'"'+(key===String(selected)?' selected':'')+'>'+esc(text)+'</option>').join('')
+      +'</select>';
+  }
+  function viewControls(showPeriod) {
+    return '<div class="kaw-controls">'+choice('view','Раздел рекламы Kaspi',views,history?'history':mode)
+      +(showPeriod?choice('days','Период',{7:'7 дней',14:'14 дней',30:'30 дней'},days):'')+'</div>';
+  }
+  function selectView(next) {
+    weeklyProduct=null;
+    history=next==='history';
+    mode=history?'campaigns':next;
+    return mode==='campaigns' || mode==='tests';
+  }
+
   function reportFor(from, to) {
     const batches = state.kaspiAdExpenses, products = state.products, links = state.settings.kaspiAdProductLinks;
     const confirmed = [...confirmedAdDays].reduce((latest,day)=>day<=to&&day>latest?day:latest,'');
@@ -1067,9 +1090,7 @@
     const panel = root();
     if (!panel || panel.closest('[hidden]')) return;
     if(mode==='weekly'){
-      panel.innerHTML='<div class="kaw-toolbar" aria-label="Раздел рекламы Kaspi">'
-        +button('mode','campaigns','Кампании',mode)+button('mode','tests','Тесты',mode)+button('mode','weekly','Отчёт недели',mode)
-        +'</div>'+(weeklyProduct?weeklyProductHtml(weeklyProduct):weeklyReportHtml());
+      panel.innerHTML=viewControls(false)+(weeklyProduct?weeklyProductHtml(weeklyProduct):weeklyReportHtml());
       return;
     }
     if (panel.contains(document.activeElement) && document.activeElement.closest('form, .kaw-search')) return;
@@ -1129,7 +1150,6 @@
     const priceCandidate = !(weeklyDraft && prod(weeklyDraft.productId)) && state.settings.kaspiDailyPriceRun?.day!==iso(at) && !Object.values(list).some(t=>(t.automatic || t.weekly) && t.startedAt && iso(t.startedAt)===iso(at))
       ? priceCandidates.filter(({m,t})=>m.testPriceFloor<m.price && !active(t,at) && !(t?.automatic&&!t.decision&&!t.stoppedAt))
         .sort((a,b)=>Number(b.m.bid===minBid)-Number(a.m.bid===minBid) || b.m.views-a.m.views)[0] : null;
-    const filters = {all:'Все', lower:'Снизить', raise:'Поднять', price:'Тест цены', card:'Карточка', keep:'Оставить',margin:'Маржа',watch:'Мало данных',score:'Оценка < 7'};
     const renderRow = (x,c) => {
       const item=prod(x.row.productId);
       const m={...x.m,costError:!!item && warehouseUnitCost(item)==null};
@@ -1188,11 +1208,10 @@
       const content = group.map(({campaign,products}) => {
         const visible = products.filter(x => {
           const row=x.row, item=prod(row.productId);
-          return (filter==='all' || (filter==='score' ? lowScore(x.m) : x.kind===filter))
-            && (!needle || [campaign.name,row.name,row.sourceName,row.sku,...(row.last?.kaspiMerchantSkus||[]),...kaspiSkus(item||{})]
-              .some(field => String(field||'').toLowerCase().includes(needle)));
+          return !needle || [campaign.name,row.name,row.sourceName,row.sku,...(row.last?.kaspiMerchantSkus||[]),...kaspiSkus(item||{})]
+              .some(field => String(field||'').toLowerCase().includes(needle));
         }).sort((a,b)=>compareProducts(a,b,campaign));
-        if ((needle || filter !== 'all') && !visible.length) return '';
+        if (needle && !visible.length) return '';
         const open = !!needle || expanded.has(campaign.key);
         const body = () => (campaign.manual?'<div class="kaw-panel kaw-note">Старый импорт</div>':'')
           + (visible.length?visible.map(x=>renderRow(x,campaign)).join(''):'<div class="kaw-panel kaw-note">Нет разбивки по товарам за период.</div>');
@@ -1203,33 +1222,24 @@
           + '<span class="kaw-caret" aria-hidden="true">⌄</span></summary><div data-ka-body'+(open?' data-ka-filled':'')+'>'
           + (open?body():'')+'</div></details>';
       }).join('');
-      const message = needle ? 'Товары и кампании не найдены.' : filter !== 'all' ? 'За этот период таких рекомендаций нет.'
+      const message = needle ? 'Товары и кампании не найдены.'
         : history ? 'Нет прошлых кампаний с расходом или показами за выбранный период.'
         : 'В последней выгрузке нет активности. Прошлые кампании можно посмотреть в истории.';
-      const profitMissing = group.some(({products}) => products.some(({row,m}) => row.productId && m.totalProfit == null));
       const stats=group.map(({campaign})=>productStats.get(statsKey(campaign,from,to)));
-      return heading+(!history && group.length ? '<div class="kaw-note">Кампании с активностью в последней выгрузке</div>' : '')
-        +(stats.some(record=>record?.pending)?'<div class="kaw-note" role="status">Обновляю заказы и ставки Kaspi…</div>':'')
-        +(stats.some(record=>record?.error)?'<div class="kaw-note" role="status">Заказы и ставки не обновлены. '+esc(stats.find(record=>record?.error).error)+'</div>':'')
+      const statsError=stats.find(record=>record?.error)?.error;
+      return heading
+        +(statsError?'<div class="kaw-note" role="status">Заказы и ставки не обновлены. '+esc(statsError)+'</div>':'')
         +(priceError?'<div class="kaw-note" role="status">'+esc(priceError)+'</div>':'')
-        +'<div class="kaw-note">Прогноз при выполнении открытых заказов. Считается по дате заказа за вычетом себестоимости, комиссий, доставки и рекламы. В разных кампаниях прогноз одного товара повторяется.</div>'
-        +(totals?.incomplete?'<div class="kaw-note">История, состав заказов или привязка расходов неполные. Прогноз предварительный.</div>':'')
-        +(pending?'<div class="kaw-note" role="status">Загружаю заказы Kaspi…</div>':profitMissing ? '<div class="kaw-note">Причина отсутствия прибыли указана внутри строки товара.</div>' : '')
+        +(pending || stats.some(record=>record?.pending)?'<div class="kaw-note" role="status">Обновляю данные Kaspi…</div>':'')
+        +(group.length?'<details class="kaw-report-help"><summary>'+(totals?.incomplete?'Прогноз предварительный':'Как считается прогноз')+'</summary>'
+          +'<div class="kaw-note">Прогноз при выполнении открытых заказов: выручка минус себестоимость, комиссии, доставка и реклама. Прогноз товара может повторяться в разных кампаниях.'
+          +(totals?.incomplete?' Некоторые заказы или расходы ещё не сверены.':'')+' Подробности внутри товара.</div></details>':'')
         +(content || empty(message));
     };
-    const scroll = [...panel.querySelectorAll('.kaw-toolbar')].slice(0,2).map(x=>x.scrollLeft);
-    panel.innerHTML = '<div class="kaw-toolbar" aria-label="Период и вид">'
-      + button('mode','campaigns','Кампании',history?'':mode)+button('mode','catalog','Без рекламы',mode)
-      + button('mode','tests','Тесты',mode)+button('mode','weekly','Отчёт недели',mode)+button('history','history','История',history?'history':'')+'</div>'
-      + (mode !== 'tests' ? '<div class="kaw-toolbar" aria-label="Период">'
-        + [7,14,30].map(d=>button('days',String(d),d+' дней',String(days))).join('')+'</div>' : '')
-      + (mode === 'campaigns' ? '<div class="kaw-toolbar" aria-label="Рекомендации">'
-        + Object.entries(filters).map(([key,label])=>button('filter',key,label,filter)).join('')
+    panel.innerHTML = viewControls(mode !== 'tests')
+      + (mode !== 'tests' ? '<div class="kaw-controls kaw-search-row"><input class="kaw-search" type="search" aria-label="Поиск товаров Kaspi" placeholder="Название или артикул" value="'+esc(search)+'">'
         + '</div>' : '')
-      + (mode !== 'tests' ? '<input class="kaw-search" type="search" aria-label="Поиск товаров Kaspi" placeholder="Название или артикул" value="'+esc(search)+'">'
-        + (mode==='catalog'?'<div class="kaw-note">Товары Kaspi без записанной рекламной активности за выбранный период.</div>':'') : '')
       + '<div data-ka-content>'+paint()+'</div>';
-    [...panel.querySelectorAll('.kaw-toolbar')].slice(0,2).forEach((x,i)=>{x.scrollLeft=scroll[i]||0});
     if (refresh && (mode==='campaigns' || mode==='tests')) readProductStats(report.rows.filter(c=>history?!c.latest:c.latest),from,to);
     if (refresh) {readPrices();readIdentities();}
   }
@@ -1276,6 +1286,15 @@
         search = event.target.value;
         catalogLimit = 50;
         panel.querySelector('[data-ka-content]').innerHTML = paint();
+      });
+      panel.addEventListener('change', event => {
+        const kind=event.target.dataset?.kaChoice, value=event.target.value;
+        let refresh=false;
+        if (kind==='view' && Object.hasOwn(views,value)) refresh=selectView(value);
+        else if (kind==='days' && ['7','14','30'].includes(value)) {days=Number(value); refresh=true;}
+        else return;
+        draw(refresh);
+        panel.querySelector('[data-ka-choice="'+kind+'"]')?.focus?.();
       });
       panel.addEventListener('click', event => {
         const b = event.target.closest('button');
@@ -1331,10 +1350,9 @@
         }
         let refresh = false;
         if (k.kaDays) { days = Number(k.kaDays); refresh = true; }
-        else if (k.kaMode) { weeklyProduct=null; mode = k.kaMode; filter = 'all'; history = false; refresh = mode==='campaigns' || mode==='tests'; }
-        else if (k.kaHistory) { mode = 'campaigns'; history = true; filter = 'all'; refresh = true; }
+        else if (k.kaMode && Object.hasOwn(views,k.kaMode)) refresh=selectView(k.kaMode);
+        else if (k.kaHistory) refresh=selectView('history');
         else if (k.kaWeeklyFilter) weeklyFilter=k.kaWeeklyFilter;
-        else if (k.kaFilter) filter = k.kaFilter;
         else if (k.kaOpenTest) forms.has(k.kaOpenTest) ? forms.delete(k.kaOpenTest) : forms.add(k.kaOpenTest);
         else if (k.kaFinish) {
           if (!requireWarehouseEditReady()) return;

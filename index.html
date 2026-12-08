@@ -116,7 +116,8 @@ body:has(#home.active) .fab{bottom:138px;background:#0b9b54}
 /* Current WB tariff estimates: compact, scoped to Prices. */
 #priceDeliveryTools{margin:0 0 10px}.price-delivery-buttons{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.price-delivery-settings{flex:1;min-width:150px;font-size:12px}.price-delivery-settings>summary{cursor:pointer;padding:9px 4px;color:var(--muted)}.price-delivery-config{display:grid;gap:9px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:14px}.price-delivery-config label{display:grid;gap:4px;color:var(--muted);font-size:11px}.price-delivery-config select{width:100%;min-width:0;max-width:100%;font-size:12px}.price-delivery-note{font-size:11px;color:var(--muted);margin:6px 3px}.price-delivery{border-top:1px solid var(--line);margin-top:7px;padding-top:8px;font-size:12px}.price-delivery summary{display:flex;justify-content:space-between;gap:5px;align-items:center;flex-wrap:wrap;cursor:pointer;list-style:none}.price-delivery summary::-webkit-details-marker{display:none}.price-delivery-share{font-size:11px;border-radius:8px;padding:4px 7px;white-space:nowrap;background:#eef5f0;color:#21865c}.price-delivery.high .price-delivery-share{background:#fff0ee;color:#b52b2b}.price-delivery.medium .price-delivery-share{background:#fff5e4;color:#9a6500}.price-delivery-details{color:var(--muted);font-size:11px;line-height:1.6;padding-top:6px;overflow-wrap:anywhere}.price-delivery-unknown{font-size:11px;color:var(--muted);padding-top:5px}
 
-body:has(#reports.active) .fab{display:none}
+body:has(#reports.active) .fab,body:has(#ads.active #adsKaspiPanel:not([hidden])) .fab{display:none}
+#adsKaspiPanel .kaspi-load{margin:8px 0 10px}#adsKaspiPanel .kaspi-load>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;list-style:none;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:12px;color:var(--muted)}#adsKaspiPanel .kaspi-load>summary::-webkit-details-marker{display:none}#adsKaspiPanel .kaspi-load[open]>summary span[aria-hidden]{transform:rotate(180deg)}
 .report-detail-sheet .report-sheet-toolbar{position:sticky;top:-18px;z-index:4;display:flex;justify-content:flex-end;background:#fff;padding:6px 0;margin:-18px 0 8px}
 .report-detail-sheet .sheet-close{position:static;float:none;margin:0}
 .report-detail-sheet summary::-webkit-details-marker{display:none}
@@ -247,11 +248,13 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 <section id="reports" class="view"><h2>Отчёты</h2><div id="reportMarketTabs" class="market-tabs"><button class="market-tab active" data-report-market="Kaspi" onclick="setReportMarket('Kaspi')">Kaspi</button><button class="market-tab" data-report-market="WB" onclick="setReportMarket('WB')">WB 1</button><button class="market-tab" data-report-market="WB2" onclick="setReportMarket('WB2')">WB 2</button></div><div id="reportPeriod" class="period"><button class="chip" data-report-period="1" onclick="setReportPeriod(1)">Сегодня</button><button class="chip" data-report-period="-1" onclick="setReportPeriod(-1)">Вчера</button><button class="chip" data-report-period="7" onclick="setReportPeriod(7)">7 дней</button><button class="chip" data-report-period="30" onclick="setReportPeriod(30)">30 дней</button><button class="chip" data-report-period="0" onclick="setReportPeriod(0)">Свой период</button></div><div id="reportCustomRange" class="two" style="display:none;margin:8px 0 12px"><div class="field"><label>Дата с</label><input id="reportDateFrom" type="date" onchange="setReportCustomDate('from',this.value)"></div><div class="field"><label>Дата по</label><input id="reportDateTo" type="date" onchange="setReportCustomDate('to',this.value)"></div></div><div class="kpi"><div class="card"><div class="label" id="rRevenueLabel">Выручка</div><div class="num" id="rRevenue">—</div></div><div class="card"><div class="label">Себестоимость</div><div class="num" id="rCost">—</div></div><div class="card"><div class="label" id="rFeesLabel">Расходы</div><div class="num" id="rFees">—</div></div><div class="card"><div class="label">Чистая прибыль</div><div class="num" id="rProfit">—</div></div><div class="card" role="button" tabindex="0" onclick="openReportAdsPanel()" style="cursor:pointer"><div class="label" id="rAdsLabel">Реклама</div><div class="num" id="rAds">—</div></div></div><h2 id="reportMarketTitle">Kaspi</h2><div id="mpReport"><div class="empty">Загрузка…</div></div></section>
 <section id="ads" class="view"><div class="ad-page-head"><div><h2>Реклама</h2></div><div class="ad-page-actions"><button id="adsStockGuard" class="btn" type="button" onclick="openWbStockGuard(adsMarket)" hidden>Учёт остатков</button><button id="adsAllAuditButton" type="button" class="btn" onclick="openAdsLinkAudit()">Аудит привязки</button></div></div><div class="market-tabs"><button class="market-tab active" data-ads-market="WB" onclick="setAdsMarket('WB')">WB 1</button><button class="market-tab" data-ads-market="WB2" onclick="setAdsMarket('WB2')">WB2</button><button class="market-tab" data-ads-market="WB3" onclick="setAdsMarket('WB3')">WB3</button><button type="button" class="market-tab" data-ads-market="Kaspi" onclick="setAdsMarket('Kaspi')">Kaspi</button></div>
 <div id="adsKaspiPanel" hidden>
-  <div class="ad-meta" id="adsKaspiStatus" role="status">Проверяю подключение…</div>
-  <div class="ad-filters">
-    <button id="kaspiMarketingButton" type="button" class="btn dark" onclick="openKaspiMarketing()">Подключение</button>
-    <button type="button" class="btn" onclick="showKaspiAdsHistory()">История загрузок</button>
-  </div>
+  <details class="kaspi-load" id="kaspiLoadDetails">
+    <summary><span id="adsKaspiStatus" role="status">Проверяю подключение…</span><span aria-hidden="true">⌄</span></summary>
+    <div class="ad-filters">
+      <button id="kaspiMarketingButton" type="button" class="btn" onclick="openKaspiMarketing()">Подключение</button>
+      <button type="button" class="btn" onclick="showKaspiAdsHistory()">История загрузок</button>
+    </div>
+  </details>
   <div id="kaspiCampaignWorkbench" class="kaw"></div>
 </div>
 <div id="adsWbPanel"><div id="adsPeriod" class="period"><button class="chip active" data-ads-period="today" onclick="adsSetPeriod('today')">Сегодня</button><button class="chip" data-ads-period="yesterday" onclick="adsSetPeriod('yesterday')">Вчера</button><button class="chip" data-ads-period="7" onclick="adsSetPeriod('7')">7 дней</button><button class="chip" data-ads-period="30" onclick="adsSetPeriod('30')">30 дней</button><button class="chip" data-ads-period="custom" onclick="adsSetPeriod('custom')">Свой период</button></div><div id="adsCustomRange" class="two" style="display:none;margin:8px 0 12px"><div class="field"><label>Дата с</label><input id="adsDateFrom" type="date" onchange="adsSetCustomDate('from',this.value)"></div><div class="field"><label>Дата по</label><input id="adsDateTo" type="date" onchange="adsSetCustomDate('to',this.value)"></div></div><div id="adsFreshness"></div><details class="ad-summary-details"><summary>Общая сводка магазина</summary><div id="adsSummary">Загрузка…</div></details><div class="ad-toolbar"><label>Найти кампанию<input type="search" placeholder="Название или артикул" oninput="adsSearch(this.value)"></label><label>Цель ДРР, %<input type="number" min="1" max="100" id="adsTargetInput" value="15" onchange="adsTarget(this.value)"></label></div><div id="adsFilters" class="ad-filters"></div><div id="adsGroups"></div><div id="adsList"></div></div></section>
@@ -703,6 +706,8 @@ function paintKaspiAdsPanel(connection){
  const button=document.getElementById('kaspiMarketingButton');
  if(!status||!button)return;
  const connected=connection.connected&&!connection.reconnect;
+ const loadDetails=document.getElementById('kaspiLoadDetails');
+ if (!connected && loadDetails) loadDetails.open=true;
  button.textContent=connected?'Настройки загрузки':'Подключить Kaspi Маркетинг';
  status.textContent=connected?[connection.shop,connection.lastDay?'Загружен отчёт за '+connection.lastDay:'Расходы ожидают загрузки'].filter(Boolean).join(' · '):
   connection.reconnect?'Требуется повторный вход в Kaspi Маркетинг':'Kaspi Маркетинг не подключён';
@@ -2987,7 +2992,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./kaspi-ads-v2-original.js?v=20261119-manual-ad-links"></script>
 <script src="./reservation-compat-v1.js?v=20260820-2324"></script>
 <script src="./kaspi-ads-v2.js?v=20260924-home-lazy"></script>
-<script src="./kaspi-campaign-workbench.js?v=20261203-bid-test"></script>
+<script src="./kaspi-campaign-workbench.js?v=20261208-compact"></script>
 <script src="./ai-assistant-v1.js?v=20261119-no-header-button"></script>
 <script src="./purchase-arrival-sort-v1.js?v=20261129-stock-adjustments"></script>
 <!-- cross-device-sync-v3 -->
