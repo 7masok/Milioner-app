@@ -356,6 +356,13 @@
     .kaw-week-card h4 { margin:0 0 4px; font-size:13px; }
     .kaw-week-card .kaw-note { overflow-wrap:anywhere; }
     .kaw-weekly-body { padding:0 10px 10px; }
+    #kaspiAdsCanvas.kaw-fit-tab { width:820px;zoom:var(--ka-tab-scale,1); }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-controls .kaw-choice:only-child { width:100%; }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-scroll { overflow:visible; }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-swipe { display:none; }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-header>:first-child,
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week>:first-child { position:static;background:transparent;box-shadow:none; }
+    .kaw-profit-header>b { min-width:0;overflow-wrap:anywhere; }
     .kaw-profit-full { position:fixed!important;inset:0;z-index:1500;overflow:auto;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));background:var(--ka-bg,#fff); }
     .kaw-profit-item { border:1px solid var(--ka-border);border-radius:12px;margin:8px 0;overflow:hidden; }
     .kaw-profit-item>summary { display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:11px 8px;cursor:pointer;font-size:13px; }
@@ -1314,9 +1321,20 @@
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
 
+  function fitKaspiTable(){
+    const outer=document.getElementById('adsKaspiPanel'), canvas=document.getElementById('kaspiAdsCanvas');
+    if(!outer||!canvas)return;
+    const width=outer.clientWidth;
+    const fit=mode==='profit'&&!profitTableFull&&width>0&&width<820;
+    canvas.classList.toggle('kaw-fit-tab',fit);
+    if(fit)canvas.style.setProperty('--ka-tab-scale',String(width/820));
+    else canvas.style.removeProperty('--ka-tab-scale');
+  }
+
   function draw(refresh = true) {
     const panel = root();
     if (!panel || panel.closest('[hidden]')) return;
+    fitKaspiTable();
     panel.classList?.toggle('kaw-profit-full',mode==='profit'&&profitTableFull);
     if(mode==='profit'){
       const at=Date.now(),weeks=profitTablePeriods(at);
@@ -1495,6 +1513,8 @@
     }
     if (!rendered) {
       rendered = true;
+      const adsPanel=document.getElementById('adsKaspiPanel');
+      if(adsPanel&&typeof ResizeObserver==='function')new ResizeObserver(fitKaspiTable).observe(adsPanel);
       panel.addEventListener('toggle', event => {
         if(event.target.dataset?.kaAutoSettings!==undefined&&panel.contains(event.target)){
           const changed=autoSettingsOpen!==event.target.open;

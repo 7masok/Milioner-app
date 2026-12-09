@@ -10,10 +10,10 @@ const at = Date.parse('2026-11-18T15:00:00+05:00'), day = 86400000;
 class Clock extends Date { static now() { return at; } }
 const product = {id:'p',name:'Брелок',kaspi:'A',cost:120};
 const other = {id:'q',name:'Без рекламы',kaspi:'B',cost:120};
-function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, startView = 'campaigns') {
+function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, startView = 'campaigns', viewNode = null) {
   const handlers = {};
   let hidden = Boolean(startView);
-  const panel = {innerHTML:'',closest:()=>hidden ? {} : null,contains:node=>!!node,querySelectorAll:()=>[],
+  const panel = Object.assign(viewNode||{},{innerHTML:'',closest:()=>hidden ? {} : null,contains:node=>!!node,querySelectorAll:()=>[],
     addEventListener(type,handler){handlers[type]=handler},
     input(target){handlers.input({target})},
     change(kaChoice,value){handlers.change({target:{dataset:{kaChoice},value}})},
@@ -25,10 +25,10 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, st
       handlers.toggle({target:{open:true,dataset,querySelector:()=>body}});
       return body.innerHTML;
     },
-  };
+  });
   const c = {
     Date:Clock, URLSearchParams, window:{}, MILLIONER_API:'', requireWarehouseEditReady:()=>true,
-    document:{head:{append(){}},createElement:()=>({}),getElementById:()=>panel},
+    document:{head:{append(){}},createElement:()=>({}),getElementById:id=>id==='kaspiCampaignWorkbench'?panel:null},
     state:{settings:{kaspiPriceTests:tests},kaspiAdExpenses:batches,products:[product,other]}, esc:String,
     prod:id=>[product,other].find(item=>item.id===id), kaspiAdsMatchProduct:line=>line.sku==='A'?product:null,
     apiJson:async()=>({orders,historyCoverage:[{market:'Kaspi',from:at-40*day,to:at-4*3600000}]}),
@@ -540,6 +540,33 @@ test('Kaspi opens the wide profit table and still lets users switch to campaigns
   assert.match(panel.innerHTML, /<option value="campaigns" selected>/);
   panel.change('view','profit');
   assert.match(panel.innerHTML, /Таблица · последние 28 дней/);
+});
+
+test('Kaspi fits the whole tab to narrow widths and keeps a larger option',()=>{
+ const outer={clientWidth:390},vars=new Map();
+ let fitted=false,onResize;
+ const canvas={classList:{toggle(key,value){assert.equal(key,'kaw-fit-tab');fitted=value;}},
+  style:{setProperty:(k,v)=>vars.set(k,v),removeProperty:k=>vars.delete(k)}};
+ const node={innerHTML:'',closest:()=>null,contains:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+ const panel=mount([],{},[],{},{
+   document:{head:{append(){}},createElement:()=>({}),getElementById:id=>({kaspiCampaignWorkbench:node,adsKaspiPanel:outer,kaspiAdsCanvas:canvas})[id]},
+   ResizeObserver:class{constructor(cb){onResize=cb;}observe(target){assert.equal(target,outer);}},
+ },null,node);
+ assert.equal(fitted,true);
+ assert.equal(Number(vars.get('--ka-tab-scale')),390/820);
+ outer.clientWidth=340;onResize();
+ assert.equal(Number(vars.get('--ka-tab-scale')),340/820);
+ panel.click({kaProfitFull:'1'});
+ assert.equal(fitted,false);
+ assert.equal(vars.has('--ka-tab-scale'),false);
+ panel.click({kaProfitFull:'1'});
+ assert.equal(fitted,true);
+ panel.change('view','campaigns');
+ assert.equal(fitted,false);
+ panel.change('view','profit');
+ assert.equal(fitted,true);
+ outer.clientWidth=850;onResize();
+ assert.equal(fitted,false);
 });
 
 test('compact Kaspi controls switch sections and dates without recommendation filters without changing ads',()=>{
