@@ -116,7 +116,7 @@ export function createAmanService({read=readAmanAccess,write=saveAmanAccess,fetc
   }
   throw fail('Список Aman Trans превышает 5000 отправлений. Уточните поиск',502);
  }
- function view(data){return {ok:true,connected:Boolean(data?.phone&&data?.password),accountId:data?.accountId||'',phoneHint:data?.phone?'•••'+data.phone.slice(-4):'',fetchedAt:data?.fetchedAt||0,lastError:data?.lastError||'',nextAttemptAt:data?.nextAttemptAt||0,orders:(data?.orders||[]).map(row=>({...row,hidden:Boolean(data.hidden?.[row.id])})),purchaseLinks:Object.fromEntries(Object.values(data?.operations||{}).filter(x=>x.purchaseKey&&x.orderId&&x.state==='done'&&!x.trackEdit).map(x=>[x.purchaseKey,{id:x.orderId,track:x.lastTrack||x.fields?.track_code||'',...(x.replacesId?{replacesId:x.replacesId}:{})}])),deleteSupported:false};}
+ function view(data){return {ok:true,connected:Boolean(data?.phone&&data?.password),accountId:data?.accountId||'',phoneHint:data?.phone?'•••'+data.phone.slice(-4):'',fetchedAt:data?.fetchedAt||0,lastError:data?.lastError||'',nextAttemptAt:data?.nextAttemptAt||0,orders:(data?.orders||[]).map(row=>({...row,hidden:Boolean(data.hidden?.[row.id])})),purchaseLinks:Object.fromEntries(Object.values(data?.operations||{}).filter(x=>x.purchaseKey&&x.orderId&&x.state==='done'&&!x.trackEdit).map(x=>[x.purchaseKey,{id:x.orderId,track:x.lastTrack||x.fields?.track_code||'',...(x.replacesId?{replacesId:x.replacesId}:{}),...(x.manualLinkOnly?{manualLinkOnly:true}:{})}])),deleteSupported:false};}
  async function freshOrder(data,id){const old=data.orders?.find(x=>x.id===id);if(!old)throw fail('Сначала обновите список и выберите отправление',404);const rows=await list(data,old.track);const current=rows.find(x=>x.id===id);if(!current)throw fail('Отправление изменилось или больше недоступно. Обновите список',409);return current;}
  function trackMatches(orders,track){return orders.filter(order=>order.track===track);}
  const purchaseOperation=key=>'paid_'+crypto.createHash('sha256').update(key).digest('hex');
@@ -171,7 +171,7 @@ export function createAmanService({read=readAmanAccess,write=saveAmanAccess,fetc
    const op=purchaseOperation(key),pending=data.operations?.[op];
    // The saved creation attempt may reference an earlier temporary track.
    // The current warehouse declaration and unique current carrier record identify the shipment.
-   if(pending?.orderId&&pending.orderId!==order.id)continue;
+   if(pending?.manualLinkOnly||pending?.orderId&&pending.orderId!==order.id)continue;
    if(data.hidden?.[order.id]||ids.some(id=>id!==order.id)
     ||isOrderClaimed(data,key,order.id))continue;
    const needsLink=!pending?.orderId;
@@ -223,6 +223,10 @@ export function createAmanService({read=readAmanAccess,write=saveAmanAccess,fetc
   const key=String(body?.purchaseKey||'');if(!key||key.length>200||/[\x00-\x1f]/.test(key))throw fail('Закупка не найдена');
   const fields=amanEdit(body.fields,true),data=await session(await read()),op=purchaseOperation(key);data.operations||={};let receipt=data.operations[op];
   if(body.accountId&&String(body.accountId)!==data.accountId)throw fail('Закупка подключена к другому аккаунту Aman Trans',409);
+  if(receipt?.manualLinkOnly){
+   if(fields.track_code!==receipt.lastTrack)throw fail('Для смены трека выберите другое отправление в карточке закупки.',409);
+   return {...view(data),sent:true,createdOrderId:receipt.orderId,syncedTrack:receipt.lastTrack};
+  }
   if(!receipt&&body.orderId){
    const id=String(body.orderId),current=await freshOrder(data,id);
    if(!body.accountId||String(body.accountId)!==data.accountId)throw fail('Проверьте аккаунт закупки',409);
@@ -276,7 +280,34 @@ export function createAmanService({read=readAmanAccess,write=saveAmanAccess,fetc
   if(data.operations[editKey])data.operations[editKey].state='done';receipt.lastTrack=fields.track_code;data.orders=[...(data.orders||[]).filter(x=>x.id!==id),current];data.fetchedAt=0;await write(data);
   return {...view(data),sent:true,createdOrderId:id,syncedTrack:fields.track_code};
  }
+ async function rebindPurchase(body){
+  const {purchaseKey:key,orderId:id,previousOrderId:previous,accountId,track}=body||{};
+  if(typeof key!=='string'||!key||key.length>200||![id,previous].every(x=>typeof x==='string'&&/^\d+$/.test(x))
+   ||typeof track!=='string'||!track||track.length>100||id===previous)throw fail('Выберите другое отправление Aman Trans');
+  const data=await read();
+  if(!data?.accountId||accountId!==data.accountId)throw fail('Аккаунт Aman Trans изменился. Обновите закупку.',409);
+  const op=purchaseOperation(key),receipt=data.operations?.[op];
+  const {purchases}=await readDeclarations();
+  const group=row=>String(row.shipmentId||row.id||'');
+  const items=purchases.filter(row=>group(row)===key);
+  if(!items.length||items.some(row=>!['to_forwarder','to_me'].includes(row.status)||row.sharedDeliveryWith
+   ||String(row.amantransAccountId)!==accountId||purchaseTrack(row)!==track
+   ||![previous,id].includes(String(row.amantransOrderId))))throw fail('Закупка изменилась или трек не совпадает. Обновите карточку.',409);
+  if(purchases.some(row=>group(row)!==key&&((String(row.amantransOrderId)===id&&String(row.amantransAccountId)===accountId)
+   ||purchaseTrack(row)===track)))throw fail('Этот трек уже используется в другой закупке.',409);
+  if(receipt?.orderId&&receipt.orderId!==previous&&!(receipt.manualLinkOnly&&receipt.orderId===id&&receipt.replacesId===previous))throw fail('Привязка уже изменилась. Обновите карточку.',409);
+  checkOrderOwner(data,key,id);
+  if(data.hidden?.[id])throw fail('Отправление скрыто. Сначала верните его в списке Aman Trans.',409);
+  await session(data);
+  const target=(await list(data,track)).find(row=>row.id===id);
+  if(!target||!target.status||target.status==='NEW')throw fail('Выберите посылку, которую перевозчик уже принял.',409);
+  (data.operations||={})[op]={...linkedReceipt(key,target,previous),manualLinkOnly:true};
+  data.orders=[...(data.orders||[]).filter(row=>row.id!==id),target];
+  await write(data);
+  return view(data);
+ }
  return {
+  rebindPurchase:body=>locked(()=>rebindPurchase(body)),
   get:()=>locked(async()=>view(await read())),
   connect:body=>locked(async()=>{const phone=String(body?.phone||'').replace(/\D/g,''),password=String(body?.password||'');if(!/^7\d{10}$/.test(phone)||password.length<6||password.length>200)throw fail('Проверьте телефон и пароль');const auth=await login(phone,password),old=await read(),same=old?.accountId===auth.accountId,data={...(same?old:{}),phone,password,...auth,orders:same?old.orders:[],hidden:same?old.hidden:{},operations:same?old.operations:{}};await refresh(data,false);return view(data);}),
   disconnect:()=>locked(async()=>{const data=await read();if(data){delete data.phone;delete data.password;delete data.token;delete data.expiresAt;await write(data);}return view(data);}),
@@ -298,6 +329,7 @@ amanRouter.post('/connect',requireWritesEnabled,route(req=>amanService.connect(r
 amanRouter.post('/disconnect',requireWritesEnabled,route(()=>amanService.disconnect()));
 amanRouter.post('/sync',requireWritesEnabled,route(()=>amanService.sync()));
 amanRouter.post('/orders',requireWritesEnabled,route(req=>amanService.send(null,req.body)));
+amanRouter.post('/purchases/rebind',requireWritesEnabled,route(req=>amanService.rebindPurchase(req.body)));
 amanRouter.post('/purchases/register',requireWritesEnabled,route(req=>amanService.registerPurchase(req.body)));
 amanRouter.patch('/orders/:id',requireWritesEnabled,route(req=>amanService.send(String(req.params.id),req.body)));
 amanRouter.post('/orders/:id/visibility',requireWritesEnabled,route(req=>{if(typeof req.body?.hidden!=='boolean')throw fail('Укажите видимость отправления');return amanService.hide(String(req.params.id),req.body.hidden);}));

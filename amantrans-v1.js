@@ -17,8 +17,19 @@
  function order(id){return snapshot.orders.find(x=>x.id===String(id));}
  function applyPurchaseLinks(){
   if(!snapshot.connected||typeof warehouseEditReady!=='function'||!warehouseEditReady())return false;let changed=false;
-  for(const row of state.purchases||[]){const key=String(row.shipmentId||row.id||''),link=snapshot.purchaseLinks?.[key];if(!link||!row.amantransAutoRequestedAt||row.amantransAccountId&&String(row.amantransAccountId)!==snapshot.accountId)continue;
+  for(const row of state.purchases||[]){const key=String(row.shipmentId||row.id||''),link=snapshot.purchaseLinks?.[key];
+   if(!link||row.amantransAccountId&&String(row.amantransAccountId)!==snapshot.accountId)continue;
    const currentId=String(row.amantransOrderId||'');
+   if(link.manualLinkOnly){
+    if(String(row.amantransAccountId)!==snapshot.accountId||![String(link.id),String(link.replacesId)].includes(currentId)
+     ||rowTrack(row)!==link.track||!['to_forwarder','to_me'].includes(purchaseStatus(row))||row.sharedDeliveryWith)continue;
+    if(currentId!==String(link.id)||row.amantransSyncedTrack!==link.track||row.amantransPendingTrack||row.amantransAutoRequestedAt||row.amantransTrackOperationId){
+     row.amantransOrderId=String(link.id);row.amantransSyncedTrack=link.track;
+     delete row.amantransAutoRequestedAt;delete row.amantransPendingTrack;delete row.amantransTrackOperationId;changed=true;
+    }
+    continue;
+   }
+   if(!row.amantransAutoRequestedAt)continue;
    if(currentId&&currentId!==String(link.id)&&(currentId!==String(link.replacesId||'')||rowTrack(row)!==link.track||!['to_forwarder','to_me'].includes(purchaseStatus(row))))continue;
    if(String(row.amantransOrderId||'')!==String(link.id)||row.amantransAccountId!==snapshot.accountId||row.amantransSyncedTrack!==link.track){row.amantransOrderId=String(link.id);row.amantransAccountId=snapshot.accountId;row.amantransSyncedTrack=link.track;changed=true;}}
   // Older paid shipments predate carrier IDs. Recover only an unambiguous,
@@ -324,7 +335,48 @@
     +'</details>';
   }
   return '<div class="aman-shipment" data-aman-shipment="'+enc(key)+'">'+(label?'<div class="muted">Aman Trans · '+esc(label)
-   +(row?' · '+esc(row.name||'Без названия')+' · доставка '+money(row.totalKzt):'')+'</div>':'')+details+'</div>';
+   +(row?' · '+esc(row.name||'Без названия')+' · доставка '+money(row.totalKzt):'')+'</div>':'')+details
+   +(rebindTarget(items)?'<button type="button" class="btn full" onclick="event.stopPropagation();openAmanRebind(\''+enc(key)+'\')">Сменить отправление Aman Trans</button>':'')+'</div>';
+ };
+ function rebindTarget(items){
+  const row=items[0],id=String(row?.amantransOrderId||''),track=purchaseTrack(items);
+  if(typeof purchaseStatus!=='function'||!snapshot.connected||!id||!track||items.some(x=>String(x.amantransOrderId)!==id
+   ||String(x.amantransAccountId)!==snapshot.accountId||rowTrack(x)!==track
+   ||x.sharedDeliveryWith||!['to_forwarder','to_me'].includes(purchaseStatus(x))))return null;
+  return {id,track};
+ }
+ window.openAmanRebind=async function(key){
+  await load(true);
+  const items=purchaseShipmentRows(key),state=rebindTarget(items);
+  if(!state)return alert('Закупка не готова к перепривязке. Обновите карточку.');
+  const {track,id}=state,old=order(id),options=snapshot.orders.filter(x=>x.track===track&&x.id!==id&&!x.hidden&&x.status&&x.status!=='NEW');
+  showSheet('<h3>Сменить отправление Aman Trans</h3>'
+   +'<div class="link-note">Связь меняется только в «Складе». У Aman Trans обе записи останутся, а товары и сумма закупки не изменятся.</div>'
+   +(old?'<div class="muted">Текущая привязка: '+esc(old.track)+'</div>':'')
+   +'<div class="muted">Трек в закупке: '+esc(track)+'</div>'
+   +(options.length?options.map(x=>'<div class="item"><b>'+esc(x.track)+'</b><div>'+esc(x.statusLabel)+' · '+number(x.weight)+' кг · '+money(x.totalKzt)+'</div>'
+    +'<div class="muted">'+esc(x.name)+' · '+when(x.createdAt)+'</div><button type="button" class="btn full" onclick="amanRebind(this,\''+key+'\',\''+esc(x.id)+'\')">Связать с этой закупкой</button></div>').join('')
+    :'<div class="empty">По этому треку нет другого принятого отправления. Проверьте трек или обновите список.</div>')
+   +'<div id="amanRebindError" class="login-error"></div><button type="button" class="btn full" onclick="amanReloadRebind(this,\''+key+'\')">Обновить список</button>');
+ };
+ window.amanReloadRebind=async(button,key)=>{
+  button.disabled=true;
+  try{accept(await request('/sync','POST'));await openAmanRebind(key);}
+  catch(error){document.getElementById('amanRebindError').textContent=error.message;}
+  finally{button.disabled=false;}
+ };
+ window.amanRebind=async function(button,key,id){
+  if(!requireWarehouseEditReady())return;
+  const current=rebindTarget(purchaseShipmentRows(key)),target=order(id);
+  if(!current||!target||target.track!==current.track||target.id===current.id||target.hidden||!target.status||target.status==='NEW')return alert('Отправление изменилось. Обновите список.');
+  if(!confirm('Связать закупку с отправлением '+target.track+'? Записи у перевозчика не изменятся.'))return;
+  button.disabled=true;
+  try{
+   accept(await request('/purchases/rebind','POST',{purchaseKey:decodeURIComponent(key),orderId:id,previousOrderId:current.id,track:target.track,accountId:snapshot.accountId}));
+   if(!purchaseShipmentRows(key).every(row=>String(row.amantransOrderId)===id))throw Error('Обновите карточку, чтобы увидеть новую привязку.');
+   showSheet('<h3>Отправление привязано</h3><div class="item"><b>'+esc(target.track)+'</b><div>'+esc(order(id)?.statusLabel||target.statusLabel)+'</div></div>');
+  }catch(error){document.getElementById('amanRebindError').textContent=error.message;}
+  finally{button.disabled=false;}
  };
  window.openAmanTrans=async function(key=''){shipment=decodeURIComponent(String(key));search='';page=1;showHidden=false;showSheet('<h3>Aman Trans</h3><div class="muted">Читаю сохранённые отправления…</div>');await load();if(!snapshot.connected)return openAmanConnect();renderManager();};
  function renderManager(){

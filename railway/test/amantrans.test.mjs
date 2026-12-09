@@ -279,3 +279,28 @@ test('linked purchase retries an unapplied update and confirms the original ware
  assert.equal(f.calls.filter(call=>call.options.method==='PUT').length,2);
  assert.equal(f.calls.filter(call=>call.url.pathname.endsWith('/create')).length,0);
 });
+
+test('an existing accepted parcel replaces the short-track link without writing to Aman Trans',async()=>{
+ const key='purchase-428',short='800235947304',track='80023594730400010001';
+ const purchase={id:'one',shipmentId:key,productId:'p',status:'to_forwarder',amantransTrack:track,amantransAccountId:'7',amantransOrderId:'11',qty:50,buyTotal:24104};
+ const rows=[purchase],f=fixture(async()=>({purchases:rows,products:[{id:'p',name:'Перечница голд'}]}));
+ Object.assign(f.source[0],{track_code:short,status:{name:'NEW'}});
+ Object.assign(f.source[1],{track_code:track,status:{name:'CHINA'},weight:15,box_price:3,delivery_price:48,usd:470.7});
+ await f.connect();
+ assert.equal((await f.service.registerPurchase({purchaseKey:key,fields:{name:'Перечница',track:short,amount:50,priceUsd:24104,shippingMethod:'Avto'}})).createdOrderId,'11');
+ const body={purchaseKey:key,previousOrderId:'11',orderId:'12',track,accountId:'7'};
+ await assert.rejects(f.service.rebindPurchase({...body,accountId:'8'}),/Аккаунт/);
+ rows.push({...purchase,shipmentId:'other',amantransOrderId:'12'});
+ await assert.rejects(f.service.rebindPurchase(body),/другой закупке/);
+ rows.pop();
+ const linked=await f.service.rebindPurchase(body);
+ assert.deepEqual(linked.purchaseLinks[key],{id:'12',track,replacesId:'11',manualLinkOnly:true});
+ assert.equal(linked.orders.find(x=>x.id==='12').totalKzt,24005.7);
+ assert.equal((await f.service.rebindPurchase(body)).purchaseLinks[key].id,'12','safe after lost response');
+ purchase.amantransOrderId='12';f.advance(300001);await f.service.syncIfDue();
+ await f.service.registerPurchase({purchaseKey:key,fields:{name:'Перечница',track,amount:50,priceUsd:24104,shippingMethod:'Avto'}});
+ assert.equal(f.calls.filter(x=>/orders\/(create|update)/.test(x.url.pathname)).length,0);
+ assert.equal(f.source.length,2);
+ assert.equal(purchase.qty,50);
+ assert.equal(purchase.buyTotal,24104);
+});

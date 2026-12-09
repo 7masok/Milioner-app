@@ -387,3 +387,36 @@ test('receipt undo reads current carrier data, never writes, and rejects stale s
  f.view.fetchedAt=Date.now()-11*60000;
  await assert.rejects(f.ctx.amanPurchaseReceiptUndoStage([row]),/Нет свежего/);
 });
+
+test('purchase card binds to the accepted long track and imports its status and delivery once',async()=>{
+ const f=stagedFixture(),row=f.ctx.state.purchases[0],track='80023594730400010001',short='800235947304';
+ Object.assign(row,{qty:50,buyTotal:24104,delivery:0,amantransTrack:track,amantransSyncedTrack:short,amantransPendingTrack:track,amantransAutoRequestedAt:12});
+ Object.assign(f.view.orders[0],{track:short,status:'NEW',statusLabel:'Новый',totalKzt:0});
+ Object.assign(f.view.orders[1],{track,status:'CHINA',statusLabel:'На складе в Китае',weight:15,totalKzt:24005.7});
+ const fetch=f.ctx.fetch;
+ f.ctx.fetch=(url,options)=>{
+  if(url.endsWith('/purchases/rebind')){
+   const body=JSON.parse(options.body);
+   assert.deepEqual(body,{purchaseKey:'main',orderId:'12',previousOrderId:'11',track,accountId:'7'});
+   f.view.purchaseLinks={main:{id:'12',track,replacesId:'11',manualLinkOnly:true}};
+  }
+  return fetch(url,options);
+ };
+ await f.ctx.openAmanTrans();
+ const before=f.ctx.amanShipmentHtml('main',[row]);
+ assert.match(before,/openAmanRebind\('main'\)/);
+ await f.ctx.openAmanRebind('main');
+ assert.match(f.html,/На складе в Китае · 15 кг/);
+ assert.equal(f.requests.filter(x=>x.options.method==='POST').length,0);
+ await f.ctx.amanRebind({},'main','12');
+ assert.match(f.html,/Отправление привязано/);
+ assert.equal(row.amantransOrderId,'12');
+ assert.equal(row.amantransPendingTrack,undefined);
+ assert.equal(row.amantransAutoRequestedAt,undefined);
+ assert.equal(row.workflowStageId,'delivery_warehouse');
+ assert.equal(row.delivery,24005.7);
+ assert.equal(row.buyTotal,24104);
+ assert.equal(row.qty,50);
+ const saves=f.calls.saved;f.ctx.renderPurchases();assert.equal(f.calls.saved,saves);
+ assert.deepEqual(f.requests.filter(x=>x.options.method==='POST').map(x=>x.url.split('/').at(-1)),['rebind']);
+});
