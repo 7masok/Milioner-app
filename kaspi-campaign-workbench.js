@@ -372,20 +372,21 @@
     .kaw-profit-item>summary span { white-space:nowrap; }
     .kaw-change.up { color:#197345;font-weight:700; }
     .kaw-change.down { color:#ac2934;font-weight:700; }
-    .kaw-profit-grid { padding:0 6px 6px; }
-    .kaw-profit-header { display:none; }
-    .kaw-profit-week { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;padding:7px;margin:4px 0;border-inline-start:3px solid var(--ka-border);font-size:13px; }
-    .kaw-profit-week.up { border-inline-start-color:#279964;background:#2c985914; }
-    .kaw-profit-week.down { border-inline-start-color:#bd454d;background:#bd454d12; }
+    .kaw-profit-scroll { max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin; }
+    .kaw-profit-scroll:focus-visible { outline:2px solid var(--ka-violet);outline-offset:-2px; }
+    .kaw-profit-swipe { padding:0 8px;margin:5px 0;color:var(--ka-muted);font-size:11px; }
+    @media (min-width:850px) { .kaw-profit-swipe { display:none; } }
+    .kaw-profit-grid { padding:0 6px 6px;min-width:790px; }
+    .kaw-profit-header,.kaw-profit-week { display:grid;grid-template-columns:76px minmax(68px,1.2fr) repeat(8,minmax(43px,1fr)) repeat(2,minmax(65px,1.2fr));gap:5px; }
+    .kaw-profit-header { padding:6px 7px 6px 10px;color:var(--ka-muted);font-size:11px; }
+    .kaw-profit-week { --ka-week-bg:#fff;padding:7px;margin:4px 0;border-inline-start:3px solid var(--ka-border);background:var(--ka-week-bg);font-size:12px; }
+    .kaw-profit-week.up { --ka-week-bg:#edf7f0;border-inline-start-color:#279964; }
+    .kaw-profit-week.down { --ka-week-bg:#fbefef;border-inline-start-color:#bd454d; }
+    .kaw-profit-header>:first-child,.kaw-profit-week>:first-child { position:sticky;inset-inline-start:0;z-index:1;background:var(--ka-week-bg,#fff);box-shadow:5px 0 4px -4px #17203340; }
     .kaw-profit-week div { overflow-wrap:anywhere;min-width:0; }
-    .kaw-profit-week div>small:first-child { display:block;color:var(--ka-muted);font-size:10px; }
+    .kaw-profit-week div>small:first-child { display:none; }
     .kaw-profit-provisional { display:block;color:var(--ka-muted);font-size:10px;font-style:normal; }
     .kaw-profit-event { display:block; }
-    @media (orientation:landscape) and (min-width:650px) {
-      .kaw-profit-header,.kaw-profit-week { display:grid;grid-template-columns:minmax(70px,1fr) minmax(65px,1.2fr) repeat(8,minmax(36px,1fr)) repeat(2,minmax(54px,1.15fr));gap:5px;font-size:12px; }
-      .kaw-profit-header { padding:6px 7px;color:var(--ka-muted);font-size:10px; }
-      .kaw-profit-week div>small:first-child { display:none; }
-    }
     .kaw-weekly-table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
     .kaw-weekly-table th,.kaw-weekly-table td { padding:5px 2px; text-align:right; border-bottom:1px solid var(--ka-border); }
     .kaw-weekly-table th:first-child { text-align:left; }
@@ -1119,6 +1120,10 @@
   const profitTableLabels=['Неделя','Прибыль после рекламы','Изменение','Показы рекламы','Рекламные клики','Все переходы','Корзины','Рекл. заказы','Продано, шт.','Расход рекламы','Цена','Ставка'];
   let profitTableFull=false,profitTableMemo=null,profitTableSearch='';
   const profitTableOpened=new Set();
+  const profitTableHorizontal=new Map();
+  function restoreProfitTableScroll(root){
+    root.querySelectorAll('[data-ka-profit-scroll]').forEach(el=>{const before=profitTableHorizontal.get(el.dataset.kaProfitScroll);if(before>0)el.scrollLeft=before;});
+  }
   let autoSettingsOpen=false,autoSettingsReady=false,autoSettingsPending=false,autoSettingsError='',autoAccount='';
   let autoSelected=new Set();
   const autoCampaignKey=key=>/^\d{1,24}:\d{1,24}$/.test(key);
@@ -1301,7 +1306,8 @@
         }).join(''))
         +(()=>{const t=state.settings.kaspiPriceTests?.[id];return t?.automatic&&!t.stoppedAt&&!t.decision&&active(t,at)
           ?'<p class="kaw-note">Тест цены · '+esc(cash(t.before)+' → '+cash(t.after))+' · до '+esc(weekDate.format(testEnd(t)-1))+'</p>':'';})()
-        +'<div class="kaw-profit-grid" role="table" aria-label="Четыре недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></details>';
+        +'<p class="kaw-profit-swipe">Листай вбок, чтобы увидеть все колонки</p><div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
+        +'<div class="kaw-profit-grid" role="table" aria-label="Четыре недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
     return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. «—» означает, что данных нет или они ещё не сверены. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
@@ -1317,6 +1323,7 @@
       if(refresh||data?.from!==weeks[4].from||data?.to!==weeks[0].to)readAnalytics(weeks[4].from,weeks[0].to,{},at);
       const scroll=panel.scrollTop;
       panel.innerHTML=viewControls(false)+profitTableHtml(at);
+      restoreProfitTableScroll(panel);
       panel.scrollTop=scroll;
       return;
     }
@@ -1496,7 +1503,7 @@
           return;
         }
         const trendId=event.target.dataset?.kaProfitItem;
-        if(trendId){if(panel.contains(event.target)){if(event.target.open)profitTableOpened.add(trendId);else profitTableOpened.delete(trendId);}return;}
+        if(trendId){if(panel.contains(event.target)){if(event.target.open){profitTableOpened.add(trendId);restoreProfitTableScroll(event.target);}else profitTableOpened.delete(trendId);}return;}
         const {kaCampaign,kaProduct} = event.target.dataset || {};
         const target = kaCampaign ? expanded : productExpanded, key = kaCampaign || kaProduct;
         if (!key || !panel.contains(event.target)) return;
@@ -1511,6 +1518,7 @@
           body.setAttribute('data-ka-filled','');
         }
       }, true);
+      panel.addEventListener('scroll',event=>{const key=event.target.dataset?.kaProfitScroll;if(key)profitTableHorizontal.set(key,event.target.scrollLeft);},true);
       panel.addEventListener('keydown', event => {
         if(mode==='profit'&&profitTableFull&&event.key==='Escape'){profitTableFull=false;draw(false);return;}
         if (event.key==='Enter' && event.target.matches('[data-ka-link-search]')) event.preventDefault();
@@ -1520,7 +1528,7 @@
           profitTableSearch=event.target.value;
           const stub=document.createElement('div');stub.innerHTML=profitTableHtml(Date.now());
           const rows=panel.querySelector('[data-ka-profit-rows]'),next=stub.querySelector('[data-ka-profit-rows]');
-          if(rows&&next)rows.innerHTML=next.innerHTML;
+          if(rows&&next){rows.innerHTML=next.innerHTML;restoreProfitTableScroll(rows);}
           return;
         }
         if (event.target.matches('[data-ka-link-search]')) {

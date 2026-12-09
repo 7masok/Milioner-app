@@ -666,6 +666,12 @@ test('product table shows four rolling weeks, a previous-week change and unknown
  assert.match(panel.innerHTML,/Таблица · последние 28 дней/);
  assert.match(panel.innerHTML,/<span class="kaw-change up">\+25%<\/span>/);
  assert.equal((panel.innerHTML.match(/class="kaw-profit-week /g)||[]).length,4);
+ assert.match(panel.innerHTML,/<div class="kaw-profit-scroll" tabindex="0" role="region"[^>]*data-ka-profit-scroll="p">/);
+ assert.match(panel.innerHTML,/Листай вбок/);
+ assert.equal((panel.innerHTML.match(/role="columnheader"/g)||[]).length,12);
+ assert.match(source,/\.kaw-profit-scroll \{[^}]*overflow-x:auto/);
+ assert.match(source,/\.kaw-profit-week>:first-child \{[^}]*position:sticky/);
+
  assert.match(panel.innerHTML,/<small>Все переходы<\/small>—/);
  assert.match(panel.innerHTML,/<small>Рекламные клики<\/small>10/);
  assert.match(panel.innerHTML,/23 ₸/);
