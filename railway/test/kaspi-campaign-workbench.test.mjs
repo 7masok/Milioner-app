@@ -10,9 +10,10 @@ const at = Date.parse('2026-11-18T15:00:00+05:00'), day = 86400000;
 class Clock extends Date { static now() { return at; } }
 const product = {id:'p',name:'Брелок',kaspi:'A',cost:120};
 const other = {id:'q',name:'Без рекламы',kaspi:'B',cost:120};
-function mount(batches, tests = {}, orders = [], connection = {}, extra = {}) {
+function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, startView = 'campaigns') {
   const handlers = {};
-  const panel = {innerHTML:'',closest:()=>null,contains:node=>!!node,querySelectorAll:()=>[],
+  let hidden = Boolean(startView);
+  const panel = {innerHTML:'',closest:()=>hidden ? {} : null,contains:node=>!!node,querySelectorAll:()=>[],
     addEventListener(type,handler){handlers[type]=handler},
     input(target){handlers.input({target})},
     change(kaChoice,value){handlers.change({target:{dataset:{kaChoice},value}})},
@@ -35,6 +36,9 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}) {
   };
   vm.runInNewContext(linkSource+source,c);
   c.window.renderKaspiCampaignWorkbench(connection);
+  hidden = false;
+  if (startView) panel.change('view',startView);
+  panel.redraw = () => c.window.renderKaspiCampaignWorkbench(connection);
   return panel;
 }
 
@@ -525,9 +529,22 @@ test('weekly bid suggestion uses the live bid and stops proposing changes after 
   assert.doesNotMatch(panel.innerHTML,/data-ka-product=/);
 });
 
+test('Kaspi opens the wide profit table and still lets users switch to campaigns',()=>{
+  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])],{},[],{},{},null);
+  assert.match(panel.innerHTML, /<select[^>]+data-ka-choice="view"[^>]*><option value="profit" selected>Таблица<\/option>/);
+  assert.match(panel.innerHTML, /Таблица · последние 28 дней/);
+  assert.doesNotMatch(panel.innerHTML, /data-ka-choice="days"/);
+  panel.change('view','campaigns');
+  assert.match(panel.innerHTML, /<option value="campaigns" selected>/);
+  panel.redraw();
+  assert.match(panel.innerHTML, /<option value="campaigns" selected>/);
+  panel.change('view','profit');
+  assert.match(panel.innerHTML, /Таблица · последние 28 дней/);
+});
+
 test('compact Kaspi controls switch sections and dates without recommendation filters without changing ads',()=>{
   const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])]);
-  assert.match(panel.innerHTML, /data-ka-choice="view"[^>]*>.*Кампании.*Без рекламы.*Тесты.*Таблица.*История кампаний/);
+  assert.match(panel.innerHTML, /data-ka-choice="view"[^>]*>.*Таблица.*Кампании.*Без рекламы.*Тесты.*История кампаний/);
   assert.doesNotMatch(panel.innerHTML, /data-ka-choice="filter"|data-ka-filter|Фильтр товаров/);
   assert.match(panel.innerHTML, /aria-label="Поиск товаров Kaspi"/);
   assert.doesNotMatch(panel.innerHTML, /aria-label="Рекомендации"|Причина отсутствия прибыли|Кампании с активностью в последней выгрузке/);

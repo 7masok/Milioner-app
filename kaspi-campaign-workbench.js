@@ -426,7 +426,7 @@
   `;
   document.head.append(css);
 
-  let days = 30, mode = 'campaigns', rendered = false, history = false;
+  let days = 30, mode = 'profit', rendered = false, history = false;
   let sortKey = 'spend', sortDirection = 'desc', weeklyFilter='all';
   let weeklyProduct = null;
   const sortLabels = {spend:'Расход',clicks:'Клики',orders:'Заказы',bid:'Ставка',price:'Цена',profit:'Прибыль'};
@@ -773,7 +773,7 @@
     return '<button type="button" data-ka-'+attr+'="'+id+'" aria-pressed="'+(chosen === id)+'">'+label+'</button>';
   }
 
-  const views = {campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', profit:'Таблица', history:'История кампаний'};
+  const views = {profit:'Таблица', campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', history:'История кампаний'};
   function choice(kind, label, options, selected) {
     return '<select class="kaw-choice" data-ka-choice="'+kind+'" aria-label="'+label+'">'
       +Object.entries(options).map(([key,text])=>'<option value="'+key+'"'+(key===String(selected)?' selected':'')+'>'+esc(text)+'</option>').join('')
