@@ -22,7 +22,7 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, st
     submit(form,submitter){return handlers.submit({preventDefault(){},target:form,submitter})},
     expand(dataset) {
       const body = {innerHTML:'',hasAttribute:()=>false,setAttribute(){}};
-      handlers.toggle({target:{open:true,dataset,querySelector:()=>body}});
+      handlers.toggle({target:{open:true,dataset,querySelector:()=>body,querySelectorAll:()=>[]}});
       return body.innerHTML;
     },
   });
@@ -532,34 +532,34 @@ test('weekly bid suggestion uses the live bid and stops proposing changes after 
 test('Kaspi opens the wide profit table and still lets users switch to campaigns',()=>{
   const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])],{},[],{},{},null);
   assert.match(panel.innerHTML, /<select[^>]+data-ka-choice="view"[^>]*><option value="profit" selected>Таблица<\/option>/);
-  assert.match(panel.innerHTML, /Таблица · последние 28 дней/);
+  assert.match(panel.innerHTML, /Таблица · текущая и 4 прошлые недели/);
   assert.doesNotMatch(panel.innerHTML, /data-ka-choice="days"/);
   panel.change('view','campaigns');
   assert.match(panel.innerHTML, /<option value="campaigns" selected>/);
   panel.redraw();
   assert.match(panel.innerHTML, /<option value="campaigns" selected>/);
   panel.change('view','profit');
-  assert.match(panel.innerHTML, /Таблица · последние 28 дней/);
+  assert.match(panel.innerHTML, /Таблица · текущая и 4 прошлые недели/);
 });
 
-test('Kaspi fits the whole tab to narrow widths and keeps a larger option',()=>{
- const outer={clientWidth:390},vars=new Map();
- let fitted=false,onResize;
- const canvas={classList:{toggle(key,value){assert.equal(key,'kaw-fit-tab');fitted=value;}},
-  style:{setProperty:(k,v)=>vars.set(k,v),removeProperty:k=>vars.delete(k)}};
+test('Kaspi fits at narrow widths in both regular and full-screen mode',()=>{
+ let fitted=false,onResize,full=false;
+ const outer={clientWidth:390,classList:{toggle(key,value){assert.equal(key,'kaw-profit-full');full=value;}}};
+ const canvas={classList:{toggle(key,value){assert.equal(key,'kaw-fit-tab');fitted=value;}}};
  const node={innerHTML:'',closest:()=>null,contains:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
  const panel=mount([],{},[],{},{
    document:{head:{append(){}},createElement:()=>({}),getElementById:id=>({kaspiCampaignWorkbench:node,adsKaspiPanel:outer,kaspiAdsCanvas:canvas})[id]},
    ResizeObserver:class{constructor(cb){onResize=cb;}observe(target){assert.equal(target,outer);}},
  },null,node);
  assert.equal(fitted,true);
- assert.equal(Number(vars.get('--ka-tab-scale')),390/820);
+ assert.equal(full,false);
  outer.clientWidth=340;onResize();
- assert.equal(Number(vars.get('--ka-tab-scale')),340/820);
+ assert.equal(fitted,true);
  panel.click({kaProfitFull:'1'});
- assert.equal(fitted,false);
- assert.equal(vars.has('--ka-tab-scale'),false);
+ assert.equal(full,true);
+ assert.equal(fitted,true);
  panel.click({kaProfitFull:'1'});
+ assert.equal(full,false);
  assert.equal(fitted,true);
  panel.change('view','campaigns');
  assert.equal(fitted,false);
@@ -699,7 +699,7 @@ test('Kaspi flags zero free stock beside the product name and keeps positive and
  }
 });
 
-test('product table shows four rolling weeks, a previous-week change and unknown traffic without inventing zero',async()=>{
+test('product table shows the current week and four full weeks, a matched-days change and unknown traffic without inventing zero',async()=>{
  const confirmedDays=Array.from({length:35},(_,i)=>new Date(at-(i+1)*day).toISOString().slice(0,10));
  const batchInput=batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:10,views:500,carts:3,orders:0,bid:23}]);
  const panel=mount([batchInput],{},[],{confirmedDays}, {
@@ -707,11 +707,12 @@ test('product table shows four rolling weeks, a previous-week change and unknown
  });
  panel.change('view','profit');
  await new Promise(setImmediate);
- assert.match(panel.innerHTML,/Таблица · последние 28 дней/);
+ assert.match(panel.innerHTML,/Таблица · текущая и 4 прошлые недели/);
  assert.match(panel.innerHTML,/<span class="kaw-change up">\+25%<\/span>/);
- assert.equal((panel.innerHTML.match(/class="kaw-profit-week /g)||[]).length,4);
+ assert.equal((panel.innerHTML.match(/class="kaw-profit-week /g)||[]).length,5);
+ assert.match(panel.innerHTML,/<span class="kaw-week-now">Текущая<\/span>16–17 нояб\./);
  assert.match(panel.innerHTML,/<div class="kaw-profit-scroll" tabindex="0" role="region"[^>]*data-ka-profit-scroll="p">/);
- assert.match(panel.innerHTML,/Листай вбок/);
+ assert.doesNotMatch(panel.innerHTML,/Листай вбок/);
  assert.equal((panel.innerHTML.match(/role="columnheader"/g)||[]).length,12);
  assert.match(source,/\.kaw-profit-scroll \{[^}]*overflow-x:auto/);
  assert.match(source,/\.kaw-profit-week>:first-child \{[^}]*position:sticky/);
@@ -722,6 +723,27 @@ test('product table shows four rolling weeks, a previous-week change and unknown
  assert.match(panel.innerHTML,/<small>Корзины<\/small>3 <small[^>]+>\(30%\)/);
  assert.match(panel.innerHTML,/<small>Рекл\. заказы<\/small>0 <small[^>]+>\(0%\)/);
  assert.match(panel.innerHTML,/<button[^>]+data-ka-profit-full/);
+});
+
+test('preliminary profit change stays visible and live bids do not rewrite historical weeks',async()=>{
+ const calls=[];
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])],{},[],{accountId:'42'},{
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:[{productId:'p',profit:to==='2026-11-17'?8721.62:5256.44}],incomplete:false})},
+  adsApi:async(url,options)=>{
+    calls.push({url,options});
+    const query=new URL(url,'https://warehouse.example').searchParams;
+    return {accountId:'42',campaignId:'19',from:query.get('from'),to:query.get('to'),products:[{sku:'A',bid:23}]};
+  },
+ },null);
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/class="kaw-change up">≈ \+65,9%/);
+ assert.equal(calls.length,0);
+ panel.expand({kaProfitItem:'p'});
+ await new Promise(setImmediate);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].options,undefined);
+ assert.match(panel.innerHTML,/<small>Ставка<\/small>23 ₸<small[^>]+>сейчас/);
+ assert.equal((panel.innerHTML.match(/<small>Ставка<\/small>—/g)||[]).length,4);
 });
 
 test('profit table does not show a percentage across a zero or negative baseline',async()=>{
