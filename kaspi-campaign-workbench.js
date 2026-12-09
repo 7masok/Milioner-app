@@ -356,6 +356,36 @@
     .kaw-week-card h4 { margin:0 0 4px; font-size:13px; }
     .kaw-week-card .kaw-note { overflow-wrap:anywhere; }
     .kaw-weekly-body { padding:0 10px 10px; }
+    .kaw-profit-full { position:fixed!important;inset:0;z-index:1500;overflow:auto;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));background:var(--ka-bg,#fff); }
+    .kaw-profit-item { border:1px solid var(--ka-border);border-radius:12px;margin:8px 0;overflow:hidden; }
+    .kaw-profit-item>summary { display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:11px 8px;cursor:pointer;font-size:13px; }
+    .kaw-profit-summary-head { display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;padding:2px 8px;color:var(--ka-muted);font-size:10px; }
+    .kaw-auto-settings { margin:8px 0;padding:9px;border:1px solid var(--ka-border);border-radius:9px; }
+    .kaw-auto-settings summary { font-weight:650;font-size:13px; }
+    .kaw-auto-campaign { display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--ka-border);padding:5px 0; }
+    .kaw-auto-campaign button { min-height:36px;border-radius:8px;border:1px solid var(--ka-border);background:white; }
+    .kaw-auto-campaign button[aria-pressed="true"] { background:#e5f6eb;color:#196c40;border-color:#acd9b9; }
+    .kaw-profit-control { display:flex;gap:8px;align-items:center;margin:8px 0; }
+    .kaw-profit-control button { flex:none;min-height:38px;padding:4px 10px;border:1px solid var(--ka-border);border-radius:9px;background:#fff;color:var(--ka-ink);font:inherit;font-size:12px; }
+    .kaw-profit-control input { flex:1;min-width:0;box-sizing:border-box; }
+    .kaw-profit-item>summary b { overflow-wrap:anywhere; }
+    .kaw-profit-item>summary span { white-space:nowrap; }
+    .kaw-change.up { color:#197345;font-weight:700; }
+    .kaw-change.down { color:#ac2934;font-weight:700; }
+    .kaw-profit-grid { padding:0 6px 6px; }
+    .kaw-profit-header { display:none; }
+    .kaw-profit-week { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;padding:7px;margin:4px 0;border-inline-start:3px solid var(--ka-border);font-size:13px; }
+    .kaw-profit-week.up { border-inline-start-color:#279964;background:#2c985914; }
+    .kaw-profit-week.down { border-inline-start-color:#bd454d;background:#bd454d12; }
+    .kaw-profit-week div { overflow-wrap:anywhere;min-width:0; }
+    .kaw-profit-week div>small:first-child { display:block;color:var(--ka-muted);font-size:10px; }
+    .kaw-profit-provisional { display:block;color:var(--ka-muted);font-size:10px;font-style:normal; }
+    .kaw-profit-event { display:block; }
+    @media (orientation:landscape) and (min-width:650px) {
+      .kaw-profit-header,.kaw-profit-week { display:grid;grid-template-columns:minmax(70px,1fr) minmax(65px,1.2fr) repeat(8,minmax(36px,1fr)) repeat(2,minmax(54px,1.15fr));gap:5px;font-size:12px; }
+      .kaw-profit-header { padding:6px 7px;color:var(--ka-muted);font-size:10px; }
+      .kaw-profit-week div>small:first-child { display:none; }
+    }
     .kaw-weekly-table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
     .kaw-weekly-table th,.kaw-weekly-table td { padding:5px 2px; text-align:right; border-bottom:1px solid var(--ka-border); }
     .kaw-weekly-table th:first-child { text-align:left; }
@@ -742,14 +772,14 @@
     return '<button type="button" data-ka-'+attr+'="'+id+'" aria-pressed="'+(chosen === id)+'">'+label+'</button>';
   }
 
-  const views = {campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', weekly:'Отчёт недели', history:'История кампаний'};
+  const views = {campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', profit:'Таблица', history:'История кампаний'};
   function choice(kind, label, options, selected) {
     return '<select class="kaw-choice" data-ka-choice="'+kind+'" aria-label="'+label+'">'
       +Object.entries(options).map(([key,text])=>'<option value="'+key+'"'+(key===String(selected)?' selected':'')+'>'+esc(text)+'</option>').join('')
       +'</select>';
   }
   function viewControls(showPeriod) {
-    return '<div class="kaw-controls">'+choice('view','Раздел рекламы Kaspi',views,history?'history':mode)
+    return '<div class="kaw-controls">'+choice('view','Раздел рекламы Kaspi',weeklyProduct?{...views,weekly:'История товара'}:views,history?'history':mode)
       +(showPeriod?choice('days','Период',{7:'7 дней',14:'14 дней',30:'30 дней'},days):'')+'</div>';
   }
   function selectView(next) {
@@ -1086,9 +1116,210 @@
     }).join('');
   }
 
+  const profitTableLabels=['Неделя','Прибыль после рекламы','Изменение','Показы рекламы','Рекламные клики','Все переходы','Корзины','Рекл. заказы','Продано, шт.','Расход рекламы','Цена','Ставка'];
+  let profitTableFull=false,profitTableMemo=null,profitTableSearch='';
+  const profitTableOpened=new Set();
+  let autoSettingsOpen=false,autoSettingsReady=false,autoSettingsPending=false,autoSettingsError='',autoAccount='';
+  let autoSelected=new Set();
+  const autoCampaignKey=key=>/^\d{1,24}:\d{1,24}$/.test(key);
+  function autoSettingsHtml(at){
+    const candidates=reportFor(iso(at-35*DAY),iso(at-DAY)).rows.filter(c=>!c.manual&&autoCampaignKey(c.key)
+      &&(!autoAccount||c.key.startsWith(autoAccount+':')));
+    const campaigns=new Map(candidates.map(c=>[c.key,c.name]));
+    for(const key of autoSelected)if(!campaigns.has(key))campaigns.set(key,'Кампания '+key.split(':')[1]);
+    const content=autoSettingsReady?[...campaigns].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([key,name])=>{
+      const enabled=autoSelected.has(key);
+      return '<div class="kaw-auto-campaign"><span>'+esc(name)+'</span><button type="button" data-ka-auto-key="'+esc(key)+'" aria-label="'
+        +esc((enabled?'Выключить: ':'Включить: ')+name)+'" aria-pressed="'+enabled+'"'+(autoSettingsPending?' disabled':'')+'>'
+        +(enabled?'Включена':'Включить')+'</button></div>';
+    }).join(''):'';
+    return '<details class="kaw-auto-settings" data-ka-auto-settings'+(autoSettingsOpen?' open':'')+'><summary>Кампании для тестов · '
+      +(autoSettingsReady?'включено '+autoSelected.size:'выбрать')+'</summary><p class="kaw-note">Автоматика работает только в отмеченных кампаниях. '
+      +'Проверка ставок раз в неделю. Новый тест цены — не больше одного в день на 14 дней. Бюджет не меняется.</p>'
+      +(autoSettingsError?'<div class="kaw-note" role="alert">'+esc(autoSettingsError)+'</div>':'')
+      +(!autoSettingsReady&&!autoSettingsError?'<div class="kaw-note">Загружаю настройки…</div>':'')
+      +(autoSettingsReady&&!campaigns.size?'<div class="kaw-note">Нет загруженных кампаний Kaspi.</div>':'')
+      +content+'</details>';
+  }
+  async function loadAutoSettings(){
+    if(autoSettingsPending)return;
+    autoSettingsPending=true;autoSettingsError='';
+    try{
+      const answer=await adsApi('/api/kaspi-automation-settings',{cache:'no-store'});
+      autoSelected=new Set((answer.selected||[]).filter(autoCampaignKey));autoSettingsReady=true;
+    }catch(error){autoSettingsError=error.message||'Не удалось загрузить настройки.';}
+    finally{autoSettingsPending=false;if(mode==='profit')draw(false);}
+  }
+  async function toggleAutoCampaign(key,button){
+    if(!autoCampaignKey(key)||!autoSettingsReady||autoSettingsPending||!requireWarehouseEditReady())return;
+    const enabled=!autoSelected.has(key);
+    autoSettingsPending=true;autoSettingsError='';button.disabled=true;
+    try{
+      const answer=await adsApi('/api/kaspi-automation-settings',{method:'PUT',body:JSON.stringify({key,enabled})});
+      autoSelected=new Set((answer.selected||[]).filter(autoCampaignKey));
+    }catch(error){autoSettingsError=error.message||'Не удалось сохранить выбор.';}
+    finally{autoSettingsPending=false;if(mode==='profit')draw(false);}
+  }
+
+  const weekChange=(current,previous)=>{
+    if(current==null||previous==null)return null;
+    const difference=Math.round((current-previous)*100)/100;
+    return {difference,label:previous>0&&current>=0?(difference>0?'+':'')+compactFormat.format(100*difference/previous)+'%':(difference>0?'+':'')+cash(difference)};
+  };
+  function profitTablePeriods(at){
+    const end=dayStart(iso(at));
+    return Array.from({length:5},(_,i)=>({from:iso(end-(i+1)*7*DAY),to:iso(end-(i*7+1)*DAY)}));
+  }
+  function profitTableModel(periods,snapshot){
+    const reports=Object.values(state.settings.kaspiWeeklyReports||{});
+    const priceChanges=reports.flatMap(week=>week.weekPriceChanges||[]);
+    const priceTestsByStart=new Map();
+    for(const test of [...reports.flatMap(w=>[w.priceTest,...(w.priceTests||[])]),...Object.values(state.settings.kaspiPriceTests||{})]){
+      if(!test?.automatic||!test?.productId||!(test.startedAt>0))continue;
+      priceTestsByStart.set(String(test.productId)+':'+test.startedAt,test);
+    }
+    for(const test of priceTestsByStart.values()){
+      if(number(test.after)!=null)priceChanges.push({productId:test.productId,at:test.startedAt,before:test.before,price:test.after});
+      if(test.decision?.applied&&test.decision.at>0&&number(test.decision.winner)!=null&&test.decision.winner!==test.after)
+        priceChanges.push({productId:test.productId,at:test.decision.at,before:test.after,price:test.decision.winner});
+    }
+    const skuIds=new Map();
+    for(const item of state.products||[])for(const sku of kaspiSkus(item).filter(Boolean).map(String)){
+      skuIds.set(sku,skuIds.has(sku)&&skuIds.get(sku)!==String(item.id)?null:String(item.id));
+    }
+    const recorded=new Map();
+    const record=(id,change)=>{
+      if(!id)return;
+      const list=recorded.get(String(id))||[];
+      if(!list.some(x=>x.at===change.at&&x.bid===change.bid&&x.campaignId===change.campaignId))list.push(change);
+      recorded.set(String(id),list);
+    };
+    for(const change of [...reports.flatMap(w=>w.weekBidChanges||[]),...bidChanges])record(change.productId||skuIds.get(String(change.sku)),change);
+    const priceById=new Map();
+    for(const change of priceChanges){
+      const id=String(change.productId),items=priceById.get(id)||[];
+      if(!items.some(x=>x.at===change.at&&x.price===change.price))items.push(change);
+      priceById.set(id,items);
+    }
+    function weekValues(period){
+      const {from,to}=period,start=dayStart(from),end=dayStart(to)+DAY;
+      const coverage=Array.from({length:7},(_,j)=>iso(start+j*DAY)).every(d=>confirmedAdDays.has(d));
+      const orderModel=snapshot&&window.kaspiAdOrderModel?.(snapshot,period);
+      const orders=new Map((orderModel?.products||[]).filter(row=>row.productId).map(row=>[String(row.productId),row]));
+      const ads=new Map();
+      for(const campaign of reportFor(from,to).rows)for(const row of campaign.products.values()){
+        if(!row.productId||!row.lines.length)continue;
+        const id=String(row.productId),lines=ads.get(id)||[];
+        lines.push(...row.lines);ads.set(id,lines);
+      }
+      const output=new Map();
+      for(const id of new Set([...orders.keys(),...ads.keys()])){
+        const item=orders.get(id),lines=ads.get(id)||[];
+        const complete=coverage&&orderModel&&!orderModel.incomplete&&!item?.unknownCost;
+        const measured=k=>coverage&&lines.length?sum(lines,k):null;
+        const languageChanges=(changes,field)=>changes.filter(x=>x.at>=start&&x.at<end&&number(x[field])!=null)
+          .sort((a,b)=>a.at-b.at);
+        const prices=languageChanges(priceById.get(id)||[],'price');
+        const rates=languageChanges(recorded.get(id)||[],'bid');
+        const bids=[...new Set(lines.map(line=>number(line.bid)).filter(v=>v!=null&&v>=3))];
+        const earlierPrice=(priceById.get(id)||[]).filter(x=>x.at<start).sort((a,b)=>b.at-a.at)[0];
+        const priceSnapshot=reports.filter(w=>w.pricesCapturedAt>0&&w.pricesCapturedAt<end&&number(w.prices?.[id])!=null)
+          .sort((a,b)=>b.pricesCapturedAt-a.pricesCapturedAt)[0];
+        output.set(id,{name:item?.name||prod(id)?.name||id,profit:item&&!item.unknownCost?number(item.profit):null,
+          views:measured('views'),clicks:measured('clicks'),carts:measured('carts'),adOrders:measured('orders'),
+          qty:orderModel&&!orderModel.historyIncomplete&&item?number(item.qty):null,
+          spend:coverage&&item?number(item.ads):null,
+          prices,rates,bids,price:number(earlierPrice?.price??priceSnapshot?.prices?.[id]),
+          preliminary:!complete});
+      }
+      return output;
+    }
+    return periods.map(weekValues);
+  }
+  function profitTableHtml(at){
+    const periods=profitTablePeriods(at),from=periods[4].from,to=periods[0].to;
+    const snapshot=data?.from===from&&data?.to===to?data.orders:null;
+    const refs=[from,to,snapshot,state.kaspiAdExpenses,state.products,state.settings.kaspiWeeklyReports,state.settings.kaspiPriceTests,confirmedAdDays,bidChanges];
+    if(!profitTableMemo||refs.some((x,i)=>x!==profitTableMemo.refs[i]))profitTableMemo={refs,weeks:profitTableModel(periods,snapshot)};
+    const weeks=profitTableMemo.weeks;
+    const heading='<div class="kaw-overview"><b>Таблица · последние 28 дней</b><span>'+esc(weekDate.formatRange(dayStart(periods[3].from),dayStart(to)))+'</span></div>';
+    const control='<div class="kaw-profit-control">'+button('profit-full','1',profitTableFull?'Свернуть экран':'На весь экран','')
+      +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>';
+    const settings=autoSettingsHtml(at);
+    if(!snapshot&&pending)return heading+control+settings+'<div class="kaw-note">Загружаю четыре недели…</div>';
+    const needle=profitTableSearch.trim().toLocaleLowerCase('ru');
+    const ids=[...new Set(weeks.slice(0,4).flatMap(week=>[...week.keys()]))];
+    const itemName=id=>prod(id)?.name||weeks.find(w=>w.has(id))?.get(id)?.name||id;
+    const latestWeekly=Object.values(state.settings.kaspiWeeklyReports||{}).filter(x=>x?.week>0&&x.from>=periods[3].from&&x.to<=to)
+      .sort((a,b)=>b.week-a.week)[0];
+    const decisions=new Map();
+    for(const plan of latestWeekly?.plans||[]){
+      if(!plan?.productId||typeof plan.reason!=='string')continue;
+      const key=String(plan.productId),pending=decisions.get(key)||[];
+      pending.push(plan);decisions.set(key,pending);
+    }
+    const rows=ids.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle))
+      .sort((a,b)=>(weeks[0].get(b)?.profit??-Infinity)-(weeks[0].get(a)?.profit??-Infinity)||itemName(a).localeCompare(itemName(b),'ru'));
+    const dated=(changes,field,fallback)=>{
+      if(!changes?.length)return esc(fallback);
+      return changes.map(x=>'<span class="kaw-profit-event">'+esc((number(x.before)!=null?cash(x.before)+' → ':'')+cash(x[field])+' · '+weekDate.format(x.at))+'</span>').join('');
+    };
+    const ratio=(current,prior)=>{
+      if(current==null)return '—';
+      const change=weekChange(current,prior);
+      return esc(value(current))+(change&&prior>0?' <small>'+esc(change.label)+'</small>':'');
+    };
+    const conversion=(count,clicks)=>{
+      if(count==null)return '—';
+      const percent=clicks>0?compactFormat.format(100*count/clicks)+'%':'—';
+      return esc(value(count))+' <small title="Доля от рекламных кликов">('+esc(percent)+')</small>';
+    };
+    const table=rows.map(id=>{
+      const current=weeks[0].get(id),base=weeks[1].get(id);
+      const delta=current?.preliminary||base?.preliminary?null:weekChange(current?.profit,base?.profit);
+      const tone=change=>change?.difference>0?'up':change?.difference<0?'down':'flat';
+      const bids=current?.rates?.length?cash(current.rates.at(-1).bid):current?.bids?.map(cash).join(' / ')||'—';
+      const details=periods.slice(0,4).map((period,i)=>{
+        const row=weeks[i].get(id),prior=weeks[i+1].get(id),diff=row?.preliminary||prior?.preliminary?null:weekChange(row?.profit,prior?.profit);
+        const cells=[
+          esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))),
+          row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
+          esc(diff?.label||'—'),esc(value(row?.views)),ratio(row?.clicks,prior?.clicks),'—',
+          conversion(row?.carts,row?.clicks),conversion(row?.adOrders,row?.clicks),esc(value(row?.qty)),esc(cash(row?.spend)),
+          dated(row?.prices,'price',cash(row?.price)),
+          dated(row?.rates,'bid',row?.bids?.map(cash).join(' / ')||'—')
+        ];
+        return '<div class="kaw-profit-week '+tone(diff)+'" role="row">'+cells.map((v,k)=>'<div role="cell"><small>'+profitTableLabels[k]+'</small>'+v+'</div>').join('')+'</div>';
+      }).join('');
+      return '<details class="kaw-profit-item" data-ka-profit-item="'+esc(id)+'"'+(profitTableOpened.has(id)?' open':'')+'><summary>'
+        +'<b>'+esc(itemName(id))+'</b><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
+        +'<span class="kaw-change '+tone(delta)+'">'+esc(delta?.label||'—')+'</span><span>'+esc(bids)+'</span></summary>'
+        +((decisions.get(id)||[]).map(plan=>{
+          const known=number(plan.profitBefore)!=null&&number(plan.profitAfter)!=null&&number(plan.delta)!=null;
+          return '<p class="kaw-note'+(plan.red?' kaw-negative':'')+'"><b>Решение по ставке:</b> '+esc(plan.reason)
+            +(known?' · '+esc(cash(plan.profitBefore)+' → '+cash(plan.profitAfter)+' с учётом сопутствующих заказов'):'')+'</p>';
+        }).join(''))
+        +(()=>{const t=state.settings.kaspiPriceTests?.[id];return t?.automatic&&!t.stoppedAt&&!t.decision&&active(t,at)
+          ?'<p class="kaw-note">Тест цены · '+esc(cash(t.before)+' → '+cash(t.after))+' · до '+esc(weekDate.format(testEnd(t)-1))+'</p>':'';})()
+        +'<div class="kaw-profit-grid" role="table" aria-label="Четыре недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></details>';
+    }).join('');
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. «—» означает, что данных нет или они ещё не сверены. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+      +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
+      +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
+  }
+
   function draw(refresh = true) {
     const panel = root();
     if (!panel || panel.closest('[hidden]')) return;
+    panel.classList?.toggle('kaw-profit-full',mode==='profit'&&profitTableFull);
+    if(mode==='profit'){
+      const at=Date.now(),weeks=profitTablePeriods(at);
+      if(refresh||data?.from!==weeks[4].from||data?.to!==weeks[0].to)readAnalytics(weeks[4].from,weeks[0].to,{},at);
+      const scroll=panel.scrollTop;
+      panel.innerHTML=viewControls(false)+profitTableHtml(at);
+      panel.scrollTop=scroll;
+      return;
+    }
     if(mode==='weekly'){
       panel.innerHTML=viewControls(false)+(weeklyProduct?weeklyProductHtml(weeklyProduct):weeklyReportHtml());
       return;
@@ -1247,6 +1478,7 @@
   function mount(connection) {
     const panel = root();
     if (!panel) return;
+    if(connection&&Object.hasOwn(connection,'accountId'))autoAccount=String(connection.accountId||'');
     if (connection?.confirmedDays) confirmedAdDays = new Set(connection.confirmedDays);
     if (Array.isArray(connection?.bidChanges)) bidChanges = connection.bidChanges;
     const draft=state.settings.kaspiWeeklyPriceDraft, draftItem=draft && prod(draft.productId);
@@ -1257,6 +1489,14 @@
     if (!rendered) {
       rendered = true;
       panel.addEventListener('toggle', event => {
+        if(event.target.dataset?.kaAutoSettings!==undefined&&panel.contains(event.target)){
+          const changed=autoSettingsOpen!==event.target.open;
+          autoSettingsOpen=event.target.open;
+          if(changed&&autoSettingsOpen)void loadAutoSettings();
+          return;
+        }
+        const trendId=event.target.dataset?.kaProfitItem;
+        if(trendId){if(panel.contains(event.target)){if(event.target.open)profitTableOpened.add(trendId);else profitTableOpened.delete(trendId);}return;}
         const {kaCampaign,kaProduct} = event.target.dataset || {};
         const target = kaCampaign ? expanded : productExpanded, key = kaCampaign || kaProduct;
         if (!key || !panel.contains(event.target)) return;
@@ -1272,9 +1512,17 @@
         }
       }, true);
       panel.addEventListener('keydown', event => {
+        if(mode==='profit'&&profitTableFull&&event.key==='Escape'){profitTableFull=false;draw(false);return;}
         if (event.key==='Enter' && event.target.matches('[data-ka-link-search]')) event.preventDefault();
       });
       panel.addEventListener('input', event => {
+        if(event.target.matches('[data-ka-profit-search]')){
+          profitTableSearch=event.target.value;
+          const stub=document.createElement('div');stub.innerHTML=profitTableHtml(Date.now());
+          const rows=panel.querySelector('[data-ka-profit-rows]'),next=stub.querySelector('[data-ka-profit-rows]');
+          if(rows&&next)rows.innerHTML=next.innerHTML;
+          return;
+        }
         if (event.target.matches('[data-ka-link-search]')) {
           const form=event.target.form;
           form.elements.product.value='';
@@ -1300,6 +1548,9 @@
         const b = event.target.closest('button');
         if (!b) return;
         const k = b.dataset;
+        if(k.kaProfitFull){profitTableFull=!profitTableFull;draw(false);return;}
+        if(k.kaAutoKey){void toggleAutoCampaign(k.kaAutoKey,b);return;}
+
         if (k.kaWeeklyProduct) {
           event.preventDefault();
           loadWeeklyProduct(k.kaWeeklyProduct,k.kaWeeklyName);
@@ -1350,7 +1601,7 @@
         }
         let refresh = false;
         if (k.kaDays) { days = Number(k.kaDays); refresh = true; }
-        else if (k.kaMode && Object.hasOwn(views,k.kaMode)) refresh=selectView(k.kaMode);
+        else if (k.kaMode && (k.kaMode==='weekly'||Object.hasOwn(views,k.kaMode))) refresh=selectView(k.kaMode);
         else if (k.kaHistory) refresh=selectView('history');
         else if (k.kaWeeklyFilter) weeklyFilter=k.kaWeeklyFilter;
         else if (k.kaOpenTest) forms.has(k.kaOpenTest) ? forms.delete(k.kaOpenTest) : forms.add(k.kaOpenTest);

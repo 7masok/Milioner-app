@@ -1,6 +1,7 @@
 // The server uses the shipped calculation functions, without running UI startup,
 // timers, renderers or browser initialization. Marketplace I/O is GET-only and
 // supplied by the worker from a PostgreSQL read snapshot.
+import {allocateAssisted} from './kaspi-automation-policy.js';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {parse} from 'acorn';
@@ -68,6 +69,17 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    const orders=await readApi('/api/orders?market=Kaspi&history=1&adOrderCoverage=1&limit=15000&after='+start+'&before='+(ctx.dayStart(to)+86400000));
    if(test){
     ctx.data={orders};
+    if(Number.isFinite(test.exposureStartAt)&&Number.isFinite(test.baselineStartAt)){
+     const compare=start=>{
+      const result=ctx.kaspiAdOrderModel(orders,{from:ctx.iso(start),to:ctx.iso(start+(test.days-1)*86400000)});
+      if(result.incomplete)return null;
+      const row=result.products.find(row=>String(row.productId)===String(test.productId));
+      if(row?.unknownCost)return null;
+      return {profit:row?.profit??0,orders:row?.orderCount??0};
+     };
+     const before=compare(test.baselineStartAt),after=compare(test.exposureStartAt);
+     return before&&after?{before:before.profit,after:after.profit,beforeOrders:before.orders,afterOrders:after.orders,basis:'orders'}:null;
+    }
     return ctx.testProfit(test,now);
    }
    const model=ctx.kaspiAdOrderModel(orders,range);
@@ -98,6 +110,12 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     const bids=[...new Set(lines.map(line=>ctx.number(line.bid)).filter(bid=>bid>=3))].sort((a,b)=>a-b);
     Object.assign(products.get(productId),funnel(lines),bids.length?{bids}:{});
    }
+   const {adjustment,unknown}=allocateAssisted(campaigns,model.byCode);
+   for(const [id,row] of products){
+    const adjustmentValue=adjustment.get(id)||0;
+    row.assistedProfitAdjustment=adjustmentValue;
+    row.automationProfit=totals.incomplete||unknown.has(id)||!Number.isFinite(row.profit)?null:row.profit+adjustmentValue;
+   }
    const weeklyTotals={
     basis:'orders',orderCount:model.orderCount,qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.spend,
     profit:model.profit,...funnel(adLines),products:[...products.values()]
@@ -126,7 +144,8 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
      const rates=metrics.feeRate!=null?metrics:ctx.productTotal(row.productId,recentTotals);
      const decisionMetrics=metrics.totalProfit<0&&!metrics.totalPreliminary
       ? {...metrics,profit:Math.min(metrics.profit??0,metrics.totalProfit)} : metrics;
-     return {...metrics,cost,...ctx.testPriceTerms(cost,rates.feeRate==null?null:rates),
+     return {...metrics,cost,automationFeeRate:rates.feeRate,automationAdUnit:rates.adUnit,
+      automationSpend:Number.isFinite(metrics.ads)?metrics.ads:row.spend,...ctx.testPriceTerms(cost,rates.feeRate==null?null:rates),
       bidProposal:ctx.weeklyBid({...decisionMetrics,productId:row.productId,weekStart:ctx.dayStart(to)+86400000},history)};
     }};
   },

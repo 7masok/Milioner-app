@@ -527,7 +527,7 @@ test('weekly bid suggestion uses the live bid and stops proposing changes after 
 
 test('compact Kaspi controls switch sections and dates without recommendation filters without changing ads',()=>{
   const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])]);
-  assert.match(panel.innerHTML, /data-ka-choice="view"[^>]*>.*Кампании.*Без рекламы.*Тесты.*Отчёт недели.*История кампаний/);
+  assert.match(panel.innerHTML, /data-ka-choice="view"[^>]*>.*Кампании.*Без рекламы.*Тесты.*Таблица.*История кампаний/);
   assert.doesNotMatch(panel.innerHTML, /data-ka-choice="filter"|data-ka-filter|Фильтр товаров/);
   assert.match(panel.innerHTML, /aria-label="Поиск товаров Kaspi"/);
   assert.doesNotMatch(panel.innerHTML, /aria-label="Рекомендации"|Причина отсутствия прибыли|Кампании с активностью в последней выгрузке/);
@@ -536,8 +536,9 @@ test('compact Kaspi controls switch sections and dates without recommendation fi
   panel.change('view','tests');
   assert.match(panel.innerHTML, /<option value="tests" selected>/);
   assert.doesNotMatch(panel.innerHTML, /data-ka-choice="days"|data-ka-choice="filter"/);
-  panel.change('view','weekly');
-  assert.match(panel.innerHTML, /<option value="weekly" selected>/);
+  assert.doesNotMatch(panel.innerHTML, /<option value="weekly"/);
+  panel.change('view','profit');
+  assert.match(panel.innerHTML, /<option value="profit" selected>/);
   panel.change('view','history');
   assert.match(panel.innerHTML, /<option value="history" selected>/);
   assert.match(panel.innerHTML, /<option value="7" selected>/);
@@ -556,7 +557,7 @@ test('weekly report shows measured results and distinguishes confirmed and skipp
     observed:[{productId:'p',before:null,bid:14}]
   }}}}
  });
- assert.match(panel.innerHTML,/Отчёт недели/);
+ assert.doesNotMatch(panel.innerHTML,/<option value="weekly"/);
  panel.click({kaMode:'weekly'});
  assert.match(panel.innerHTML,/23–29\s*нояб\.\s*2026/);
  assert.match(panel.innerHTML,/Все заказы<\/th><td>3<\/td><td>5/);
@@ -652,4 +653,54 @@ test('Kaspi flags zero free stock beside the product name and keeps positive and
    const body=panel.expand({kaCampaign:'42:1'});
    assert.equal((body.match(/>Нет в наличии</g)||[]).length,stock===0?1:0);
  }
+});
+
+test('product table shows four rolling weeks, a previous-week change and unknown traffic without inventing zero',async()=>{
+ const confirmedDays=Array.from({length:35},(_,i)=>new Date(at-(i+1)*day).toISOString().slice(0,10));
+ const batchInput=batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:10,views:500,carts:3,orders:0,bid:23}]);
+ const panel=mount([batchInput],{},[],{confirmedDays}, {
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:[{productId:'p',qty:2,ads:40,profit:to==='2026-11-17'?1500:to==='2026-11-10'?1200:1000}],incomplete:false})},
+ });
+ panel.change('view','profit');
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/Таблица · последние 28 дней/);
+ assert.match(panel.innerHTML,/<span class="kaw-change up">\+25%<\/span>/);
+ assert.equal((panel.innerHTML.match(/class="kaw-profit-week /g)||[]).length,4);
+ assert.match(panel.innerHTML,/<small>Все переходы<\/small>—/);
+ assert.match(panel.innerHTML,/<small>Рекламные клики<\/small>10/);
+ assert.match(panel.innerHTML,/23 ₸/);
+ assert.match(panel.innerHTML,/<small>Корзины<\/small>3 <small[^>]+>\(30%\)/);
+ assert.match(panel.innerHTML,/<small>Рекл\. заказы<\/small>0 <small[^>]+>\(0%\)/);
+ assert.match(panel.innerHTML,/<button[^>]+data-ka-profit-full/);
+});
+
+test('profit table does not show a percentage across a zero or negative baseline',async()=>{
+ const confirmedDays=Array.from({length:35},(_,i)=>new Date(at-(i+1)*day).toISOString().slice(0,10));
+ const panel=mount([],{},[],{confirmedDays},{
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:[{productId:'p',profit:to==='2026-11-17'?-200:-500}],incomplete:false})},
+ });
+ panel.change('view','profit');await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/<span class="kaw-change up">\+300 ₸<\/span>/);
+});
+
+test('campaign opt-in opens from the product table and changes only the selected campaign',async()=>{
+ const calls=[];
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])],{},[],{accountId:'42'},{
+  adsApi:async(url,options)=>{
+   if(url!=='/api/kaspi-automation-settings')return {items:[],products:[]};
+   calls.push(options);
+   return {selected:options.method==='PUT'?['42:19']:[]};
+  }
+ });
+ panel.change('view','profit');
+ await new Promise(setImmediate);
+ assert.doesNotMatch(panel.innerHTML,/<option value="weekly"/);
+ panel.expand({kaAutoSettings:''});
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/Кампании для тестов · включено 0/);
+ assert.match(panel.innerHTML,/data-ka-auto-key="42:19"/);
+ panel.click({kaAutoKey:'42:19'});
+ await new Promise(setImmediate);
+ assert.deepEqual(JSON.parse(calls.at(-1).body),{key:'42:19',enabled:true});
+ assert.match(panel.innerHTML,/Кампании для тестов · включено 1/);
 });

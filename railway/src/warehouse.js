@@ -264,7 +264,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
       // delete them.
       state.reservations = serverReservations;
       state.settings ||= {};
-      for (const field of ['kaspiWeeklyReports','kaspiWeeklyRun','kaspiDailyPriceRun','kaspiCapBidTests','kaspiCapBidRun']) {
+      for (const field of ['kaspiWeeklyReports','kaspiWeeklyRun','kaspiDailyPriceRun','kaspiCapBidTests','kaspiCapBidRun','kaspiAutomationCampaigns']) {
         if (Object.hasOwn(previousStored.settings || {},field)) state.settings[field]=previousStored.settings[field];
         else delete state.settings[field];
       }
