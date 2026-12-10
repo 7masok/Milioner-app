@@ -2660,7 +2660,12 @@ async function confirmStockAdjustment(button,apply){
  }
 }
 let sizeInventorySession=null;
-function sizeInventoryRows(groupId){return (state.products||[]).filter(p=>String(p.variantGroupId)===String(groupId)&&!isBundleProduct(p)).sort((a,b)=>String(a.variantLabel||a.name).localeCompare(String(b.variantLabel||b.name),'ru',{numeric:true}))}
+// The pre-size card retains its accounting history but is not a size.
+function isLegacyVariantRow(product){
+ return Boolean(product?.variantGroupId && !Number(product.wbVariant?.chrtId) &&
+  (product.variantLegacyLink || String(product.variantLabel||'').trim()==='Без размера · прежний учёт'));
+}
+function sizeInventoryRows(groupId){return (state.products||[]).filter(p=>String(p.variantGroupId)===String(groupId)&&!isBundleProduct(p)&&!isLegacyVariantRow(p)).sort((a,b)=>String(a.variantLabel||a.name).localeCompare(String(b.variantLabel||b.name),'ru',{numeric:true}))}
 function sizeInventorySignature(groupId){
  const rows=sizeInventoryRows(groupId),ids=new Set(rows.map(p=>String(p.id)));
  const products=rows.map(p=>[p.id,p.stock,p.cost,p.wbSizeStockPending,reserved(p)]);
@@ -2975,7 +2980,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./cloud-sync-v3.js?v=20261111-shipment-number"></script>
 <script src="./packaging-model.js?v=20261019-receipt-delivery"></script>
 <script src="./packaging-v1.js?v=20261019-receipt-delivery"></script>
-<script src="./wb-variants-v1.js?v=20261129-stock-adjustments"></script>
+<script src="./wb-variants-v1.js?v=20261210-hide-legacy-size"></script>
 <script src="./product-size-mode-model-v1.js?v=20261026-size-mode-stock-guard"></script>
 <script src="./product-size-mode-v1.js?v=20261105-size-inventory"></script>
 <script src="./kaspi-report-v2.js?v=20261202-order-outcomes"></script>
