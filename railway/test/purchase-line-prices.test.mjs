@@ -88,16 +88,31 @@ test('Inferno is unavailable when its snapshot fails; standalone Inferno keeps n
  const local=fixture();local.ctx.window.WB3_ONLY=true;local.field('purchaseDestination').value='inferno';local.line('a',1,100);local.ctx.createPurchaseOrder();assert.equal(local.saves,1);assert.doesNotMatch(local.state.purchases[0].shipmentId,/^inferno:/);
 });
 
-test('new purchase picker searches only the chosen warehouse, including WB3 articles',()=>{
- const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.state.products[0].wb='shared-article';f.state.products[1].id='inferno:b';f.state.products[1].wb3='shared-article';
- f.ctx.stockProducts=()=>f.state.products;f.ctx.esc=String;f.ctx.document.createElement=()=>({});f.ctx.document.createDocumentFragment=()=>({options:[],appendChild(o){this.options.push(o)}});
- vm.runInContext("let purchaseSearchIndexKey='',purchaseSearchIndex=[];",f.ctx);
- for(const n of ['getPurchaseSearchIndex','filterPurchaseProducts','lightweightPurchaseOptions','purchaseDestinationMarkup'])vm.runInContext(fn(n),f.ctx);
- const select={value:'',replaceChildren(frag){this.options=frag.options;this.value=this.options[0]?.value||''}},input={value:'shared-article',closest:()=>({querySelector:()=>select})};
- assert.match(f.ctx.purchaseDestinationMarkup('inferno'),/type="hidden" value="inferno".*Инферно/);
- f.field('purchaseDestination').value='';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['']);
- f.field('purchaseDestination').value='inferno';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['inferno:b']);assert.doesNotMatch(f.ctx.lightweightPurchaseOptions('a'),/value="a"/);
- f.field('purchaseDestination').value='main';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['a']);
+test('one purchase adds selections across searches, blocks repeats, and respects the chosen warehouse',()=>{
+ const f=fixture(),c=f.ctx,box=f.field('purchaseItems'),picker=f.field('purchaseProductPicker'),search=f.field('purchasePickerSearch'),results=f.field('purchasePickerResults');
+ c.window.unifiedWarehouseEnabled=true;
+ f.state.products[0].name='Сумочка белая';f.state.products[1].name='Сумочка красная';f.state.products.push({id:'inferno:c',name:'Сумочка жёлтая',wb3:'inferno-sku'});
+ c.stockProducts=()=>f.state.products;c.esc=String;
+ f.field('purchaseAddLine').setAttribute=()=>{};
+ box.querySelectorAll=selector=>f.lines.map(row=>row.querySelector(selector));
+ c.document.createElement=()=>({style:{}});
+ box.appendChild=el=>{const pid=el.innerHTML.match(/class="purchase-product" value="([^"]+)"/)[1];f.line(pid,0,0)};
+ for(const n of ['purchaseSelectedIds','getPurchaseSearchIndex','togglePurchaseProductPicker','renderPurchaseProductPicker','updatePurchasePickerCount','togglePurchaseProduct','confirmPurchaseProducts','addPurchaseItem','removePurchaseItem'])vm.runInContext(fn(n),c);
+ picker.hidden=true;c.togglePurchaseProductPicker();assert.match(results.innerHTML,/Сумочка белая.*Сумочка красная/);assert.doesNotMatch(results.innerHTML,/Сумочка жёлтая/);
+ search.value='белая';c.renderPurchaseProductPicker();c.togglePurchaseProduct({value:'a',checked:true});
+ search.value='красная';c.renderPurchaseProductPicker();c.togglePurchaseProduct({value:'b',checked:true});assert.equal(f.field('purchasePickerAdd').textContent,'Добавить выбранные (2)');
+ c.createPurchaseOrder();assert.equal(f.saves,0);assert.match(f.alerts.at(-1),/Добавить выбранные/);
+ c.confirmPurchaseProducts();assert.equal(f.lines.length,2);assert.equal(picker.hidden,true);
+ c.createPurchaseOrder();assert.equal(f.saves,0);assert.match(f.alerts.at(-1),/целое количество/);
+ c.togglePurchaseProductPicker();assert.match(results.innerHTML,/value="a" checked disabled/);assert.match(results.innerHTML,/value="b" checked disabled/);assert.match(results.innerHTML,/Уже добавлен/);
+ c.togglePurchaseProduct({value:'a',checked:true});c.confirmPurchaseProducts();c.addPurchaseItem('a');assert.equal(f.lines.length,2);assert.match(f.alerts.at(-1),/уже добавлен/);
+ c.removePurchaseItem({closest:()=>({remove:()=>f.lines.shift()})});assert.doesNotMatch(results.innerHTML,/value="a" checked disabled/);
+ c.togglePurchaseProduct({value:'a',checked:true});c.confirmPurchaseProducts();assert.equal(f.lines.length,2);
+ f.field('purchaseDestination').value='inferno';c.togglePurchaseProductPicker();search.value='inferno-sku';c.renderPurchaseProductPicker();assert.match(results.innerHTML,/Сумочка жёлтая/);assert.doesNotMatch(results.innerHTML,/белая|красная/);c.addPurchaseItem('b');assert.equal(f.lines.length,2);
+});
+test('save rejects duplicate product IDs even if the picker was bypassed',()=>{
+ const f=fixture();f.line('a',2,50);f.line('b',1,60);f.line('a',3,70);f.ctx.createPurchaseOrder();
+ assert.equal(f.saves,0);assert.equal(f.state.purchases.length,0);assert.match(f.alerts.at(-1),/добавлен несколько раз/);
 });
 
 test('the real new-purchase entry requires a button press before it renders any form or lines',()=>{
@@ -110,13 +125,13 @@ test('the real new-purchase entry requires a button press before it renders any 
  for(const n of ['purchaseDestinationMarkup','purchaseForm','openPurchaseDestinationPicker','choosePurchaseDestination','openModal'])vm.runInContext(fn(n),f.ctx);
  f.ctx.openModal('purchase');assert.match(sheet,/Куда закупаем.*Основной склад.*Инферно/);assert.doesNotMatch(sheet,/porDate|purchaseItems|Сохранить закупку/);assert.equal(added.length,0);
  f.ctx.createPurchaseOrder();assert.equal(f.saves,0);
- f.ctx.choosePurchaseDestination('inferno');assert.match(sheet,/type="hidden" value="inferno"/);assert.match(sheet,/Сохранить закупку/);assert.deepEqual(added,[[]]);
+ f.ctx.choosePurchaseDestination('inferno');assert.match(sheet,/type="hidden" value="inferno"/);assert.match(sheet,/Сохранить закупку/);assert.match(sheet,/Выбрать товары/);assert.deepEqual(added,[]);
  f.ctx.window.pendingPurchaseRecommendations=[{productId:'a',qty:3},{productId:'inferno:b',qty:4}];
  f.ctx.openModal('purchase');assert.match(f.alerts.at(-1),/товары двух складов/);
  f.ctx.window.pendingPurchaseRecommendations=[{productId:'inferno:b',qty:4,unitCost:100}];f.ctx.document.querySelector=()=>added.length>1;
  f.ctx.openModal('purchase');assert.match(sheet,/choosePurchaseDestination\('main'\)" disabled/);assert.doesNotMatch(sheet,/Сохранить закупку/);
- f.ctx.choosePurchaseDestination('main');assert.match(f.alerts.at(-1),/другому складу/);assert.equal(added.length,1);
- f.ctx.choosePurchaseDestination('inferno');assert.deepEqual(added,[[],['inferno:b',4,100]]);
+ f.ctx.choosePurchaseDestination('main');assert.match(f.alerts.at(-1),/другому складу/);assert.equal(added.length,0);
+ f.ctx.choosePurchaseDestination('inferno');assert.deepEqual(added,[['inferno:b',4,100]]);
 });
 test('even standalone warehouses require a manual choice',()=>{
  const f=fixture();f.ctx.window.WB3_ONLY=true;let sheet='';

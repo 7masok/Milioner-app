@@ -13,7 +13,7 @@ function extract(name,next){
 }
 
 test('new purchase accepts a manual grand total explicitly and never auto-fills from recommendations',()=>{
-  const fn=extract('purchaseForm','lightweightPurchaseOptions');
+  const fn=extract('purchaseForm','purchaseSelectedIds');
   assert.doesNotMatch(fn,/suggestedTotal/);
   assert.match(fn,/id="porBuyTotal"[^>]*oninput="markPurchaseTotalDraft/);assert.doesNotMatch(fn,/id="porBuyTotal"[^>]*readonly/);
   assert.match(fn,/Распределить по количеству/);assert.match(fn,/Отменить общую сумму/);
