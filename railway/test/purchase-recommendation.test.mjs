@@ -42,7 +42,9 @@ test('bulk purchase rows initially render only their selected product option',()
     isBundleProduct:()=>false,
     esc:value=>String(value),
   };
-  vm.runInNewContext(`${lightweightOptionsFunction}\nselected=lightweightPurchaseOptions('p1');empty=lightweightPurchaseOptions('')`,context);
+  context.window={};context.document={getElementById:()=>({value:'main'})};
+  const scopeHelpers=sourceLines.filter(l=>/^function (purchaseCatalogScope|purchaseScopeAvailable|selectedPurchaseScope|purchaseScopeProduct)\(/.test(l)).join('\n');
+  vm.runInNewContext(`${scopeHelpers}\n${lightweightOptionsFunction}\nselected=lightweightPurchaseOptions('p1');empty=lightweightPurchaseOptions('')`,context);
   assert.equal((context.selected.match(/<option/g)||[]).length,1);
   assert.match(context.selected,/Товар 1/);
   assert.equal((context.empty.match(/<option/g)||[]).length,1);

@@ -7,14 +7,15 @@ const fn=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\nfun
 function fixture(edit=false){
  const products=[{id:'a',name:'Товар А',stock:5},{id:'b',name:'Товар Б',stock:6}],state={products,purchases:[],movements:[]},fields=new Map(),alerts=[],lines=[];let saves=0,n=0;
  const field=id=>{if(!fields.has(id))fields.set(id,{id,value:'',innerHTML:'',dataset:{}});return fields.get(id)};
+ field('purchaseDestination').value='main';
  for(const prefix of ['por','editPor']){field(prefix+'Date').value='2026-10-29';field(prefix+'Batch').value='Один продавец';field(prefix+'Delivery').value='100';field(prefix+'BuyTotal').value='99999'}
  function line(productId,qty,price,mode='unit'){
   const cls=edit?'edit-purchase':'purchase',nodes=new Map();
   const row={dataset:{priceMode:mode},classList:{contains:s=>edit&&s==='edit-purchase-item'},querySelector(selector){for(const s of selector.split(','))if(nodes.has(s))return nodes.get(s);return null},closest(){return row}};
   const input={value:String(price)},select={value:mode,closest:()=>row};nodes.set('.purchase-price',input);nodes.set('.purchase-price-mode',select);nodes.set('.'+cls+'-qty',{value:String(qty)});nodes.set('.'+cls+'-q',{value:''});nodes.set('.'+cls+'-product',{value:productId,selectedOptions:[{textContent:products.find(p=>p.id===productId)?.name||''}]});nodes.set('.'+cls+'-row-total',{textContent:''});nodes.set('.'+cls+'-unit-hint',{textContent:''});lines.push(row);return {row,nodes,input,select,qty:nodes.get('.'+cls+'-qty')};
  }
- const ctx={state,window:{},document:{getElementById:field,querySelectorAll:s=>s===(edit?'.edit-purchase-item':'.purchase-item')?lines:[]},alert:s=>alerts.push(String(s)),fmt:x=>String(x),normalizeName:s=>String(s).toLowerCase(),prod:id=>products.find(p=>p.id===id),id:()=>String(++n),localDateStart:()=>1793203200000,updatePurchaseAverageEstimates(){},schedulePurchaseCalculator(){ctx.updatePurchaseOrderCalculator()},purchaseWorkflow:()=>[{id:'paid'}],purchaseWorkflowStage:()=> 'paid',purchaseInboundQty:id=>state.purchases.filter(p=>p.productId===id).reduce((s,p)=>s+p.qty,0),productNameById:id=>products.find(p=>p.id===id)?.name,save(){saves++},closeModal(){},render(){},purchaseCartImportSaveContext:()=>null,purchaseShipmentRows:key=>state.purchases.filter(p=>p.shipmentId===key),purchaseStatus:p=>p.status,purchaseEditStagePlan:()=>null,applyPurchaseEditStage(){},rememberPurchaseDeletes(){},Date};
- vm.createContext(ctx);for(const name of ['purchaseCopyAmount','purchaseTotalPrefix','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
+ const ctx={state,window:{},isBundleProduct:p=>p.kind==='bundle',document:{getElementById:id=>id==='purchaseDestination'?fields.get(id):field(id),querySelectorAll:s=>s===(edit?'.edit-purchase-item':'.purchase-item')?lines:[]},alert:s=>alerts.push(String(s)),fmt:x=>String(x),normalizeName:s=>String(s).toLowerCase(),prod:id=>products.find(p=>p.id===id),id:()=>String(++n),localDateStart:()=>1793203200000,updatePurchaseAverageEstimates(){},schedulePurchaseCalculator(){ctx.updatePurchaseOrderCalculator()},purchaseWorkflow:()=>[{id:'paid'}],purchaseWorkflowStage:()=> 'paid',purchaseInboundQty:id=>state.purchases.filter(p=>p.productId===id).reduce((s,p)=>s+p.qty,0),productNameById:id=>products.find(p=>p.id===id)?.name,save(){saves++},closeModal(){},render(){},purchaseCartImportSaveContext:()=>null,purchaseShipmentRows:key=>state.purchases.filter(p=>p.shipmentId===key),purchaseStatus:p=>p.status,purchaseEditStagePlan:()=>null,applyPurchaseEditStage(){},rememberPurchaseDeletes(){},Date};
+ vm.createContext(ctx);for(const name of ['purchaseCatalogScope','purchaseScopeAvailable','selectedPurchaseScope','purchaseScopeProduct','purchaseSearchHay','purchaseCopyAmount','purchaseTotalPrefix','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
  return {ctx,state,field,alerts,line,lines,get saves(){return saves}};
 }
 test('one purchase keeps different unit/line prices, a stale total cannot override them, and it changes no stock',()=>{
@@ -71,7 +72,55 @@ test('PDF refuses an unapplied total and invalid allocation leaves entered row p
  total.value='-1';f.ctx.applyPurchaseGrandTotal('new');assert.equal(a.input.value,'100');assert.equal(b.input.value,'900');assert.equal(total.dataset.pendingTotal,'1');assert.equal(f.saves,0);
 });
 
-test('one draft separates WB3 into its own shipment with only its own purchase and delivery totals',()=>{
- const f=fixture();f.state.products[1].id='inferno:b';f.line('a',3,100);f.line('inferno:b',2,450);f.ctx.createPurchaseOrder();assert.equal(f.saves,1);
- const main=f.state.purchases.find(p=>p.productId==='a'),child=f.state.purchases.find(p=>p.productId==='inferno:b');assert.notEqual(main.shipmentId,child.shipmentId);assert.ok(child.shipmentId.startsWith('inferno:'));assert.ok(child.id.startsWith('inferno:'));assert.equal(main.shipmentPurchaseTotal,300);assert.equal(child.shipmentPurchaseTotal,900);assert.equal(main.shipmentDeliveryTotal,60);assert.equal(child.shipmentDeliveryTotal,40);
+test('new purchase requires an explicit destination in the combined warehouse',()=>{
+ const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.field('purchaseDestination').value='';f.line('a',3,100);
+ f.ctx.createPurchaseOrder();assert.equal(f.saves,0);assert.match(f.alerts.at(-1),/Выбери склад/);
+});
+test('a mixed draft is rejected before writes, and Inferno receives only its own shipment',()=>{
+ const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.state.products[1].id='inferno:b';f.field('purchaseDestination').value='inferno';f.line('a',3,100);f.line('inferno:b',2,450);f.ctx.createPurchaseOrder();
+ assert.equal(f.saves,0);assert.equal(f.state.purchases.length,0);assert.match(f.alerts.at(-1),/только товары выбранного склада/);
+ f.lines.shift();f.ctx.createPurchaseOrder();
+ assert.equal(f.saves,1);
+ const [child]=f.state.purchases;assert.ok(child.shipmentId.startsWith('inferno:'));assert.ok(child.id.startsWith('inferno:'));assert.equal(child.productId,'inferno:b');assert.equal(child.shipmentPurchaseTotal,900);assert.equal(child.shipmentDeliveryTotal,100);
+});
+test('Inferno is unavailable when its snapshot fails; standalone Inferno keeps native IDs',()=>{
+ const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.ctx.window.infernoAvailable=false;f.field('purchaseDestination').value='inferno';f.state.products[0].id='inferno:a';f.line('inferno:a',3,100);f.ctx.createPurchaseOrder();assert.equal(f.saves,0);assert.match(f.alerts.at(-1),/недоступен/);
+ const local=fixture();local.ctx.window.WB3_ONLY=true;local.field('purchaseDestination').value='inferno';local.line('a',1,100);local.ctx.createPurchaseOrder();assert.equal(local.saves,1);assert.doesNotMatch(local.state.purchases[0].shipmentId,/^inferno:/);
+});
+
+test('new purchase picker searches only the chosen warehouse, including WB3 articles',()=>{
+ const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.state.products[0].wb='shared-article';f.state.products[1].id='inferno:b';f.state.products[1].wb3='shared-article';
+ f.ctx.stockProducts=()=>f.state.products;f.ctx.esc=String;f.ctx.document.createElement=()=>({});f.ctx.document.createDocumentFragment=()=>({options:[],appendChild(o){this.options.push(o)}});
+ vm.runInContext("let purchaseSearchIndexKey='',purchaseSearchIndex=[];",f.ctx);
+ for(const n of ['getPurchaseSearchIndex','filterPurchaseProducts','lightweightPurchaseOptions','purchaseDestinationMarkup'])vm.runInContext(fn(n),f.ctx);
+ const select={value:'',replaceChildren(frag){this.options=frag.options;this.value=this.options[0]?.value||''}},input={value:'shared-article',closest:()=>({querySelector:()=>select})};
+ assert.match(f.ctx.purchaseDestinationMarkup('inferno'),/type="hidden" value="inferno".*Инферно/);
+ f.field('purchaseDestination').value='';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['']);
+ f.field('purchaseDestination').value='inferno';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['inferno:b']);assert.doesNotMatch(f.ctx.lightweightPurchaseOptions('a'),/value="a"/);
+ f.field('purchaseDestination').value='main';f.ctx.filterPurchaseProducts(input);assert.deepEqual(select.options.map(o=>o.value),['a']);
+});
+
+test('the real new-purchase entry requires a button press before it renders any form or lines',()=>{
+ const f=fixture();f.ctx.window.unifiedWarehouseEnabled=true;f.ctx.esc=String;f.ctx.localDateInputValue=()=> '2026-12-10';f.ctx.requireWarehouseEditReady=()=>true;
+ let sheet='',added=[];
+ f.ctx.document.querySelector=()=>null;
+ f.ctx.document.getElementById=id=>id==='purchaseDestinationPicker'?(sheet.includes('id="purchaseDestinationPicker"')?{}:null):f.field(id);
+ f.ctx.showSheet=value=>{sheet=value;f.field('purchaseDestination').value=sheet.match(/id="purchaseDestination" type="hidden" value="([^"]+)"/)?.[1]||''};
+ f.ctx.addPurchaseItem=(...args)=>added.push(args);
+ for(const n of ['purchaseDestinationMarkup','purchaseForm','openPurchaseDestinationPicker','choosePurchaseDestination','openModal'])vm.runInContext(fn(n),f.ctx);
+ f.ctx.openModal('purchase');assert.match(sheet,/Куда закупаем.*Основной склад.*Инферно/);assert.doesNotMatch(sheet,/porDate|purchaseItems|Сохранить закупку/);assert.equal(added.length,0);
+ f.ctx.createPurchaseOrder();assert.equal(f.saves,0);
+ f.ctx.choosePurchaseDestination('inferno');assert.match(sheet,/type="hidden" value="inferno"/);assert.match(sheet,/Сохранить закупку/);assert.deepEqual(added,[[]]);
+ f.ctx.window.pendingPurchaseRecommendations=[{productId:'a',qty:3},{productId:'inferno:b',qty:4}];
+ f.ctx.openModal('purchase');assert.match(f.alerts.at(-1),/товары двух складов/);
+ f.ctx.window.pendingPurchaseRecommendations=[{productId:'inferno:b',qty:4,unitCost:100}];f.ctx.document.querySelector=()=>added.length>1;
+ f.ctx.openModal('purchase');assert.match(sheet,/choosePurchaseDestination\('main'\)" disabled/);assert.doesNotMatch(sheet,/Сохранить закупку/);
+ f.ctx.choosePurchaseDestination('main');assert.match(f.alerts.at(-1),/другому складу/);assert.equal(added.length,1);
+ f.ctx.choosePurchaseDestination('inferno');assert.deepEqual(added,[[],['inferno:b',4,100]]);
+});
+test('even standalone warehouses require a manual choice',()=>{
+ const f=fixture();f.ctx.window.WB3_ONLY=true;let sheet='';
+ f.ctx.showSheet=value=>{sheet=value};
+ vm.runInContext(fn('openPurchaseDestinationPicker'),f.ctx);f.ctx.openPurchaseDestinationPicker();
+ assert.match(sheet,/Инферно/);assert.doesNotMatch(sheet,/Основной склад|Сохранить закупку/);
 });
