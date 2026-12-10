@@ -725,6 +725,34 @@ test('product table shows the current week and four full weeks, a matched-days c
  assert.match(panel.innerHTML,/<button[^>]+data-ka-profit-full/);
 });
 
+test('current week shows available impressions and spend without counting missing days as zero',async()=>{
+ const thursday=Date.parse('2026-12-10T01:08:00+05:00');
+ const reports=[
+  batch(19,1,[{sku:'A',amount:12,views:100,clicks:3,carts:1,orders:0}],'2026-12-07'),
+  batch(19,2,[{sku:'A',amount:13,views:200,clicks:7,carts:2}],'2026-12-08'),
+ ];
+ const extra={
+   Date:class extends Date {static now(){return thursday;}},
+   window:{kaspiAdOrderModel:()=>({products:[{productId:'p',qty:12,ads:25,profit:250}],incomplete:false})},
+ };
+ const panel=mount(reports,{},[],{confirmedDays:['2026-12-07','2026-12-08']},extra,null);
+ await new Promise(setImmediate);
+ const row=panel.innerHTML.match(/<div class="kaw-profit-week [\s\S]*?(?=<div class="kaw-profit-week )/)[0];
+ assert.match(row,/Текущая/);
+ assert.match(row,/Рекл\. 2\/3 дн\./);
+ assert.match(row,/<small>Показы рекламы<\/small>≈ 300/);
+ assert.match(row,/<small>Рекламные клики<\/small>≈ 10/);
+ assert.match(row,/<small>Корзины<\/small>≈ 3 <small[^>]+>\(30%\)/);
+ assert.match(row,/<small>Рекл. заказы<\/small>≈ 0 <small[^>]+>\(—\)/);
+ assert.match(row,/<small>Расход рекламы<\/small>≈ 25 ₸/);
+ assert.match(row,/<small>Все переходы<\/small>—/);
+ const fullyLoaded=mount(reports,{},[],{confirmedDays:['2026-12-07','2026-12-08','2026-12-09']},
+  {...extra,window:{...extra.window}},null);
+ await new Promise(setImmediate);
+ assert.match(fullyLoaded.innerHTML,/<small>Показы рекламы<\/small>300/);
+ assert.doesNotMatch(fullyLoaded.innerHTML,/Рекл\. 2\/3 дн\./);
+});
+
 test('preliminary profit change stays visible and live bids do not rewrite historical weeks',async()=>{
  const calls=[];
  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,clicks:2}])],{},[],{accountId:'42'},{

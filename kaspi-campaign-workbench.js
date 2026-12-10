@@ -1231,7 +1231,9 @@
     function weekValues(period){
       const {from,to}=period,start=dayStart(from),end=dayStart(to)+DAY;
       if(end<=start)return new Map();
-      const coverage=Array.from({length:Math.round((end-start)/DAY)},(_,j)=>iso(start+j*DAY)).every(d=>confirmedAdDays.has(d));
+      const totalDays=Math.round((end-start)/DAY);
+      const confirmedDays=Array.from({length:totalDays},(_,j)=>iso(start+j*DAY)).filter(d=>confirmedAdDays.has(d)).length;
+      const coverage=confirmedDays===totalDays;
       const orderModel=snapshot&&window.kaspiAdOrderModel?.(snapshot,period);
       const orders=new Map((orderModel?.products||[]).filter(row=>row.productId).map(row=>[String(row.productId),row]));
       const ads=new Map();
@@ -1244,7 +1246,15 @@
       for(const id of new Set([...orders.keys(),...ads.keys()])){
         const item=orders.get(id),lines=ads.get(id)||[];
         const complete=coverage&&orderModel&&!orderModel.incomplete&&!item?.unknownCost;
-        const measured=k=>coverage&&lines.length?sum(lines,k):null;
+        const partialAd={};
+        const measured=k=>{
+          const known=lines.map(line=>number(line[k])).filter(v=>v!==null);
+          partialAd[k]=known.length>0&&(!coverage||known.length!==lines.length);
+          return known.length?known.reduce((a,b)=>a+b,0):null;
+        };
+        const sameRows=k=>lines.every(line=>(number(line[k])===null)===(number(line.clicks)===null));
+        const measuredSpend=measured('amount');
+        const spend=coverage&&item&&number(item.ads)!=null?number(item.ads):measuredSpend;
         const languageChanges=(changes,field)=>changes.filter(x=>x.at>=start&&x.at<end&&number(x[field])!=null)
           .sort((a,b)=>a.at-b.at);
         const prices=languageChanges(priceById.get(id)||[],'price');
@@ -1256,7 +1266,7 @@
         output.set(id,{name:item?.name||prod(id)?.name||id,profit:item&&!item.unknownCost?number(item.profit):null,
           views:measured('views'),clicks:measured('clicks'),carts:measured('carts'),adOrders:measured('orders'),
           qty:orderModel&&!orderModel.historyIncomplete&&item?number(item.qty):null,
-          spend:coverage&&item?number(item.ads):null,
+          spend,partialAd,confirmedDays,totalDays,pairedCarts:sameRows('carts'),pairedOrders:sameRows('orders'),
           prices,rates,bids,price:number(earlierPrice?.price??priceSnapshot?.prices?.[id]),
           preliminary:!complete});
       }
@@ -1318,15 +1328,16 @@
       if(!changes?.length)return esc(fallback);
       return changes.map(x=>'<span class="kaw-profit-event">'+esc((number(x.before)!=null?cash(x.before)+' → ':'')+cash(x[field])+' · '+weekDate.format(x.at))+'</span>').join('');
     };
-    const ratio=(current,prior)=>{
-      if(current==null)return '—';
-      const change=weekChange(current,prior);
-      return esc(value(current))+(change&&prior>0?' <small>'+esc(change.label)+'</small>':'');
+    const adValue=(amount,partial,formatValue=value)=>esc((amount!=null&&partial?'≈ ':'')+formatValue(amount));
+    const ratio=(row,prior)=>{
+      if(row?.clicks==null)return '—';
+      const change=row.partialAd.clicks||prior?.partialAd.clicks?null:weekChange(row.clicks,prior?.clicks);
+      return adValue(row.clicks,row.partialAd.clicks)+(change&&prior.clicks>0?' <small>'+esc(change.label)+'</small>':'');
     };
-    const conversion=(count,clicks)=>{
+    const conversion=(count,clicks,partial,paired)=>{
       if(count==null)return '—';
-      const percent=clicks>0?compactFormat.format(100*count/clicks)+'%':'—';
-      return esc(value(count))+' <small title="Доля от рекламных кликов">('+esc(percent)+')</small>';
+      const percent=paired&&clicks>0?compactFormat.format(100*count/clicks)+'%':'—';
+      return adValue(count,partial)+' <small title="Доля от рекламных кликов по тем же строкам отчёта">('+esc(percent)+')</small>';
     };
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
@@ -1339,11 +1350,14 @@
       const currentBidLabel=live?.size?'<small class="kaw-profit-provisional">сейчас</small>':'';
       const details=periods.slice(0,5).map((period,i)=>{
         const row=weeks[i].get(id),prior=weeks[i===0?6:i+1].get(id),diff=profitComparison(row,prior);
+        const hasAds=row&&[row.views,row.clicks,row.carts,row.adOrders,row.spend].some(v=>v!=null);
+        const partialDays=hasAds&&row.confirmedDays<row.totalDays
+          ?'<span class="kaw-profit-provisional" title="Сверено дней рекламного отчёта">Рекл. '+row.confirmedDays+'/'+row.totalDays+' дн.</span>':'';
         const cells=[
-          (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to)))),
+          (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))))+partialDays,
           row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
-          '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',esc(value(row?.views)),ratio(row?.clicks,prior?.clicks),'—',
-          conversion(row?.carts,row?.clicks),conversion(row?.adOrders,row?.clicks),esc(value(row?.qty)),esc(cash(row?.spend)),
+          '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),'—',
+          conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
           dated(row?.prices,'price',cash(row?.price)),
           period.current&&live?.size?esc(bids)+currentBidLabel:dated(row?.rates,'bid',row?.bids?.map(cash).join(' / ')||'—')
         ];
@@ -1362,7 +1376,7 @@
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Текущая неделя считается по полным дням и сравнивается с теми же днями прошлой. «≈» у изменения означает предварительное сравнение. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Текущая неделя считается по полным дням и сравнивается с теми же днями прошлой. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
