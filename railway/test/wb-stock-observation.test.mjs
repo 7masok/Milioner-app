@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {preserveWbValidation,linkFingerprint} from '../src/wb-link-validation.js';
 const ui=readFileSync(new URL('../../wb-variants-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
-const storeHelpers=['productStoreCodes','productStoreLinksHtml'].map(name=>{const start=html.indexOf('function '+name+'(');return html.slice(start,html.indexOf('\nfunction ',start+10));}).join('\n');
+const storeHelpers=['productStoreCodes','productStoreLinksHtml','isLegacyVariantRow'].map(name=>{const start=html.indexOf('function '+name+'(');return html.slice(start,html.indexOf('\nfunction ',start+10));}).join('\n');
 const backend=readFileSync(new URL('../src/wb-stock-sync.js',import.meta.url),'utf8');
 function product(id,stock,amount,at=Date.now()){
  return {id,name:id,stock,variantGroupId:'g',reserved:0,wb:id,wbVariant:{market:'WB',nmId:'1',chrtId:Number(id),barcode:id,wbAmount:0,checkedAt:Date.now()-4*86400000,stockObservation:amount===undefined?undefined:{amount,at,warehouseId:'wh',pending:false}}};
