@@ -380,6 +380,9 @@
     .kaw-profit-item>summary { display:grid;grid-template-columns:minmax(24px,auto) minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:11px 8px;cursor:pointer;font-size:13px; }
     .kaw-profit-rank { display:grid;justify-items:center;gap:2px;color:var(--ka-muted);line-height:1.15;font-variant-numeric:tabular-nums; }
     .kaw-profit-rank small { font-size:.82em;white-space:nowrap; }
+    .kaw-week-rank { display:flex;gap:3px;flex-wrap:wrap;align-items:baseline;margin-top:3px;color:var(--ka-muted);font-variant-numeric:tabular-nums; }
+    .kaw-week-rank b,.kaw-week-rank span { white-space:nowrap; }
+
     .kaw-profit-name { min-width:0; }
     .kaw-test-meter { --ka-test-fill:0%;border-radius:5px;background:linear-gradient(90deg,#e2edfc 0 var(--ka-test-fill),#f6f9fe var(--ka-test-fill) 100%);color:#172b3a; }
     .kaw-test-badge { display:table;margin-top:3px;padding:2px 4px;font-size:.8em;font-weight:650; }
@@ -1147,7 +1150,7 @@
     }).join('');
   }
 
-  const profitTableLabels=['Неделя','Прибыль после рекламы','Изменение','Показы рекламы','Рекламные клики','Все переходы','Корзины','Рекл. заказы','Продано, шт.','Расход рекламы','Цена','Ставка'];
+  const profitTableLabels=['Неделя / место','Прибыль после рекламы','Изменение','Показы рекламы','Рекламные клики','Все переходы','Корзины','Рекл. заказы','Продано, шт.','Расход рекламы','Цена','Ставка'];
   let profitTableFull=false,profitTableMemo=null,profitTableSearch='';
   const profitTableOpened=new Set();
   const profitTableHorizontal=new Map();
@@ -1354,7 +1357,19 @@
       ||itemName(a).localeCompare(itemName(b),'ru',{numeric:true})||a.localeCompare(b));
     const ranked=sortedByProfit([...ids],weeks[0]);
     const currentPlaces=new Map(ranked.map((id,i)=>[id,i+1]));
-    const previousPlaces=new Map(sortedByProfit(ids.filter(id=>weeks[6].get(id)?.profit!=null),weeks[6]).map((id,i)=>[id,i+1]));
+    const placesByWeek=weeks.map(week=>new Map(sortedByProfit([...week.keys()].filter(id=>week.get(id)?.profit!=null),week)
+      .map((id,i)=>[id,i+1])));
+    const rankMarkup=(place,prior,weekly=false,estimated=false)=>{
+      const move=place!=null&&prior!=null?prior-place:null;
+      const help=(move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
+        (move>0?'Поднялся':'Опустился')+' на '+Math.abs(move)+' · было '+prior)
+        +(estimated?' · расчёт предварительный':'');
+      if(weekly&&place==null)return '';
+      const tag=weekly?'span':'small';
+      return '<span class="'+(weekly?'kaw-week-rank':'kaw-profit-rank')+'" aria-label="'+esc('Место '+place+'. '+help)+'" title="'+esc(help)+'">'
+        +'<b>'+(weekly?'№':'')+place+'</b>'+(move?'<'+tag+' class="kaw-change '+(move>0?'up':'down')+'">'+(move>0?'↑':'↓')+Math.abs(move)+'</'+tag+'>':
+          weekly&&move===0?'<span class="kaw-change flat">0</span>':'')+'</span>';
+    };
     const rows=ranked.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle));
     const dated=(changes,field,fallback)=>{
       if(!changes?.length)return esc(fallback);
@@ -1374,12 +1389,7 @@
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
-      const place=currentPlaces.get(id),previousPlace=previousPlaces.get(id);
-      const move=current?.profit!=null&&previousPlace!=null?previousPlace-place:null;
-      const rankHelp=move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
-        (move>0?'Поднялся':'Опустился')+' на '+Math.abs(move)+' · было '+previousPlace;
-      const rank='<span class="kaw-profit-rank" aria-label="'+esc('Место '+place+'. '+rankHelp)+'" title="'+esc(rankHelp)+'">'
-        +'<b>'+place+'</b>'+(move?'<small class="kaw-change '+(move>0?'up':'down')+'">'+(move>0?'↑':'↓')+Math.abs(move)+'</small>':'')+'</span>';
+      const rank=rankMarkup(currentPlaces.get(id),current?.profit!=null?placesByWeek[6].get(id):null);
       const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
       const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
       const testBadge=priceTest?'<small class="kaw-test-badge kaw-test-meter"'+meter+'>Тест · '+esc(priceTest.label)+'</small>':'';
@@ -1390,12 +1400,14 @@
         current?.rates?.length?cash(current.rates.at(-1).bid):current?.bids?.map(cash).join(' / ')||'—';
       const currentBidLabel=live?.size?'<small class="kaw-profit-provisional">сейчас</small>':'';
       const details=periods.slice(0,5).map((period,i)=>{
-        const row=weeks[i].get(id),prior=weeks[i===0?6:i+1].get(id),diff=profitComparison(row,prior);
+        const previousIndex=i===0?6:i+1;
+        const row=weeks[i].get(id),prior=weeks[previousIndex].get(id),diff=profitComparison(row,prior);
+        const weekRank=rankMarkup(placesByWeek[i].get(id),placesByWeek[previousIndex].get(id),true,row?.preliminary||prior?.preliminary);
         const hasAds=row&&[row.views,row.clicks,row.carts,row.adOrders,row.spend].some(v=>v!=null);
         const partialDays=hasAds&&row.confirmedDays<row.totalDays
           ?'<span class="kaw-profit-provisional" title="Сверено дней рекламного отчёта">Рекл. '+row.confirmedDays+'/'+row.totalDays+' дн.</span>':'';
         const cells=[
-          (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))))+partialDays,
+          (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))))+weekRank+partialDays,
           row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
           '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),'—',
           conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
@@ -1416,7 +1428,7 @@
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли. Стрелки показывают движение к тем же дням прошлой недели. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }

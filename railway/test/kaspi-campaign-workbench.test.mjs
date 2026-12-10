@@ -746,6 +746,22 @@ test('Kaspi product rows show relative places and an independent out-of-stock co
  assert.match(unknown[3],/Место 3\. Нет данных для сравнения мест/);
 });
 
+test('expanded Kaspi rows show the final place of each week and compare to the correct prior period',async()=>{
+ const products=[product,other,{id:'r',name:'Третий',kaspi:'C'}];
+ const amounts={'2026-11-17':[200,100,300],'2026-11-10':[25,50,75],
+  '2026-11-15':[300,200,100],'2026-11-08':[150,220,90],'2026-11-01':[160,110,80],
+  '2026-10-25':[100,180,80],'2026-10-18':[50,100,25]};
+ const panel=mount([],{},[],{},{
+  state:{settings:{},kaspiAdExpenses:[],products},prod:id=>products.find(item=>item.id===id),
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:products.map((p,i)=>({productId:p.id,profit:amounts[to]?.[i]})),incomplete:false})}
+ },null);
+ await new Promise(setImmediate);
+ const productHtml=panel.innerHTML.match(/data-ka-profit-item="p"[\s\S]*?<\/details>/)[0];
+ const badges=[...productHtml.matchAll(/class="kaw-week-rank"[^>]*><b>№(\d+)<\/b><span class="kaw-change [^"]+">([^<]+)<\/span>/g)];
+ assert.deepEqual(badges.map(m=>[m[1],m[2]]),[['2','↑1'],['1','↑1'],['2','↓1'],['1','↑1'],['2','0']]);
+ assert.equal((productHtml.match(/role="columnheader"/g)||[]).length,12);
+});
+
 test('price test shades the current price cell after each full Almaty day with no new requests',async()=>{
  let time=Date.parse('2026-12-10T09:00:00+05:00'),calls=0;
  const t={productId:'p',before:990,after:890,startedAt:Date.parse('2026-12-06T10:00:00+05:00'),
