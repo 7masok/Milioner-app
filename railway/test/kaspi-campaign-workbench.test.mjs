@@ -725,6 +725,49 @@ test('product table shows the current week and four full weeks, a matched-days c
  assert.match(panel.innerHTML,/<button[^>]+data-ka-profit-full/);
 });
 
+test('Kaspi product rows show relative places and an independent out-of-stock color',async()=>{
+ const products=[{...product,name:'Товар А'},{...other,name:'Товар Б'},{id:'r',name:'Товар В',kaspi:'C'}];
+ const result=(to)=>to==='2026-11-17'?[200,100,0]:to==='2026-11-10'?[50,150,null]:[20,10,null];
+ const contexts={state:{settings:{},kaspiAdExpenses:[],products},prod:id=>products.find(item=>item.id===id),
+  productAvailableStock:item=>item.id==='q'?0:item.id==='r'?null:3,
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:products.map((p,i)=>({productId:p.id,profit:result(to)[i]})),incomplete:false})}};
+ const panel=mount([],{},[],{},contexts,null);
+ await new Promise(setImmediate);
+ const summaries=[...panel.innerHTML.matchAll(/<details class="kaw-profit-item([^"]*)" data-ka-profit-item="([^"]+)"[^>]*><summary>(.*?)<\/summary>/g)];
+ assert.deepEqual(summaries.map(m=>m[2]),['p','q','r']);
+ const [up,down,unknown]=summaries;
+ assert.match(up[3],/Место 1\. Поднялся на 1.*<b>1<\/b>.*↑1/);
+ assert.match(down[1],/\bkaw-profit-out\b/);
+ assert.match(down[3],/Место 2\. Опустился на 1.*<b>2<\/b>.*↓1/);
+ assert.match(down[3],/aria-label="Товар Б · Нет в наличии"/);
+ assert.doesNotMatch(down[3],/>Нет в наличии</);
+ assert.doesNotMatch(up[3],/Нет в наличии/);
+ assert.doesNotMatch(unknown[3],/[↑↓]|Нет в наличии/);
+ assert.match(unknown[3],/Место 3\. Нет данных для сравнения мест/);
+});
+
+test('price test shades the current price cell after each full Almaty day with no new requests',async()=>{
+ let time=Date.parse('2026-12-10T09:00:00+05:00'),calls=0;
+ const t={productId:'p',before:990,after:890,startedAt:Date.parse('2026-12-06T10:00:00+05:00'),
+  fetchedAt:Date.parse('2026-12-07T13:00:00+05:00'),days:14,exposureTracked:true,automatic:true};
+ const testState={p:t};
+ const panel=mount([],testState,[],{},{
+  Date:class extends Date {static now(){return time;}},
+  adsApi:async()=>{calls++;return {};},
+ },null);
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/kaw-test-badge kaw-test-meter" style="--ka-test-fill:14%"[^>]*>Тест · 12 дн\./);
+ assert.match(panel.innerHTML,/kaw-test-cell kaw-test-meter" style="--ka-test-fill:14%"[^>]*><small>Цена<\/small><span class="kaw-test-price">890 ₸/);
+ assert.equal((panel.innerHTML.match(/kaw-test-cell kaw-test-meter/g)||[]).length,1);
+ time+=day;panel.redraw();await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/--ka-test-fill:21%"[^>]*>Тест · 11 дн\./);
+ delete t.fetchedAt;panel.redraw();await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/--ka-test-fill:0%"[^>]*>Тест · Ждёт прайс/);
+ t.decision={winner:990};panel.redraw();await new Promise(setImmediate);
+ assert.doesNotMatch(panel.innerHTML,/kaw-test-badge/);
+ assert.equal(calls,0);
+});
+
 test('current week shows available impressions and spend without counting missing days as zero',async()=>{
  const thursday=Date.parse('2026-12-10T01:08:00+05:00');
  const reports=[

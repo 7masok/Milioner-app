@@ -366,7 +366,7 @@
     #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week small,#kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week .kaw-profit-provisional { font-size:.9em; }
     #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary { gap:4px;font-size:11px;padding:8px 5px; }
     #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary span { white-space:normal; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary span:last-child { max-inline-size:5em;overflow-wrap:anywhere; }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary>span:last-child { max-inline-size:5em;overflow-wrap:anywhere; }
     #kaspiAdsCanvas.kaw-fit-tab .kaw-note { font-size:10px; }
     .kaw-week-now { display:block;color:#62558d;font-weight:700; }
     #kaspiAdsCanvas.kaw-fit-tab .kaw-controls .kaw-choice:only-child { width:100%; }
@@ -377,8 +377,19 @@
     .kaw-profit-header>b { min-width:0;overflow-wrap:anywhere; }
     #adsKaspiPanel.kaw-profit-full { position:fixed!important;margin:0;inset:0;z-index:1500;overflow:auto;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));background:var(--ka-bg,#fff); }
     .kaw-profit-item { border:1px solid var(--ka-border);border-radius:12px;margin:8px 0;overflow:hidden; }
-    .kaw-profit-item>summary { display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:11px 8px;cursor:pointer;font-size:13px; }
-    .kaw-profit-summary-head { display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;padding:2px 8px;color:var(--ka-muted);font-size:10px; }
+    .kaw-profit-item>summary { display:grid;grid-template-columns:minmax(24px,auto) minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:11px 8px;cursor:pointer;font-size:13px; }
+    .kaw-profit-rank { display:grid;justify-items:center;gap:2px;color:var(--ka-muted);line-height:1.15;font-variant-numeric:tabular-nums; }
+    .kaw-profit-rank small { font-size:.82em;white-space:nowrap; }
+    .kaw-profit-name { min-width:0; }
+    .kaw-test-meter { --ka-test-fill:0%;border-radius:5px;background:linear-gradient(90deg,#e2edfc 0 var(--ka-test-fill),#f6f9fe var(--ka-test-fill) 100%);color:#172b3a; }
+    .kaw-test-badge { display:table;margin-top:3px;padding:2px 4px;font-size:.8em;font-weight:650; }
+    .kaw-test-cell { padding:2px;align-self:stretch; }
+    .kaw-test-cell .kaw-test-price { display:block;font-weight:700; }
+    .kaw-test-cell .kaw-test-label { display:block;margin-top:1px; }
+
+    .kaw-profit-item.kaw-profit-out { border-color:#e3b867; }
+    .kaw-profit-item.kaw-profit-out>summary { background:#fff4d9; }
+    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary { grid-template-columns:minmax(22px,auto) minmax(0,1fr) auto auto auto; }
     .kaw-auto-settings { margin:8px 0;padding:9px;border:1px solid var(--ka-border);border-radius:9px; }
     .kaw-auto-settings summary { font-weight:650;font-size:13px; }
     .kaw-auto-campaign { display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--ka-border);padding:5px 0; }
@@ -1300,6 +1311,19 @@
     }
     return bids;
   }
+  function tablePriceTest(test,at){
+    if(!test||test.stoppedAt||test.decision||!(test.startedAt>0)||test.startedAt>at||!(test.days>0))return null;
+    const days=Math.trunc(test.days);
+    if(days<1||!test.automatic&&at>=testEnd(test))return null;
+    if(test.exposureTracked&&!test.fetchedAt)return {fill:0,label:'Ждёт прайс',detail:'Kaspi ещё не забрал новый прайс'};
+    const start=test.automatic?dayStart(iso(test.fetchedAt||test.startedAt))+DAY:
+      test.weekly?Math.ceil((test.startedAt+OFFSET)/DAY)*DAY-OFFSET:dayStart(iso(test.startedAt))+DAY;
+    const passed=Math.max(0,Math.min(days,Math.floor((dayStart(iso(at))-start)/DAY)));
+    const left=days-passed;
+    if((left===0||test.restoredAt)&&!test.automatic)return null;
+    if(left===0||test.restoredAt)return {fill:100,label:'Сверка',detail:'Тест по дням закончен, итог ещё сверяется'};
+    return {fill:Math.round(100*passed/days),label:left+' дн.',detail:'Осталось '+left+' из '+days+' полных дней',price:number(test.after)};
+  }
   function profitTableHtml(at){
     const periods=profitTablePeriods(at),from=periods[5].from,to=periods[0].to;
     const snapshot=data?.from===from&&data?.to===to?data.orders:null;
@@ -1312,7 +1336,11 @@
     const settings=autoSettingsHtml(at);
     if(!snapshot&&pending)return heading+control+settings+'<div class="kaw-note">Загружаю таблицу…</div>';
     const needle=profitTableSearch.trim().toLocaleLowerCase('ru');
-    const ids=[...new Set(weeks.slice(0,5).flatMap(week=>[...week.keys()]))];
+    const priceTests=new Map(Object.entries(state.settings.kaspiPriceTests||{}).flatMap(([id,test])=>{
+      const status=prod(id)&&tablePriceTest(test,at);
+      return status?[[id,status]]:[];
+    }));
+    const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys()])];
     const itemName=id=>prod(id)?.name||weeks.find(w=>w.has(id))?.get(id)?.name||id;
     const latestWeekly=Object.values(state.settings.kaspiWeeklyReports||{}).filter(x=>x?.week>0&&x.from>=periods[4].from&&x.to<=to)
       .sort((a,b)=>b.week-a.week)[0];
@@ -1322,8 +1350,12 @@
       const key=String(plan.productId),pending=decisions.get(key)||[];
       pending.push(plan);decisions.set(key,pending);
     }
-    const rows=ids.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle))
-      .sort((a,b)=>(weeks[0].get(b)?.profit??-Infinity)-(weeks[0].get(a)?.profit??-Infinity)||itemName(a).localeCompare(itemName(b),'ru'));
+    const sortedByProfit=(items,week)=>items.sort((a,b)=>(week.get(b)?.profit??-Infinity)-(week.get(a)?.profit??-Infinity)
+      ||itemName(a).localeCompare(itemName(b),'ru',{numeric:true})||a.localeCompare(b));
+    const ranked=sortedByProfit([...ids],weeks[0]);
+    const currentPlaces=new Map(ranked.map((id,i)=>[id,i+1]));
+    const previousPlaces=new Map(sortedByProfit(ids.filter(id=>weeks[6].get(id)?.profit!=null),weeks[6]).map((id,i)=>[id,i+1]));
+    const rows=ranked.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle));
     const dated=(changes,field,fallback)=>{
       if(!changes?.length)return esc(fallback);
       return changes.map(x=>'<span class="kaw-profit-event">'+esc((number(x.before)!=null?cash(x.before)+' → ':'')+cash(x[field])+' · '+weekDate.format(x.at))+'</span>').join('');
@@ -1342,6 +1374,15 @@
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
+      const place=currentPlaces.get(id),previousPlace=previousPlaces.get(id);
+      const move=current?.profit!=null&&previousPlace!=null?previousPlace-place:null;
+      const rankHelp=move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
+        (move>0?'Поднялся':'Опустился')+' на '+Math.abs(move)+' · было '+previousPlace;
+      const rank='<span class="kaw-profit-rank" aria-label="'+esc('Место '+place+'. '+rankHelp)+'" title="'+esc(rankHelp)+'">'
+        +'<b>'+place+'</b>'+(move?'<small class="kaw-change '+(move>0?'up':'down')+'">'+(move>0?'↑':'↓')+Math.abs(move)+'</small>':'')+'</span>';
+      const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
+      const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
+      const testBadge=priceTest?'<small class="kaw-test-badge kaw-test-meter"'+meter+'>Тест · '+esc(priceTest.label)+'</small>':'';
       const delta=profitComparison(current,base);
       const tone=change=>change?.difference>0?'up':change?.difference<0?'down':'flat';
       const live=liveBids.get(id);
@@ -1358,25 +1399,24 @@
           row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
           '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),'—',
           conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
-          dated(row?.prices,'price',cash(row?.price)),
+          period.current&&priceTest?'<span class="kaw-test-price">'+esc(cash(priceTest.price??row?.price))+'</span>'
+            +'<small class="kaw-test-label">'+esc(priceTest.label)+'</small>':dated(row?.prices,'price',cash(row?.price)),
           period.current&&live?.size?esc(bids)+currentBidLabel:dated(row?.rates,'bid',row?.bids?.map(cash).join(' / ')||'—')
         ];
-        return '<div class="kaw-profit-week '+tone(diff)+'" role="row">'+cells.map((v,k)=>'<div role="cell"><small>'+profitTableLabels[k]+'</small>'+v+'</div>').join('')+'</div>';
+        return '<div class="kaw-profit-week '+tone(diff)+'" role="row">'+cells.map((v,k)=>'<div role="cell"'+(k===10&&period.current&&priceTest?' class="kaw-test-cell kaw-test-meter"'+meter:'')+'><small>'+profitTableLabels[k]+'</small>'+v+'</div>').join('')+'</div>';
       }).join('');
-      return '<details class="kaw-profit-item" data-ka-profit-item="'+esc(id)+'"'+(profitTableOpened.has(id)?' open':'')+'><summary>'
-        +'<b>'+esc(itemName(id))+'</b><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
+      return '<details class="kaw-profit-item'+(outOfStock?' kaw-profit-out':'')+'" data-ka-profit-item="'+esc(id)+'"'+(profitTableOpened.has(id)?' open':'')+'><summary>'
+        +rank+'<div class="kaw-profit-name"'+(outOfStock?' aria-label="'+esc(itemName(id)+' · Нет в наличии')+'"':'')+'><b>'+esc(itemName(id))+'</b>'+testBadge+'</div><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
         +'<span class="kaw-change '+tone(delta)+'">'+esc(profitComparisonText(delta))+'</span><span>'+esc(bids)+currentBidLabel+'</span></summary>'
         +((decisions.get(id)||[]).map(plan=>{
           const known=number(plan.profitBefore)!=null&&number(plan.profitAfter)!=null&&number(plan.delta)!=null;
           return '<p class="kaw-note'+(plan.red?' kaw-negative':'')+'"><b>Решение по ставке:</b> '+esc(plan.reason)
             +(known?' · '+esc(cash(plan.profitBefore)+' → '+cash(plan.profitAfter)+' с учётом сопутствующих заказов'):'')+'</p>';
         }).join(''))
-        +(()=>{const t=state.settings.kaspiPriceTests?.[id];return t?.automatic&&!t.stoppedAt&&!t.decision&&active(t,at)
-          ?'<p class="kaw-note">Тест цены · '+esc(cash(t.before)+' → '+cash(t.after))+' · до '+esc(weekDate.format(testEnd(t)-1))+'</p>':'';})()
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Текущая неделя считается по полным дням и сравнивается с теми же днями прошлой. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли. Стрелки показывают движение к тем же дням прошлой недели. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Текущая ставка при раскрытии не заменяет историю по неделям. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
