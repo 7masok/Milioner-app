@@ -24,7 +24,7 @@ test('whole-order price tier and margin including advertising',()=>{
   assert.equal(pricePlan(low)?.nextPrice,990);
   assert.equal(pricePlan({...low,metrics:{...low.metrics,cost:800}}),null);
   assert.equal(pricePlan({...low,price:990,metrics:{...low.metrics,cost:600}})?.nextPrice,953);
-  const productive={...low,price:990,metrics:{...low.metrics,totalQty:4,totalProfit:500,automationAdUnit:25}};
+  const productive={...low,price:990,metrics:{...low.metrics,totalQty:1,totalProfit:500,automationAdUnit:25,priceRaiseHistory:{sales:4,profit:500,adClicks:50,adOrders:1}}};
   assert.equal(pricePlan(productive)?.nextPrice,999);
   assert.equal(pricePlan({...low,metrics:{...low.metrics,automationFeeRate:null}}),null);
 });
@@ -40,4 +40,17 @@ test('attribution dedupes order aliases, reallocates line profit and excludes am
   assert.equal(ambiguous.adjustment.size,0);
   assert.deepEqual([...ambiguous.unknown],['a','b']);
   assert.equal(allocateAssisted([{products:new Map([['a',{productId:'a',lines:[{orders:1}]}]])}],orders).unknown.has('a'),true);
+});
+
+test('Kaspi price raise requires four distinct sales in complete history and a usable ad funnel',()=>{
+  const priceRaiseHistory={sales:4,profit:200,adClicks:50,adOrders:1};
+  const metrics={cost:100,bid:3,score:2,totalQty:1,totalProfit:200,automationFeeRate:.1,automationSpend:10,
+    automationAdUnit:10,priceRaiseHistory};
+  const row={price:390,stock:5,metrics};
+  assert.equal(pricePlan(row)?.nextPrice,429);
+  for(const gap of [{sales:1},{sales:3},{profit:0},{adClicks:29},{adClicks:51},{adClicks:null},{adOrders:null},{adOrders:0}]){
+    assert.equal(pricePlan({...row,metrics:{...metrics,priceRaiseHistory:{...priceRaiseHistory,...gap}}}),null);
+  }
+  assert.equal(pricePlan({...row,metrics:{...metrics,priceRaiseHistory:null}}),null);
+  assert.ok(pricePlan({...row,metrics:{...metrics,totalQty:0,orders:0,priceRaiseHistory:null}})?.discount);
 });

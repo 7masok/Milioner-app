@@ -59,7 +59,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
  // No network or business write capability is available in this context.
  ctx.save=()=>{throw Error('Report calculations cannot save warehouse data')};ctx.fetch=()=>{throw Error('Report calculations cannot access the network')};
  return {
-  async kaspiAdvertising({from,to,confirmedDays,bidChanges,test}){
+  async kaspiAdvertising({from,to,confirmedDays,bidChanges,test,includePriceRaiseHistory=false}){
    ctx.confirmedAdDays=new Set(confirmedDays);ctx.bidChanges=bidChanges;ctx.emptyTests={};
    loadAdsCalculations();
    const range={from,to};
@@ -87,6 +87,21 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    const totals={...model,byProduct:new Map(model.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
    const recent=ctx.kaspiAdOrderModel(orders,recentRange);
    const recentTotals={...recent,byProduct:new Map(recent.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
+   // The main report has already fetched at least 30 days of orders. A gap
+   // in the 28-day history rules out a raise without blocking the 7-day discount path.
+   let raiseSales,raiseCampaigns;
+   if(includePriceRaiseHistory){
+    const start28=ctx.dayStart(to)-27*86400000;
+    const range28={from:ctx.iso(start28),to};
+    if(Array.from({length:28},(_,i)=>ctx.iso(start28+i*86400000)).every(day=>ctx.confirmedAdDays.has(day))){
+     const baseline=ctx.kaspiAdOrderModel(orders,range28);
+     if(!baseline.incomplete){
+      raiseSales=new Map(baseline.products.filter(row=>row.productId&&!row.unknownCost).map(row=>[String(row.productId),row]));
+      raiseCampaigns=new Map(ctx.campaignRows(state.kaspiAdExpenses||[],range28.from,to,ctx.kaspiAdsMatchProduct,to)
+        .filter(campaign=>!campaign.manual).map(campaign=>[campaign.key,campaign]));
+     }
+    }
+   }
    const campaigns=ctx.campaignRows(state.kaspiAdExpenses||[],from,to,ctx.kaspiAdsMatchProduct,to);
    const claims=new Map();
    for(const campaign of campaigns)for(const row of campaign.products.values())for(const code of new Set(row.lines.flatMap(line=>line.orderCodes||[]))){
@@ -144,7 +159,12 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
      const rates=metrics.feeRate!=null?metrics:ctx.productTotal(row.productId,recentTotals);
      const decisionMetrics=metrics.totalProfit<0&&!metrics.totalPreliminary
       ? {...metrics,profit:Math.min(metrics.profit??0,metrics.totalProfit)} : metrics;
-     return {...metrics,cost,automationFeeRate:rates.feeRate,automationAdUnit:rates.adUnit,
+     const sales=raiseSales?.get(row.productId);
+     const raiseAds=raiseCampaigns?.get(campaign.key)?.products.get(row.linkKey || 'product:'+row.productId);
+     const priceRaiseHistory=sales&&raiseAds?.productId===row.productId&&raiseAds.sku===row.sku
+       ? {sales:sales.orderCount,profit:sales.profit,adClicks:ctx.sum(raiseAds.lines,'clicks'),adOrders:ctx.sum(raiseAds.lines,'orders')}
+       : null;
+     return {...metrics,cost,priceRaiseHistory,automationFeeRate:rates.feeRate,automationAdUnit:rates.adUnit,
       automationSpend:Number.isFinite(metrics.ads)?metrics.ads:row.spend,...ctx.testPriceTerms(cost,rates.feeRate==null?null:rates),
       bidProposal:ctx.weeklyBid({...decisionMetrics,productId:row.productId,weekStart:ctx.dayStart(to)+86400000},history)};
     }};

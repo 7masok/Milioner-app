@@ -16,6 +16,14 @@ export function kaspiDelivery2026(price){
   const base=price<1000?49.14:price<3000?149.14:price<5000?199.14:null;
   return base===null?null:Math.round(base*116)/100;
 }
+// Four separate sales, not four units or four ad-attributed orders.
+export function canTestHigherPrice(history) {
+  const {sales,profit,adClicks,adOrders}=history||{};
+  return Number.isSafeInteger(sales)&&sales>=4&&Number.isFinite(profit)&&profit>0
+    &&Number.isSafeInteger(adClicks)&&adClicks>=30
+    &&Number.isSafeInteger(adOrders)&&adOrders<=adClicks&&adOrders*50>=adClicks;
+}
+
 export function pricePlan(row) {
   const {price:p,stock,metrics:m}=row;
   if(!(stock>0&&Number.isFinite(p)&&p>0&&m.cost>0&&Number.isFinite(m.automationFeeRate)&&m.automationFeeRate>=0&&m.automationFeeRate<1
@@ -23,7 +31,7 @@ export function pricePlan(row) {
   const currentDelivery=kaspiDelivery2026(p);
   if(currentDelivery===null)return null;
   const discount=m.orders===0 && m.totalQty===0 && m.bid===3 && Number.isFinite(m.score) && m.score<3;
-  if(!discount && !(m.totalQty>0&&m.totalProfit>0))return null;
+  if(!discount && !canTestHigherPrice(m.priceRaiseHistory))return null;
   const target=discount?Math.ceil(p*.9):Math.floor(p*1.1);
   const ad=discount?Math.max(m.automationAdUnit,m.automationSpend,m.bid):m.automationAdUnit;
   const margin=(price,delivery)=>price*(1-m.automationFeeRate)-m.cost-delivery-ad;

@@ -1,4 +1,4 @@
-import {optedIn, weeklyDecision, pricePlan} from './kaspi-automation-policy.js';
+import {optedIn, weeklyDecision, pricePlan, canTestHigherPrice} from './kaspi-automation-policy.js';
 import {pool, transaction, withDatabaseReadClient} from './db.js';
 import {ensureCache} from './business-dashboard-cache.js';
 import {archiveKaspiWeeks, readKaspiWeekPriceChanges} from './kaspi-weekly-history.js';
@@ -259,11 +259,13 @@ function hasCurrentWeeklyBid(settings,id,now){
 }
 export async function startDailyTest(settings,price,accountId,now,applyPrice) {
   const id=price.productId;
-  if(dailySlotTaken(settings,now)||testBlocksProduct(settings.kaspiPriceTests?.[id],now)
+  if((price.nextPrice>price.price&&!canTestHigherPrice(price.metrics?.priceRaiseHistory))
+    ||dailySlotTaken(settings,now)||testBlocksProduct(settings.kaspiPriceTests?.[id],now)
     ||hasOpenBidTest(settings,id)||hasCurrentWeeklyBid(settings,id,now)||settings.kaspiWeeklyPriceDraft?.productId===id
     ||(price.campaignId && !optedIn(settings,{accountId,campaignId:price.campaignId}))||!await applyPrice())return null;
   const test={productId:id,name:price.name,before:price.price,after:price.nextPrice??price.metrics.testPriceFloor,
-    days:14,startedAt:now,daily:true,weekly:true,automatic:true,accountId,...(price.campaignId?{campaignId:price.campaignId,exposureTracked:true}:{})};
+    days:14,startedAt:now,daily:true,weekly:true,automatic:true,accountId,
+    ...(price.nextPrice>price.price?{raiseEvidence:price.metrics.priceRaiseHistory}:{}),...(price.campaignId?{campaignId:price.campaignId,exposureTracked:true}:{})};
   (settings.kaspiPriceTests||={})[id]=test;
   const period=kaspiReportWeek(now);
   const reports=settings.kaspiWeeklyReports||={};
@@ -288,7 +290,7 @@ async function runDailyPrice(settings,connection,now,readCache) {
   const feedStatus=await kaspiStockFeedStatus();
   if(!feedStatus.ready||feedStatus.lastFetchedAt<now-DAY)return;
   const from=iso(start-7*DAY),to=iso(start-DAY);
-  const report=await calculate(now,{from,to,...connection});
+  const report=await calculate(now,{from,to,...connection,includePriceRaiseHistory:true});
   readCache.report=report;
   if(report.incomplete)return;
   const {entries,campaignsByProduct}=await campaignEntries(report,connection,from,to,settings,now);
