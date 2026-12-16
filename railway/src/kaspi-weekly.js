@@ -144,11 +144,29 @@ export function kaspiReportWeek(now) {
   return {week,from:iso(week-7*DAY),to:iso(week-DAY)};
 }
 
-async function saveReport(period, patch) {
-  await ensureCache();
+const WEEKLY_FINAL = ['done','legacy','missed'];
+const WEEKLY_RETRY_MIN = [5,15,30,60];
+const weeklyDeadline = week => week + DAY + 18*3600000; // Tuesday 18:00 Almaty.
+
+export function kaspiWeeklyAttemptState(week, now, previous, providerRetryAt) {
+  if (WEEKLY_FINAL.includes(previous?.status)) return {status:'finished'};
+  const endsAt=weeklyDeadline(week);
+  if (now>=endsAt) return {status:'expired'};
+  if (providerRetryAt===undefined) {
+    return previous?.retryAt>now ? {status:'backoff'} : {status:'ready'};
+  }
+  const retryAttempts=(previous?.retryAttempts||0)+1;
+  const wait=WEEKLY_RETRY_MIN[Math.min(retryAttempts-1,WEEKLY_RETRY_MIN.length-1)]*60000;
+  const retryAt=Math.min(endsAt,Math.max(now+wait,Number(providerRetryAt)||0));
+  return {status:'running',reason:'retry',retryAttempts,retryAt};
+}
+
+async function saveReport(period, patch, {unfinishedOnly=false, skipCache=false}={}) {
+  if(!skipCache)await ensureCache();
   const changed=await warehouseEdit(async (settings,client) => {
     const history=settings.kaspiWeeklyReports || {};
     const old=history[period.week] || {};
+    if(unfinishedOnly&&WEEKLY_FINAL.includes(old.status))return false;
     const next={...old,...period,...patch};
     if (JSON.stringify(next)===JSON.stringify(old)) return false;
     next.updatedAt=Date.now();
@@ -160,7 +178,7 @@ async function saveReport(period, patch) {
   if(changed&&patch.status)console.info('KASPI_WEEKLY_REPORT',JSON.stringify({
     from:period.from,to:period.to,status:patch.status,reason:patch.reason||'',
     confirmedBids:patch.actions?.filter(row=>row.status==='applied').length,
-    hasPriceTest:Boolean(patch.priceTest)
+    hasPriceTest:Boolean(patch.priceTest), retryAttempts:patch.retryAttempts, retryAt:patch.retryAt
   }));
   if(changed&&patch.comparison)console.info('KASPI_WEEKLY_COMPARISON',JSON.stringify({
     from:period.from,to:period.to,previousFrom:patch.comparison.from,previousTo:patch.comparison.to
@@ -432,11 +450,20 @@ async function runCapBidTests(settings,connection,now,client) {
 }
 
 export async function runKaspiWeekly(client, now = Date.now()) {
-  const period=kaspiReportWeek(now), {week,from,to}=period;
+  const period=kaspiReportWeek(now), {week}=period;
   const settings = readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0] || {payload:{}}).settings || {};
   const previous=settings.kaspiWeeklyReports?.[week];
-  const connection = await kaspiMarketingService.state();
-  if (connection.connected && !connection.reconnect) await finishTests(settings, connection, now);
+  let connection;
+  try {
+    connection=await kaspiMarketingService.state();
+  } catch(error) {
+    await recordWeeklyFailure(period,now,previous,error);
+    throw error;
+  }
+  if(connection.connected&&!connection.reconnect){
+    try {await finishTests(settings,connection,now);}
+    catch(error){console.warn('Kaspi price test reconciliation:',String(error.message).slice(0,180));}
+  }
   try {
     if(await runCapBidTests(settings,connection,now,client)){
       const current=readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]||{payload:{}}).settings;
@@ -446,6 +473,24 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   const monday=midnight(now)===week, dailyReads={};
   try { if(!monday||previous?.status==='done')await runDailyPrice(settings,connection,now,dailyReads); }
   catch(error){console.warn('Kaspi daily price test:',String(error.message).slice(0,180));}
+  if(kaspiWeeklyAttemptState(week,now,previous).status==='backoff')return;
+  try {
+    await runWeeklyReport(client,now,period,settings,previous,connection);
+  } catch(error) {
+    await recordWeeklyFailure(period,now,previous,error);
+    throw error;
+  }
+}
+
+async function recordWeeklyFailure(period,now,previous,error) {
+  if(kaspiWeeklyAttemptState(period.week,now,previous).status!=='ready')return;
+  const failure=kaspiWeeklyAttemptState(period.week,now,previous,error?.retryAt??0);
+  await saveReport(period,failure,{unfinishedOnly:true,skipCache:true});
+}
+
+async function runWeeklyReport(client,now,period,settings,previous,connection) {
+  const {week,from,to}=period;
+  const canRun=kaspiWeeklyAttemptState(week,now,previous).status==='ready';
   const oldRun=settings.kaspiWeeklyRun?.week===week && settings.kaspiWeeklyRun.completed;
   if (['done','legacy','missed'].includes(previous?.status) && previous.totals && previous.totals.basis!=='orders') {
     const current=await calculate(now,{from,to,...connection});
@@ -454,7 +499,7 @@ export async function runKaspiWeekly(client, now = Date.now()) {
       ||!confirmed(new Set(connection.confirmedDays),week-7*DAY,week)});
     return;
   }
-  // A report can catch up after an outage. The existing Monday-only action schedule stays in force.
+  // Reports can catch up later, but automatic bid writes have a bounded recovery window.
   if(previous?.totals&&!Array.isArray(previous.weekPriceChanges)){
     const weekPriceChanges=await readKaspiWeekPriceChanges(client,week-7*DAY,week);
     await saveReport(period,{weekPriceChanges});
@@ -471,24 +516,25 @@ export async function runKaspiWeekly(client, now = Date.now()) {
     await addComparison(period,now,connection,current);
     if(previous.status==='done')return;
   }
-  if (previous?.status==='done' || (!monday && previous?.status==='missed' && previous.totals)) return;
+  if (previous?.status==='done' || (previous?.status==='missed' && previous.totals)) return;
   const missing=[];
   const days=new Set(connection.confirmedDays);
   for(let day=week-7*DAY;day<week;day+=DAY)if(!days.has(iso(day)))missing.push(iso(day));
   const blocked=!connection.connected||connection.reconnect?'connection':missing.length?'coverage':'';
-  if (blocked || !monday || oldRun) {
-    const status=oldRun?'legacy':monday?'waiting':'missed';
-    if (previous?.status===status && previous?.reason===blocked && JSON.stringify(previous.missing)===JSON.stringify(missing)
+  if (blocked || !canRun || oldRun) {
+    const status=oldRun?'legacy':canRun?'waiting':'missed';
+    const reason=blocked || (!canRun&&previous?.retryAttempts ? 'retry-expired' : '');
+    if (previous?.status===status && previous?.reason===reason && JSON.stringify(previous.missing)===JSON.stringify(missing)
       && (previous.totals || now-previous.updatedAt<3600000)) return;
-    await saveReport(period,{status,reason:blocked,missing});
-    const report=(monday&&dailyReads.report)||await calculate(now,{from,to,...connection});
+    await saveReport(period,{status,reason,missing,retryAt:null});
+    const report=await calculate(now,{from,to,...connection});
     const totals=missing.length===7
       ? {...report.weeklyTotals,spend:null,views:null,clicks:null,orders:null}
       : report.weeklyTotals;
     const legacyTest=oldRun && Object.values(settings.kaspiPriceTests||{}).find(test=>
       test.automatic && !test.daily && kaspiReportWeek(test.startedAt).week===week);
     const observed=oldRun ? observedBids(report,connection,week,week+DAY) : [];
-    await saveReport(period,{totals,preliminary:report.incomplete||missing.length>0,observed,
+    await saveReport(period,{status,reason,missing,retryAt:null,totals,preliminary:report.incomplete||missing.length>0,observed,
       weekBidChanges:observedBids(report,connection,week-7*DAY,week),
       ...(legacyTest?{priceTest:legacyTest}:{})});
     if(!previous?.comparison)await addComparison(period,now,connection,oldRun?report:null);
@@ -496,11 +542,11 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   }
 
   if (previous?.reason==='finance' && now < week+18*3600000 && now-previous.updatedAt<15*60000) return;
-  const report=(monday&&dailyReads.report)||await calculate(now,{from,to,...connection});
+  const report=await calculate(now,{from,to,...connection});
   const complete=!report.incomplete;
   if (!complete && now < week + 18*3600000 && settings.kaspiWeeklyRun?.week!==week) {
     await saveReport(period,{
-      status:'waiting',reason:'finance',missing:[],totals:report.weeklyTotals,preliminary:true
+      status:'waiting',reason:'finance',missing:[],retryAt:null,totals:report.weeklyTotals,preliminary:true
     });
     if(!previous?.comparison)await addComparison(period,now,connection);
     return;
@@ -551,6 +597,7 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   await saveReport(period,{...reportState,actions});
   for (const bid of actions) {
     if (bid.status==='applied') continue;
+    if(Date.now()>=weeklyDeadline(week))return;
     if (Math.abs(bid.bid-bid.before)>3.00001 || live.get(key(bid))!==bid.before) {
       bid.status='skipped';
       continue;

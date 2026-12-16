@@ -1011,8 +1011,10 @@
         skuToProduct.set(sku,skuToProduct.has(sku)&&skuToProduct.get(sku)!==item.id?null:item.id);
       }
       const statuses={running:'Ставки проверяются',waiting:'Ждём данные для решения',missed:'Понедельничная проверка пропущена'};
+      const formatAlmatyDateTime=at=>new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Almaty',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(at);
       const reasons={connection:'Требуется подключить Kaspi Маркетинг.',coverage:'Подтверждены '+(7-(report.missing?.length||0))+' из 7 дней.',
-        finance:'Заказы и рекламные расходы сверяются.',retry:'Часть ставок ждёт ответа Kaspi.'};
+        finance:'Заказы и рекламные расходы сверяются.',retry:report.retryAt ? 'Технический сбой. Повтор после '+formatAlmatyDateTime(report.retryAt)+'.' : 'Технический сбой. Задача будет повторена.',
+        'retry-expired':'Время для автоповторов вышло. Неподтверждённые ставки не меняем.'};
       const products=new Map();
       function productRow(id,name){
         if(!id)return null;
