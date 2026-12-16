@@ -112,3 +112,36 @@ test('the first 30-tenge jump uses a Monday experiment and a completed jump is n
  assert.equal(firstThirtyBidCandidate({...row,metrics:{...row.metrics,totalProfit:1400}},[],true),false);
  assert.equal(capBidWinner({before:18,after:30,baseline:{profit:3000}},{profit:2500}),18);
 });
+
+test('unfinished Kaspi weekly jobs recover through Tuesday, but finished jobs are never retried',async()=>{
+  const {kaspiReportWeek,kaspiWeeklyAttemptState}=await import('../src/kaspi-weekly.js');
+  const monday=Date.parse('2026-12-21T09:00:00+05:00');
+  const {week}=kaspiReportWeek(monday);
+  const tuesday=Date.parse('2026-12-22T17:59:00+05:00');
+  assert.equal(kaspiReportWeek(tuesday).week,week);
+  assert.equal(kaspiWeeklyAttemptState(week,tuesday,undefined).status,'ready');
+  assert.equal(kaspiWeeklyAttemptState(week,tuesday,{status:'waiting',reason:'coverage'}).status,'ready');
+  for(const status of ['done','legacy','missed']){
+    assert.deepEqual(kaspiWeeklyAttemptState(week,tuesday,{status,actions:[]},0),{status:'finished'});
+  }
+  assert.equal(kaspiWeeklyAttemptState(week,tuesday+60000,{status:'running'}).status,'expired');
+});
+
+test('Kaspi weekly retry survives restart, backs off, and honors the provider retry time',async()=>{
+  const {kaspiReportWeek,kaspiWeeklyAttemptState}=await import('../src/kaspi-weekly.js');
+  let now=Date.parse('2026-12-21T09:00:00+05:00');
+  const {week}=kaspiReportWeek(now);
+  let saved;
+  for(const [index,minutes] of [5,15,30,60,60].entries()){
+    saved=JSON.parse(JSON.stringify(kaspiWeeklyAttemptState(week,now,saved,0)));
+    assert.deepEqual(saved,{status:'running',reason:'retry',retryAttempts:index+1,retryAt:now+minutes*60000});
+    assert.equal(kaspiWeeklyAttemptState(week,saved.retryAt-1,saved).status,'backoff');
+    now=saved.retryAt;
+    assert.equal(kaspiWeeklyAttemptState(week,now,saved).status,'ready');
+  }
+  const provider=now+90*60000;
+  assert.equal(kaspiWeeklyAttemptState(week,now,saved,provider).retryAt,provider);
+  const end=Date.parse('2026-12-22T18:00:00+05:00');
+  assert.equal(kaspiWeeklyAttemptState(week,end-1,undefined,end+90000).retryAt,end);
+  assert.equal(kaspiWeeklyAttemptState(week,end,saved,0).status,'expired');
+});
