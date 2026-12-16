@@ -725,6 +725,25 @@ test('product table shows the current week and four full weeks, a matched-days c
  assert.match(panel.innerHTML,/<button[^>]+data-ka-profit-full/);
 });
 
+test('advertising conversion compares equivalent weeks only with known orders and positive clicks',async()=>{
+ const allDays=Array.from({length:35},(_,i)=>new Date(at-(i+1)*day).toISOString().slice(0,10));
+ const last={date:'2026-11-10',sku:'A',amount:20,clicks:10,orders:2};
+ const samePriorWeekButOutsideMatchedDays={date:'2026-11-13',sku:'A',amount:20,clicks:10,orders:0};
+ for(const [clicks,orders,days,expected] of [
+   [20,6,allDays,/6 <small[^>]+>\(30%\)<\/small> <small[^>]+>\+10 п\. п\./],
+   [20,0,allDays,/0 <small[^>]+>\(0%\)<\/small> <small[^>]+>-20 п\. п\./],
+   [20,undefined,allDays,/Рекл\. заказы<\/small>—<\/div>/],
+   [0,0,allDays,/0 <small[^>]+>\(—\)<\/small><\/div>/],
+   [20,6,allDays.filter(d=>d!=='2026-11-09'),/6 <small[^>]+>\(30%\)<\/small><\/div>/],
+ ]){
+   const now={date:'2026-11-17',sku:'A',amount:20,clicks,orders};
+   const panel=mount([batch(19,1,[now,last,samePriorWeekButOutsideMatchedDays])],{},[],{confirmedDays:days},{},null);
+   await new Promise(setImmediate);
+   const row=panel.innerHTML.match(/<div class="kaw-profit-week [\s\S]*?(?=<div class="kaw-profit-week )/)[0];
+   assert.match(row,expected);
+ }
+});
+
 test('Kaspi product rows show relative places and an independent out-of-stock color',async()=>{
  const products=[{...product,name:'Товар А'},{...other,name:'Товар Б'},{id:'r',name:'Товар В',kaspi:'C'}];
  const result=(to)=>to==='2026-11-17'?[200,100,0]:to==='2026-11-10'?[50,150,null]:[20,10,null];
