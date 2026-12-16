@@ -887,3 +887,72 @@ test('a week without a rate observation labels only the last known earlier value
  await new Promise(setImmediate);
  assert.match(panel.innerHTML,/<small>Ставка<\/small><span[^>]+>33 ₸[^<]+<small[^>]+>Последняя известная/);
 });
+
+test('imports the selected Analytics range and compares matching days with last week',async()=>{
+ const settings={kaspiTrafficReports:{'2026-11-09/2026-11-10':{rows:{p:{clicks:50,qty:2}}}}};
+ let saved=0;
+ const panel=mount([],{},[],{},{state:{settings,kaspiAdExpenses:[],products:[product,other]},
+  save:()=>saved++,
+  loadXlsxLibrary:async()=>({read:()=>({SheetNames:['Товары'],Sheets:{Товары:{}}}),
+    utils:{sheet_to_json:()=>[['Отчёт'],['Артикул','Товар','Продано товаров','Клики'],
+      ['A','Брелок','3','60'],['NOT-LINKED','Другой',1,100],['Итого','',4,160]]}}),
+ },null);
+ const file={size:500,arrayBuffer:async()=>new ArrayBuffer(8)};
+ await panel.submit({dataset:{kaTrafficImport:''},elements:{from:{value:'2026-11-16'},to:{value:'2026-11-17'},file:{files:[file]}},
+  querySelector:()=>({disabled:false})});
+ assert.equal(saved,1);
+ assert.equal(settings.kaspiTrafficReports['2026-11-16/2026-11-17'].rows.p.clicks,60);
+ assert.match(panel.innerHTML,/<small>Все переходы<\/small>60<span[^>]+>Общая: 5% <small[^>]+>\+1 п.п./);
+ assert.match(panel.innerHTML,/Без рекламы: —/);
+ assert.match(panel.innerHTML,/Пропущено строк: 1/);
+});
+
+test('subtracts the purchased SKU quantities once, not the summary ad order count',async()=>{
+ const settings={kaspiTrafficReports:{'2026-11-16/2026-11-17':{rows:{p:{clicks:100,qty:5}}}}};
+ const purchase={lines:[{productId:'p',qty:2},{productId:'q',qty:1}]};
+ const unrelated={lines:[{productId:'q',qty:4}]};
+ const d='2026-11-17';
+ const items=[
+   batch(19,1,[{date:d,sku:'A',amount:15,clicks:30,orders:2,orderCodes:['001','002']}]),
+   batch(20,1,[{date:d,sku:'A',amount:20,clicks:20,orders:1,orderCodes:['ID-1']}]),
+ ];
+ const show=async (reports,days=['2026-11-16','2026-11-17'])=>{
+   const panel=mount(reports,{},[],{confirmedDays:days},{state:{settings,kaspiAdExpenses:reports,products:[product,other]},
+    window:{kaspiAdOrderModel:()=>({products:[{productId:'p',qty:5,profit:100}],byCode:new Map([
+     ['001',purchase],['ID-1',purchase],['002',unrelated]])})},
+   },null);
+   await new Promise(setImmediate);
+   return panel.innerHTML;
+ };
+ let html=await show(items);
+ assert.match(html,/Общая: 5%/);
+ assert.match(html,/Без рекламы: ≈ 6%/);
+ assert.match(html,/<small>Рекл\. заказы<\/small>3 <small[^>]+>\(6%\)/);
+ html=await show(items,['2026-11-17']);
+ assert.doesNotMatch(html,/Без рекламы: ≈/);
+ const broken=structuredClone(items);
+ delete broken[1].lines[0].orderCodes;
+ html=await show(broken);
+ assert.match(html,/Общая: 5%/);
+ assert.doesNotMatch(html,/Без рекламы: ≈/);
+});
+
+test('weekly ad conversion loads exact-period campaign counts when daily expense report has no orders',async()=>{
+ const date='2026-11-17';
+ const calls=[];
+ const panel=mount([batch(19,1,[{date,sku:'A',amount:30,clicks:20}])],{},[],
+   {confirmedDays:['2026-11-16',date]},{
+    adsApi:async url=>{
+      const query=new URL(url,'https://warehouse.example').searchParams;
+      calls.push(query);
+      return {accountId:'42',campaignId:'19',from:query.get('from'),to:query.get('to'),
+        products:[{sku:'A',clicks:25,orders:2}]};
+    },
+   },null);
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/<small>Рекл\. заказы<\/small>—/);
+ panel.expand({kaProfitItem:'p'});
+ await new Promise(setImmediate);
+ assert.ok(calls.some(q=>q.get('metricsOnly')==='1'&&q.get('from')==='2026-11-16'&&q.get('to')===date));
+ assert.match(panel.innerHTML,/<small>Рекл\. заказы<\/small>2 <small[^>]+>\(8%\)/);
+});

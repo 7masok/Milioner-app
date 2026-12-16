@@ -514,18 +514,20 @@ export function createKaspiMarketingService({
         || from>to || to>localDay(now()) || dates[1]-dates[0]>30*DAY) throw fail('Проверьте магазин, кампанию и период до 31 дня',400);
       if (!data?.account || data.reconnect) throw fail('Подключите Kaspi Маркетинг',409);
       if (String(data.account.id)!==accountId) throw fail('Подключён другой магазин Kaspi',409);
-      const key=JSON.stringify([accountId,data.account.profileId,campaignId,from,to]);
+      const metricsOnly=input?.metricsOnly==='1';
+      const key=JSON.stringify([accountId,data.account.profileId,campaignId,from,to,metricsOnly]);
       const cached=productStatsCache.get(key);
       if (cached && now()-cached.updatedAt<5*60_000) return cached;
       if (data.providerRetryAt>now()) throw fail('Дождитесь окончания ограничения Kaspi',429,{retryAt:data.providerRetryAt});
       const query=new URLSearchParams({StartDate:from,EndDate:to});
       const path=ADS_API+'v5/merchant/'+accountId+'/campaign/'+campaignId+'/products?'+query;
-      let result;
+      let result, renewed=false;
       try {
         try { result=await request(path,data.cookies); }
         catch (error) {
           if (error.status!==401) throw error;
           Object.assign(data,await login(data));
+          renewed=true;
           result=await request(path,data.cookies);
         }
       } catch (error) {
@@ -550,8 +552,8 @@ export function createKaspiMarketingService({
         return item;
       });
       const snapshot={ok:true,accountId,campaignId,from,to,updatedAt:now(),products};
-      saveBidObservations(data,snapshot);
-      await write(data);
+      if (!metricsOnly) saveBidObservations(data,snapshot);
+      if (!metricsOnly || renewed) await write(data);
       for (const [id,entry] of productStatsCache) if (now()-entry.updatedAt>=5*60_000) productStatsCache.delete(id);
       productStatsCache.set(key,snapshot);
       return snapshot;

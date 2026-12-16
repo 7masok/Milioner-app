@@ -398,6 +398,8 @@
     .kaw-auto-campaign { display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--ka-border);padding:5px 0; }
     .kaw-auto-campaign button { min-height:36px;border-radius:8px;border:1px solid var(--ka-border);background:white; }
     .kaw-auto-campaign button[aria-pressed="true"] { background:#e5f6eb;color:#196c40;border-color:#acd9b9; }
+    .kaw-auto-settings form[data-ka-traffic-import] { display:flex;gap:6px;flex-wrap:wrap;align-items:center; }
+    .kaw-auto-settings form[data-ka-traffic-import] input { max-width:100%; }
     .kaw-profit-control { display:flex;gap:8px;align-items:center;margin:8px 0; }
     .kaw-profit-control button { flex:none;min-height:38px;padding:4px 10px;border:1px solid var(--ka-border);border-radius:9px;background:#fff;color:var(--ka-ink);font:inherit;font-size:12px; }
     .kaw-profit-control input { flex:1;min-width:0;box-sizing:border-box; }
@@ -513,17 +515,19 @@
   }
 
   const statsKey = (campaign,from,to) => JSON.stringify([campaign.key,from,to]);
-  function readProductStats(campaigns,from,to) {
+  function readProductStats(campaigns,from,to,{metricsOnly=false}={}) {
+    const requests=[];
     if (typeof adsApi!=='function') return;
     for (const campaign of campaigns) {
       const native=/^([0-9]+):([0-9]+)$/.exec(campaign.key);
       if (!native) continue;
-      const key=statsKey(campaign,from,to), cached=productStats.get(key), at=Date.now();
+      const key=(metricsOnly?'metrics:':'')+statsKey(campaign,from,to), cached=productStats.get(key), at=Date.now();
       if (cached && (cached.pending || at-cached.updatedAt<5*60000)) continue;
       const record={accountId:native[1],campaignId:native[2],pending:true,updatedAt:at,items:cached?.items};
       productStats.set(key,record);
       const query=new URLSearchParams({accountId:native[1],campaignId:native[2],from,to});
-      adsApi('/api/kaspi-marketing/products?'+query).then(snapshot=>{
+      if(metricsOnly)query.set('metricsOnly','1');
+      requests.push(adsApi('/api/kaspi-marketing/products?'+query).then(snapshot=>{
         if (snapshot.accountId!==native[1] || snapshot.campaignId!==native[2] || snapshot.from!==from
           || snapshot.to!==to || !Array.isArray(snapshot.products)) throw Error('Не совпал период статистики Kaspi.');
         record.items=new Map(snapshot.products.map(row=>[String(row.sku),row]));
@@ -534,8 +538,9 @@
           record.updatedAt=Date.now();
           statsVersion++;
           draw(false);
-        });
+        }));
     }
+    return Promise.all(requests);
   }
 
   function readAnalytics(from, to, list, at) {
@@ -1213,6 +1218,128 @@
     return [{from:iso(start),to:iso(end-DAY),current:true},...past,
       {from:past[0].from,to:iso(end-8*DAY)}];
   }
+  let trafficImportOpen=false, trafficImportBusy=false, trafficImportStatus='';
+  const trafficKey=(from,to)=>from+'/'+to;
+  const trafficHeader=x=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ').replace(/ё/g,'е');
+  function parseTrafficSheet(rows,products){
+    const header=re=>rows.findIndex(row=>row.some(x=>re.test(trafficHeader(x))));
+    const at=header(/^(клики|количество кликов|переходы в карточку)$/);
+    if(at<0)throw Error('В отчёте нет колонки «Клики».');
+    const ix=re=>rows[at].findIndex(x=>re.test(trafficHeader(x)));
+    const click=ix(/^(клики|количество кликов|переходы в карточку)$/);
+    const sold=ix(/^(продано товаров|продано(?:,? шт\.?)?|количество проданных товаров)$/);
+    const sku=ix(/^(sku|артикул(?: продавца)?|код товара(?: продавца)?)$/);
+    const name=ix(/^(товар|название(?: товара)?|наименование(?: товара)?)$/);
+    if(sold<0||sku<0&&name<0)throw Error('Нужны «Продано товаров» и артикул или название товара.');
+    const keys=(values,read)=>{const map=new Map();for(const item of values)for(const key of new Set(read(item).filter(Boolean))) {
+      const id=String(item.id);map.set(key,map.has(key)&&map.get(key)!==id?null:id);
+    }return map;};
+    const codes=keys(products,item=>kaspiSkus(item).map(x=>String(x??'').trim()));
+    const names=keys(products.filter(item=>kaspiSkus(item).some(Boolean)),item=>[trafficHeader(item.name)]);
+    const integer=x=>{const v=String(x??'').replace(/\s/g,'');return /^\d+$/.test(v)&&Number.isSafeInteger(+v)?+v:null;};
+    const out=new Map(),duplicates=new Set();
+    let skipped=0;
+    for(const row of rows.slice(at+1)){
+      const code=String(row[sku]??'').trim(),label=trafficHeader(row[name]);
+      if((!code&&!label)||[label,trafficHeader(code)].some(x=>/^(итого|всего|total)$/.test(x)))continue;
+      const id=code?codes.get(code):names.get(label),clicks=integer(row[click]),qty=integer(row[sold]);
+      if(!id||clicks==null||qty==null){skipped++;continue;}
+      if(out.has(id))duplicates.add(id);
+      else out.set(id,{clicks,qty});
+    }
+    for(const id of duplicates){out.delete(id);skipped++;}
+    if(!out.size)throw Error('Не удалось сопоставить ни одного товара с «Складом».');
+    return {rows:Object.fromEntries(out),skipped};
+  }
+  function trafficFor(period){
+    const reports=state.settings.kaspiTrafficReports||{};
+    const exact=reports[trafficKey(period.from,period.to)]?.rows;
+    if(exact)return exact;
+    const days=[];
+    for(let d=dayStart(period.from);d<=dayStart(period.to);d+=DAY){
+      const key=iso(d),rows=reports[trafficKey(key,key)]?.rows;
+      if(!rows)return {};
+      days.push(rows);
+    }
+    return Object.fromEntries(Object.entries(days[0]||{}).flatMap(([id])=>
+      days.every(day=>Object.hasOwn(day,id))?[[id,days.reduce((a,day)=>({
+        clicks:a.clicks+day[id].clicks,qty:a.qty+day[id].qty
+      }),{clicks:0,qty:0})]]:[]));
+  }
+  function trafficImportHtml(periods,at){
+    const valid=periods.slice(0,5).filter(period=>period.from<=period.to);
+    const selected=valid[0];
+    return '<details class="kaw-auto-settings" data-ka-traffic-settings'+(trafficImportOpen?' open':'')+'><summary>Загрузить Kaspi Аналитику</summary>'
+      +'<p class="kaw-note">Kaspi Pay → Аналитика → Товары → скачать Excel. Выбери здесь те же даты, что и в файле (до 7 дней, только завершённые дни).</p>'
+      +'<form data-ka-traffic-import><label>С <input name="from" type="date" required max="'+iso(at-DAY)+'" value="'+(selected?.from||'')+'"></label> '
+      +'<label>по <input name="to" type="date" required max="'+iso(at-DAY)+'" value="'+(selected?.to||'')+'"></label> '
+      +'<input name="file" type="file" aria-label="Excel из Kaspi Аналитики" accept=".xlsx,.xls" required> '
+      +'<button type="submit"'+(trafficImportBusy?' disabled':'')+'>Загрузить</button></form>'
+      +(trafficImportStatus?'<p class="kaw-note" role="status">'+esc(trafficImportStatus)+'</p>':'')+'</details>';
+  }
+  async function importTraffic(form){
+    if(trafficImportBusy||!requireWarehouseEditReady())return;
+    const from=form.elements.from.value,to=form.elements.to.value,file=form.elements.file.files[0];
+    if(!file||file.size>5*1024*1024||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(from)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(to)
+      ||from>to||to>=iso(Date.now())||dayStart(to)-dayStart(from)>6*DAY){
+      trafficImportStatus='Нужен Excel до 5 МБ и период до 7 полных дней.';
+      draw(false);return;
+    }
+    trafficImportBusy=true;
+    form.querySelector('button').disabled=true;
+    try{
+      const XLSX=await loadXlsxLibrary();
+      const book=XLSX.read(await file.arrayBuffer(),{type:'array',sheetRows:5001});
+      let parsed,error;
+      for(const sheet of book.SheetNames){
+        const rows=XLSX.utils.sheet_to_json(book.Sheets[sheet],{header:1,raw:false,defval:''});
+        if(rows.length>5000){error=Error('В файле больше 5000 строк.');continue;}
+        try{parsed=parseTrafficSheet(rows,state.products||[]);break;}catch(e){error=e;}
+      }
+      if(!parsed)throw error||Error('Не удалось прочитать отчёт.');
+      if(!requireWarehouseEditReady())return;
+      const key=trafficKey(from,to);
+      const next={...state.settings.kaspiTrafficReports,[key]:{rows:parsed.rows}};
+      state.settings.kaspiTrafficReports=Object.fromEntries(Object.entries(next)
+        .filter(([key])=>key===trafficKey(from,to)||key.slice(11)>=iso(Date.now()-90*DAY)));
+      save();
+      trafficImportStatus='Загружено: '+Object.keys(parsed.rows).length+' · '+from+' — '+to
+        +(parsed.skipped?' · Пропущено строк: '+parsed.skipped:'');
+    }catch(error){trafficImportStatus=error.message||'Не удалось загрузить отчёт.';}
+    finally{trafficImportBusy=false;draw(false);}
+  }
+  // The advertising summary can include other products and cancelled orders.
+  // Only remove quantities from matching, deduplicated purchases in this range.
+  function attributedPurchases(lines,coverage,orderModel){
+    if(!coverage||!orderModel?.byCode||orderModel.historyIncomplete)return null;
+    const orders=new Set();
+    for(const line of lines){
+      const reported=number(line.orders);
+      const codes=Array.isArray(line.orderCodes)?new Set(line.orderCodes.map(String)):null;
+      if(reported===0&&!codes?.size)continue;
+      if(reported==null||!codes||codes.size!==reported)return null;
+      for(const code of codes){
+        if(!orderModel.byCode.has(code))return null;
+        const order=orderModel.byCode.get(code);
+        if(order)orders.add(order);
+      }
+    }
+    const qty=new Map();
+    for(const order of orders)for(const line of order.lines||[]){
+      const id=String(line.productId??'');
+      const quantity=number(line.qty??line.quantity);
+      if(!id||!Number.isSafeInteger(quantity)||quantity<0)return null;
+      qty.set(id,(qty.get(id)||0)+quantity);
+    }
+    return qty;
+  }
+  const percentOf=(n,d)=>Number.isFinite(n)&&n>=0&&Number.isFinite(d)&&d>0?100*n/d:null;
+  function conversionSplit(total,paidClicks,paidQty,verifiedQty){
+    if(!total)return {};
+    const overall=percentOf(total.qty,total.clicks);
+    if(verifiedQty!==total.qty||paidQty==null||paidQty>total.qty||paidClicks==null||paidClicks>total.clicks)return {overall};
+    return {overall,unattributed:percentOf(total.qty-paidQty,total.clicks-paidClicks)};
+  }
   function profitTableModel(periods,snapshot){
     const reports=Object.values(state.settings.kaspiWeeklyReports||{});
     const priceChanges=reports.flatMap(week=>week.weekPriceChanges||[]);
@@ -1259,15 +1386,23 @@
       const coverage=confirmedDays===totalDays;
       const orderModel=snapshot&&window.kaspiAdOrderModel?.(snapshot,period);
       const orders=new Map((orderModel?.products||[]).filter(row=>row.productId).map(row=>[String(row.productId),row]));
-      const ads=new Map();
+      const traffic=trafficFor(period),ads=new Map(),adStats=new Map(),allAdLines=[];
+      let unmatchedClicks=false;
       for(const campaign of reportFor(from,to).rows)for(const row of campaign.products.values()){
+        allAdLines.push(...row.lines);
+        if(!row.productId&&row.lines.some(line=>number(line.clicks)!==0))unmatchedClicks=true;
         if(!row.productId||!row.lines.length)continue;
         const id=String(row.productId),lines=ads.get(id)||[];
         lines.push(...row.lines);ads.set(id,lines);
+        const record=productStats.get('metrics:'+statsKey(campaign,from,to));
+        const stats=adStats.get(id)||new Map();
+        stats.set(JSON.stringify([campaign.key,row.sku]),record&&!record.error?record.items?.get(String(row.sku)):null);
+        adStats.set(id,stats);
       }
+      const paidQty=attributedPurchases(allAdLines,coverage,orderModel);
       const output=new Map();
       const observedIds=[...observationsById].filter(([,items])=>items.some(x=>x.at>=start&&x.at<end)).map(([id])=>id);
-      for(const id of new Set([...orders.keys(),...ads.keys(),...observedIds])){
+      for(const id of new Set([...orders.keys(),...ads.keys(),...observedIds,...Object.keys(traffic)])){
         const item=orders.get(id),lines=ads.get(id)||[];
         const complete=coverage&&orderModel&&!orderModel.incomplete&&!item?.unknownCost;
         const partialAd={};
@@ -1294,10 +1429,22 @@
         const earlierPrice=(priceById.get(id)||[]).filter(x=>x.at<start).sort((a,b)=>b.at-a.at)[0];
         const priceSnapshot=reports.filter(w=>w.pricesCapturedAt>0&&w.pricesCapturedAt<end&&number(w.prices?.[id])!=null)
           .sort((a,b)=>b.pricesCapturedAt-a.pricesCapturedAt)[0];
-        output.set(id,{name:item?.name||prod(id)?.name||id,profit:item&&!item.unknownCost?number(item.profit):null,
-          views:measured('views'),clicks:measured('clicks'),carts:measured('carts'),adOrders:measured('orders'),
+        const clicks=measured('clicks'),adOrders=measured('orders');
+        const paidClicks=coverage&&!unmatchedClicks&&(lines.length===0||clicks!==null&&!partialAd.clicks)?clicks??0:null;
+        const split=conversionSplit(traffic[id],paidClicks,paidQty?.get(id)??(paidQty?0:null),
+          orderModel&&!orderModel.historyIncomplete?number(item?.qty)??0:null);
+        const live=[...(adStats.get(id)?.values()||[])];
+        const liveComplete=coverage&&live.length&&live.every(x=>number(x?.orders)!=null&&number(x?.clicks)!=null);
+        const useLive=liveComplete&&(adOrders==null||partialAd.orders||partialAd.clicks);
+        const visibleOrders=useLive?sum(live,'orders'):adOrders;
+        const adClicks=useLive?sum(live,'clicks'):clicks;
+        if(useLive)partialAd.orders=false;
+        const pairedOrders=useLive||sameRows('orders');
+        const adConversion=coverage&&pairedOrders&&!partialAd.orders&&(useLive||!partialAd.clicks)?percentOf(visibleOrders,adClicks):null;
+        output.set(id,{traffic:traffic[id],...split,adConversion,adClicks,name:item?.name||prod(id)?.name||id,profit:item&&!item.unknownCost?number(item.profit):null,
+          views:measured('views'),clicks,carts:measured('carts'),adOrders:visibleOrders,
           qty:orderModel&&!orderModel.historyIncomplete&&item?number(item.qty):null,
-          spend,partialAd,confirmedDays,totalDays,pairedCarts:sameRows('carts'),pairedOrders:sameRows('orders'),
+          spend,partialAd,confirmedDays,totalDays,pairedCarts:sameRows('carts'),pairedOrders,
           prices,rates,bids,seen,lastKnown:[...lastKnown.values()],price:number(earlierPrice?.price??priceSnapshot?.prices?.[id]),
           preliminary:!complete});
       }
@@ -1316,6 +1463,19 @@
     const period=profitBidPeriod(Date.now());
     const campaigns=profitBidCampaigns(period).filter(c=>[...c.products.values()].some(row=>String(row.productId)===id));
     readProductStats(campaigns,period.from,period.to);
+  }
+  let openMetricsQueue=Promise.resolve();
+  function readOpenProductConversion(id,at){
+    openMetricsQueue=openMetricsQueue.then(async()=>{
+      for(const [i,period] of profitTablePeriods(at).entries()){
+        if(i===5||period.from>period.to||!profitTableOpened.has(id)||mode!=='profit')continue;
+        const {from,to}=period;
+        if(!Array.from({length:1+(dayStart(to)-dayStart(from))/DAY},(_,j)=>iso(dayStart(from)+j*DAY)).every(day=>confirmedAdDays.has(day)))continue;
+        const candidates=reportFor(from,to).rows.filter(c=>!c.manual&&[...c.products.values()].some(r=>r.productId===id&&r.lines.length));
+        if(!candidates.some(c=>[...c.products.values()].some(r=>r.productId===id&&r.lines.some(l=>number(l.orders)==null||number(l.clicks)==null))))continue;
+        for(const campaign of candidates)await readProductStats([campaign],from,to,{metricsOnly:true});
+      }
+    }).catch(()=>{});
   }
   function liveTableBids(period){
     const bids=new Map();
@@ -1347,13 +1507,13 @@
   function profitTableHtml(at){
     const periods=profitTablePeriods(at),from=periods[5].from,to=periods[0].to;
     const snapshot=data?.from===from&&data?.to===to?data.orders:null;
-    const refs=[from,to,snapshot,state.kaspiAdExpenses,state.products,state.settings.kaspiWeeklyReports,state.settings.kaspiPriceTests,confirmedAdDays,bidChanges,bidObservations];
+    const refs=[from,to,snapshot,state.kaspiAdExpenses,state.products,state.settings.kaspiWeeklyReports,state.settings.kaspiPriceTests,state.settings.kaspiTrafficReports,confirmedAdDays,bidChanges,bidObservations,statsVersion];
     if(!profitTableMemo||refs.some((x,i)=>x!==profitTableMemo.refs[i]))profitTableMemo={refs,weeks:profitTableModel(periods,snapshot)};
     const weeks=profitTableMemo.weeks;
     const heading='<div class="kaw-overview"><b>Таблица · текущая и 4 прошлые недели</b><span>'+esc(weekDate.formatRange(dayStart(periods[4].from),dayStart(to)))+'</span></div>';
     const control='<div class="kaw-profit-control">'+button('profit-full','1',profitTableFull?'Свернуть экран':'На весь экран','')
       +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>';
-    const settings=autoSettingsHtml(at);
+    const settings=autoSettingsHtml(at)+trafficImportHtml(periods,at);
     if(!snapshot&&pending)return heading+control+settings+'<div class="kaw-note">Загружаю таблицу…</div>';
     const needle=profitTableSearch.trim().toLocaleLowerCase('ru');
     const priceTests=new Map(Object.entries(state.settings.kaspiPriceTests||{}).flatMap(([id,test])=>{
@@ -1413,6 +1573,18 @@
       const percent=paired&&clicks>0?compactFormat.format(100*count/clicks)+'%':'—';
       return adValue(count,partial)+' <small title="Доля от рекламных кликов по тем же строкам отчёта">('+esc(percent)+')</small>';
     };
+    const rateDelta=(rate,prior)=>{
+      if(rate==null||prior==null)return '';
+      const delta=Math.round((rate-prior)*10)/10;
+      return ' <small class="kaw-change '+(delta>0?'up':delta<0?'down':'flat')+'">'
+        +esc((delta>0?'+':'')+compactFormat.format(delta)+' п.п.')+'</small>';
+    };
+    const trafficCell=(row,prior)=>row?.traffic
+      ?esc(value(row.traffic.clicks))+'<span class="kaw-profit-provisional">Общая: '
+        +(row.overall==null?'—':esc(compactFormat.format(row.overall)+'%')+rateDelta(row.overall,prior?.overall))
+        +'</span><span class="kaw-profit-provisional">Без рекламы: '
+        +(row.unattributed==null?'—':'≈ '+esc(compactFormat.format(row.unattributed)+'%')+rateDelta(row.unattributed,prior?.unattributed))+'</span>'
+      :'—';
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
@@ -1436,8 +1608,8 @@
         const cells=[
           (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))))+weekRank+partialDays,
           row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
-          '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),'—',
-          conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
+          '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),trafficCell(row,prior),
+          conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.adClicks,row?.partialAd.orders,row?.pairedOrders)+rateDelta(row?.adConversion,prior?.adConversion),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
           period.current&&priceTest?'<span class="kaw-test-price">'+esc(cash(priceTest.price??row?.price))+'</span>'
             +'<small class="kaw-test-label">'+esc(priceTest.label)+'</small>':dated(row?.prices,'price',cash(row?.price)),
           period.current&&live?.size?esc(bids)+currentBidLabel+((row?.seen?.length||row?.rates?.length)?bidHistoryCell(row):''):bidHistoryCell(row)
@@ -1455,7 +1627,7 @@
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Ставки сохраняются с датой проверки. «Последняя известная» не означает, что ставку проверяли всю неделю. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Ставки сохраняются с датой проверки. «Последняя известная» не означает, что ставку проверяли всю неделю. Общая конверсия: проданные штуки на все переходы. Без рекламы: остаток после вычета рекламных кликов и покупок, сверенных по номерам заказов; это оценка по отчётам. Без сверки — прочерк. Изменение конверсии показано в процентных пунктах.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
@@ -1657,6 +1829,7 @@
       const adsPanel=document.getElementById('adsKaspiPanel');
       if(adsPanel&&typeof ResizeObserver==='function')new ResizeObserver(fitKaspiTable).observe(adsPanel);
       panel.addEventListener('toggle', event => {
+        if(event.target.dataset?.kaTrafficSettings!==undefined&&panel.contains(event.target)){trafficImportOpen=event.target.open;return;}
         if(event.target.dataset?.kaAutoSettings!==undefined&&panel.contains(event.target)){
           const changed=autoSettingsOpen!==event.target.open;
           autoSettingsOpen=event.target.open;
@@ -1664,7 +1837,7 @@
           return;
         }
         const trendId=event.target.dataset?.kaProfitItem;
-        if(trendId){if(panel.contains(event.target)){if(event.target.open){const first=!profitTableOpened.has(trendId);profitTableOpened.add(trendId);restoreProfitTableScroll(event.target);if(first)readOpenProductBids(trendId);}else profitTableOpened.delete(trendId);}return;}
+        if(trendId){if(panel.contains(event.target)){if(event.target.open){const first=!profitTableOpened.has(trendId);profitTableOpened.add(trendId);restoreProfitTableScroll(event.target);if(first){readOpenProductBids(trendId);readOpenProductConversion(trendId,Date.now());}}else profitTableOpened.delete(trendId);}return;}
         const {kaCampaign,kaProduct} = event.target.dataset || {};
         const target = kaCampaign ? expanded : productExpanded, key = kaCampaign || kaProduct;
         if (!key || !panel.contains(event.target)) return;
@@ -1782,6 +1955,7 @@
         draw(refresh);
       });
       panel.addEventListener('submit', async event => {
+        if(event.target.dataset?.kaTrafficImport!==undefined){event.preventDefault();await importTraffic(event.target);return;}
         if ('kaLimitForm' in event.target.dataset) {
           event.preventDefault();
           if (!requireWarehouseEditReady()) return;
