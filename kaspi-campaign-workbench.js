@@ -1413,6 +1413,14 @@
       const percent=paired&&clicks>0?compactFormat.format(100*count/clicks)+'%':'—';
       return adValue(count,partial)+' <small title="Доля от рекламных кликов по тем же строкам отчёта">('+esc(percent)+')</small>';
     };
+    const orderConversion=(row,prior)=>{
+      const cell=conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders);
+      const comparable=r=>r?.clicks>0&&r.adOrders!=null&&r.pairedOrders&&!r.partialAd.orders&&!r.partialAd.clicks
+        &&r.confirmedDays===r.totalDays;
+      if(!comparable(row)||!comparable(prior)||row.totalDays!==prior.totalDays)return cell;
+      const delta=Math.round(1000*(row.adOrders/row.clicks-prior.adOrders/prior.clicks))/10;
+      return cell+' <small title="Изменение конверсии к сопоставимому периоду">'+esc((delta>0?'+':'')+compactFormat.format(delta||0)+' п. п.')+'</small>';
+    };
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
@@ -1437,7 +1445,7 @@
           (period.current?'<span class="kaw-week-now">Текущая</span>':'')+(period.from>period.to?'Нет полных дней':esc(weekDate.formatRange(dayStart(period.from),dayStart(period.to))))+weekRank+partialDays,
           row?.profit==null?'—':'≈ '+esc(cash(row.profit))+(row.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''),
           '<span class="kaw-change '+tone(diff)+'">'+esc(profitComparisonText(diff))+'</span>',adValue(row?.views,row?.partialAd.views),ratio(row,prior),'—',
-          conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
+          conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),orderConversion(row,prior),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
           period.current&&priceTest?'<span class="kaw-test-price">'+esc(cash(priceTest.price??row?.price))+'</span>'
             +'<small class="kaw-test-label">'+esc(priceTest.label)+'</small>':dated(row?.prices,'price',cash(row?.price)),
           period.current&&live?.size?esc(bids)+currentBidLabel+((row?.seen?.length||row?.rates?.length)?bidHistoryCell(row):''):bidHistoryCell(row)
@@ -1455,7 +1463,7 @@
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Ставки сохраняются с датой проверки. «Последняя известная» не означает, что ставку проверяли всю неделю. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Изменение конверсии в заказ показано в процентных пунктах (п. п.) при полных данных за оба периода. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Ставки сохраняются с датой проверки. «Последняя известная» не означает, что ставку проверяли всю неделю. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
