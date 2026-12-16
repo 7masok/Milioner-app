@@ -32,6 +32,27 @@ function localDay(now) {
   return [parts.year, parts.month, parts.day].join('-');
 }
 
+function bidWeek(at) {
+  const date = new Date(localDay(at) + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+  return date.toISOString().slice(0,10);
+}
+
+function saveBidObservations(data, snapshot) {
+  const {accountId,campaignId,products,updatedAt:at}=snapshot;
+  const week=bidWeek(at), latest=new Map();
+  const kept=(data.bidObservations||[]).filter(row=>row.at>=at-70*DAY);
+  for (const row of kept) {
+    if(row.accountId===accountId && row.campaignId===campaignId && bidWeek(row.at)===week)
+      latest.set(row.sku,row.bid);
+  }
+  for (const {sku,bid} of products) {
+    if(!Number.isFinite(bid)||bid<3||latest.get(sku)===bid)continue;
+    kept.push({accountId,campaignId,sku,bid,at});
+  }
+  data.bidObservations=kept.slice(-24000);
+}
+
 function dayAfter(day) {
   return new Date(Date.parse(day + 'T00:00:00Z') + DAY).toISOString().slice(0, 10);
 }
@@ -215,7 +236,7 @@ export function createKaspiMarketingService({
   fetchImpl = fetch, now = Date.now, findSavedIds = readSavedExpenseIds, coverageStart = COVERAGE_START,
 } = {}) {
   let tail = Promise.resolve();
-  let lastCoverageScanAt = 0;
+  let lastCoverageScanAt = 0, captureCompleteWeek = '';
   const productStatsCache = new Map();
   const locked = fn => {
     const pending = tail.then(fn);
@@ -375,6 +396,8 @@ export function createKaspiMarketingService({
       defaultFrom: localDay(now() - 4 * DAY), yesterday: localDay(now() - DAY),
       backfill: data?.backfill || null, coverage: coverageSummary(data, now()),
       confirmedDays: Object.keys(data?.confirmedDays || {}).sort(),
+      bidObservations: (data?.bidObservations || []).filter(row=>row.accountId===String(data?.account?.id)
+        && row.at>=now()-70*DAY),
       bidChanges: (data?.bidChanges || []).filter(change => change.accountId === String(data?.account?.id)
         && change.at >= now() - 120 * DAY),
     };
@@ -482,16 +505,13 @@ export function createKaspiMarketingService({
     return view(data);
   }
 
-  return {
-    state: async () => view(await read()),
-    products: input => locked(async () => {
+  async function readProducts(input, data) {
       const accountId=String(input?.accountId || ''), campaignId=String(input?.campaignId || '');
       const from=String(input?.from || ''), to=String(input?.to || '');
       const dates=[from,to].map(day=>Date.parse(day+'T00:00:00Z'));
       if (!/^\d+$/.test(accountId) || !/^\d+$/.test(campaignId)
         || [from,to].some((day,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(dates[i]) || new Date(dates[i]).toISOString().slice(0,10)!==day)
         || from>to || to>localDay(now()) || dates[1]-dates[0]>30*DAY) throw fail('Проверьте магазин, кампанию и период до 31 дня',400);
-      const data=await read();
       if (!data?.account || data.reconnect) throw fail('Подключите Kaspi Маркетинг',409);
       if (String(data.account.id)!==accountId) throw fail('Подключён другой магазин Kaspi',409);
       const key=JSON.stringify([accountId,data.account.profileId,campaignId,from,to]);
@@ -530,10 +550,59 @@ export function createKaspiMarketingService({
         return item;
       });
       const snapshot={ok:true,accountId,campaignId,from,to,updatedAt:now(),products};
+      saveBidObservations(data,snapshot);
       await write(data);
       for (const [id,entry] of productStatsCache) if (now()-entry.updatedAt>=5*60_000) productStatsCache.delete(id);
       productStatsCache.set(key,snapshot);
       return snapshot;
+  }
+
+  async function captureBids(data) {
+    const at=now();
+    if(!data?.account||data.reconnect||data.providerRetryAt>at||data.bidCapture?.retryAt>at)return;
+    const week=bidWeek(at), accountId=String(data.account.id);
+    let scan=data.bidCapture;
+    if(scan?.week!==week||scan.accountId!==accountId){
+      let list;
+      try {
+        try { list=await campaigns(data,localDay(at)); }
+        catch(error){
+          if(error.status!==401)throw error;
+          Object.assign(data,await login(data));
+          list=await campaigns(data,localDay(at));
+        }
+      } catch(error) {
+        const retryAt=Math.max(at+RETRY,Number(error.retryAt)||0);
+        if(error.status===429)data.providerRetryAt=retryAt;
+        data.bidCapture={retryAt};
+        await write(data);
+        return;
+      }
+      scan=data.bidCapture={week,accountId,pending:list.map(row=>({id:String(row.id),attempts:0}))};
+      await write(data);
+    }
+    const next=scan.pending[0];
+    if(!next){captureCompleteWeek=week;return;}
+    const to=localDay(at-DAY), from=localDay(at-7*DAY);
+    try {
+      await readProducts({accountId,campaignId:next.id,from,to},data);
+      scan.pending.shift();
+    } catch(error) {
+      scan.retryAt=Math.max(at+RETRY,Number(error.retryAt)||0);
+      if(![401,403,429].includes(error.status)){
+        scan.pending.shift();
+        if(next.attempts<2)scan.pending.push({...next,attempts:next.attempts+1});
+      }
+    }
+    await write(data);
+    if(!scan.pending.length)captureCompleteWeek=week;
+  }
+
+  return {
+    state: async () => view(await read()),
+    products: input => locked(async () => readProducts(input,await read())),
+    captureBidsIfDue: () => locked(async () => {
+      if(captureCompleteWeek!==bidWeek(now()))await captureBids(await read());
     }),
     setBid: input => locked(async () => {
       const accountId = String(input?.accountId || ''), campaignId = String(input?.campaignId || '');
@@ -588,6 +657,7 @@ export function createKaspiMarketingService({
       const connected = { ...existing, ...data, ...authenticated, reconnect: false, lastError: '', nextAttemptAt: 0 };
       await loadDay(connected, localDay(now() - DAY), true);
       await write(connected);
+      captureCompleteWeek='';
       return view(connected);
     }),
     saveTime: input => locked(async () => {
@@ -599,7 +669,8 @@ export function createKaspiMarketingService({
     }),
     disconnect: () => locked(async () => {
       const data = await read();
-      await write({ time: data?.time, bidChanges: data?.bidChanges || [] });
+      await write({ time: data?.time, bidChanges: data?.bidChanges || [], bidObservations: data?.bidObservations || [] });
+      captureCompleteWeek='';
       return view(null);
     }),
     queueBackfill: input => locked(async () => {
@@ -649,7 +720,10 @@ export function startKaspiMarketingLoop() {
   const timer = setInterval(async () => {
     if (running) return;
     running = true;
-    try { await service.syncIfDue(); }
+    try {
+      await service.syncIfDue();
+      await service.captureBidsIfDue();
+    }
     catch { console.warn('Kaspi Marketing sync failed while accessing local state'); }
     finally { running = false; }
   }, 60_000);

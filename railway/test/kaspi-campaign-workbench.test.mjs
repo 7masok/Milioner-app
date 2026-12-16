@@ -830,7 +830,7 @@ test('preliminary profit change stays visible and live bids do not rewrite histo
  assert.equal(calls.length,1);
  assert.equal(calls[0].options,undefined);
  assert.match(panel.innerHTML,/<small>Ставка<\/small>23 ₸<small[^>]+>сейчас/);
- assert.equal((panel.innerHTML.match(/<small>Ставка<\/small>—/g)||[]).length,4);
+ assert.equal((panel.innerHTML.match(/<small>Ставка<\/small><small[^>]+>Нет записи/g)||[]).length,4);
 });
 
 test('profit table does not show a percentage across a zero or negative baseline',async()=>{
@@ -862,4 +862,28 @@ test('campaign opt-in opens from the product table and changes only the selected
  await new Promise(setImmediate);
  assert.deepEqual(JSON.parse(calls.at(-1).body),{key:'42:19',enabled:true});
  assert.match(panel.innerHTML,/Кампании для тестов · включено 1/);
+});
+
+test('weekly profit table shows recorded bid next to profit and never copies a later rate backward',async()=>{
+ const entries=[
+   {accountId:'42',campaignId:'19',sku:'A',bid:33,at:Date.parse('2026-11-09T10:00:00+05:00')},
+   {accountId:'42',campaignId:'19',sku:'A',bid:36,at:Date.parse('2026-11-16T10:00:00+05:00')},
+ ];
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}])],{},[],{accountId:'42',bidObservations:entries},{
+   window:{kaspiAdOrderModel:()=>({products:[{productId:'p',profit:2200}],incomplete:false})},
+ },null);
+ await new Promise(setImmediate);
+ const cells=[...panel.innerHTML.matchAll(/<small>Ставка<\/small>([\s\S]*?)<\/div>/g)].map(x=>x[1]);
+ assert.equal(cells.length,5);
+ assert.match(cells[0],/36 ₸.+Зафиксировано/);
+ assert.match(cells[1],/33 ₸.+Зафиксировано/);
+ assert.doesNotMatch(cells[1],/36 ₸/);
+ assert.match(cells[2],/Нет записи/);
+});
+
+test('a week without a rate observation labels only the last known earlier value',async()=>{
+ const entries=[{accountId:'42',campaignId:'19',sku:'A',bid:33,at:Date.parse('2026-11-09T10:00:00+05:00')}];
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}])],{},[],{accountId:'42',bidObservations:entries},{},null);
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/<small>Ставка<\/small><span[^>]+>33 ₸[^<]+<small[^>]+>Последняя известная/);
 });
