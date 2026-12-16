@@ -186,8 +186,17 @@
   }
   return [...groups.entries()].map(([group,row])=>({group,row}));
  }
- function duplicateTrackHtml(items,track){
-  const duplicates=duplicateTracks(items,track);if(!duplicates.length)return '';
+ function duplicateTrackHtml(items,track,allowAction=false){
+  const duplicates=duplicateTracks(items,track).filter(({group})=>!items.some(row=>row.sharedDeliveryWith===group));
+  if(!duplicates.length)return '';
+  const suggestion=allowAction&&typeof purchaseSharedDeliverySuggestion==='function'?purchaseSharedDeliverySuggestion(items,track):null;
+  if(suggestion&&Number.isSafeInteger(suggestion.cents)&&suggestion.cents>0){
+   const {group,row}=duplicates.find(match=>match.group===suggestion.partner);
+   const heading=purchaseShipmentHeading(group,row.orderedAt||row.date,window.amanPurchaseTitle(row));
+   return '<div class="link-note"><b>Похоже, это одна посылка</b><div>Тот же трек у '+esc(heading)+'</div>'
+    +'<div>Общая доставка: '+esc(purchaseSharedDeliveryMoney(suggestion.cents/100))+' · разделится по количеству</div>'
+    +'<button type="button" class="btn full" onclick="event.stopPropagation();linkSuggestedPurchaseSharedDelivery(\''+esc(enc(suggestion.key))+'\',\''+esc(enc(group))+'\')">Связать закупки</button></div>';
+  }
   return '<div class="link-note" role="status" style="color:#8a5300"><b>⚠ Такой трек уже указан в других закупках</b>'
    +duplicates.map(({group,row})=>'<div>'+esc(typeof purchaseShipmentHeading==='function'
     ?purchaseShipmentHeading(group,row.orderedAt||row.date,window.amanPurchaseTitle(row))
@@ -197,7 +206,7 @@
  window.amanDuplicateTracks=duplicateTracks;
  window.amanPurchaseTrackHtml=function(items){
   const track=purchaseTrack(items);
-  return (track?'<div class="muted" style="overflow-wrap:anywhere">'+(track.startsWith('TMP-')?'Временный трек':'Трек')+' · '+esc(track)+'</div>':'')+duplicateTrackHtml(items,track);
+  return (track?'<div class="muted" style="overflow-wrap:anywhere">'+(track.startsWith('TMP-')?'Временный трек':'Трек')+' · '+esc(track)+'</div>':'')+duplicateTrackHtml(items,track,true);
  };
  let trackWarningItems=[];
  window.amanRefreshTrackWarning=function(input){

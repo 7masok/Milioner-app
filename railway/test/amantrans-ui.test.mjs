@@ -420,3 +420,20 @@ test('purchase card binds to the accepted long track and imports its status and 
  const saves=f.calls.saved;f.ctx.renderPurchases();assert.equal(f.calls.saved,saves);
  assert.deepEqual(f.requests.filter(x=>x.options.method==='POST').map(x=>x.url.split('/').at(-1)),['rebind']);
 });
+
+test('a single confirmed-track match offers one click on a saved purchase, never on an unsaved track edit',()=>{
+ const f=fixture(),rows=f.ctx.state.purchases;
+ rows[0].amantransTrack='12345678';
+ rows.push({id:'p2',shipmentId:'same',amantransTrack:'12345678',batch:'Saved purchase'});
+ f.ctx.purchaseShipmentHeading=key=>key;
+ f.ctx.purchaseSharedDeliverySuggestion=()=>({key:'main',partner:'same',cents:308086});
+ f.ctx.purchaseSharedDeliveryMoney=value=>String(value);
+ const card=f.ctx.amanPurchaseTrackHtml([rows[0]]);
+ assert.match(card,/Похоже, это одна посылка/);
+ assert.match(card,/3080.86/);
+ assert.match(card,/linkSuggestedPurchaseSharedDelivery\('main','same'\)/);
+ assert.doesNotMatch(f.ctx.amanPurchaseTrackField([rows[0]]),/Связать закупки/);
+ rows[0].sharedDeliveryWith='same';
+ assert.doesNotMatch(f.ctx.amanPurchaseTrackHtml([rows[0]]),/Связать закупки|Такой трек уже указан/);
+ assert.equal(f.calls.saved,0);
+});
