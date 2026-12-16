@@ -145,3 +145,17 @@ test('Kaspi weekly retry survives restart, backs off, and honors the provider re
   assert.equal(kaspiWeeklyAttemptState(week,end-1,undefined,end+90000).retryAt,end);
   assert.equal(kaspiWeeklyAttemptState(week,end,saved,0).status,'expired');
 });
+
+test('daily price worker cannot write a raise without the entry evidence',async()=>{
+ const {startDailyTest}=await import('../src/kaspi-weekly.js');
+ const settings={},now=Date.parse('2026-12-02T13:00:00+05:00');
+ const evidence={sales:4,profit:500,adClicks:40,adOrders:1};
+ let writes=0;
+ const write=async()=>{writes++;return true};
+ const candidate={productId:'p',price:390,nextPrice:429,metrics:{}};
+ assert.equal(await startDailyTest(settings,candidate,'1',now,write),null);
+ assert.equal(writes,0);
+ const test=await startDailyTest(settings,{...candidate,metrics:{priceRaiseHistory:evidence}},'1',now,write);
+ assert.deepEqual(test.raiseEvidence,evidence);
+ assert.equal(writes,1);
+});

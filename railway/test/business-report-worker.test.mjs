@@ -242,3 +242,30 @@ test('recent unchanged reports skip recalculation and are rebuilt after an input
   assert.equal(calculations,1);
  }finally{pool.query=original;await db.close()}
 });
+
+test('Kaspi daily price evidence uses one order read, 28 Almaty days and archived campaign clicks',async()=>{
+ const s=state(),day=offset=>new Date(FROM+offset*DAY+5*3600000).toISOString().slice(0,10);
+ const confirmedDays=Array.from({length:28},(_,i)=>day(i-27));
+ s.kaspiAdExpenses=[-24,-17,-10,0].map((offset,i)=>({
+  id:'kaspi-auto-11-22-'+day(offset),fromDate:day(offset),toDate:day(offset),importedAt:i+1,
+  lines:[{date:day(offset),amount:10,sku:'s',productId:'p',views:200,clicks:10,orders:i===3?1:0,orderCodes:i===3?['sale3']:[],score:8,bid:3}]
+ }));
+ let reads=0;
+ const runtime=createBusinessReportRuntime({state:s,market:'Kaspi',now:FROM+DAY,readApi:async()=>{
+  reads++;
+  return {orders:[-24,-17,-10,0,-28].map((offset,i)=>({...order,orderId:'sale'+i,creationDate:FROM+offset*DAY})),
+    historyCoverage:[{market:'Kaspi',from:FROM-30*DAY,to:FROM+DAY}]};
+ }});
+ const get=async days=>{
+  const report=await runtime.kaspiAdvertising({from:day(-6),to:day(0),includePriceRaiseHistory:true,confirmedDays:days,bidChanges:[]});
+  const [campaign]=report.campaigns,[row]=campaign.products.values();
+  return report.metrics(row,campaign,{bid:3,score:8,clicks:10,orders:1,spend:10}).priceRaiseHistory;
+ };
+ const evidence=await get(confirmedDays);
+ assert.equal(reads,1);
+ assert.equal(evidence.sales,4); // two units per order; the 29th day is ignored.
+ assert.ok(evidence.profit>0);
+ assert.equal(evidence.adClicks,40);
+ assert.equal(evidence.adOrders,1);
+ assert.equal(await get(confirmedDays.slice(1)),null); // previous month had one missing day
+});
