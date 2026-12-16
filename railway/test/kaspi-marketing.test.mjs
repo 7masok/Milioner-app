@@ -225,3 +225,51 @@ test('repairs missing days from Nov 9, retries one failed day without blocking l
   assert.equal(f.persisted.at(-1).batches[0].id, savedId);
   assert.equal((await f.service.state()).coverage.zero, 1);
 });
+
+test('background captures unchanged current rates weekly, including zero-spend campaigns, with no bid mutation or backdating',async()=>{
+  let tick=Date.parse('2026-12-16T14:50:00Z'), calls=[];
+  let data={account:{id:123},cookies:{}};
+  const make=()=>createKaspiMarketingService({
+    now:()=>tick,read:async()=>structuredClone(data),write:async value=>{data=structuredClone(value);},
+    fetchImpl:async(url,options)=>{
+      const path=new URL(url);calls.push(path.pathname);
+      assert.equal(options.method,'GET');
+      if(path.pathname.endsWith('/Campaigns'))return Response.json({result:'Ok',data:[{id:1,name:'One',cost:0},{id:2,name:'Two',cost:null}]});
+      return Response.json({result:'Ok',data:[{sku:'A',bid:36},{sku:'B',bid:null}]});
+    }
+  });
+  let service=make();
+  await service.captureBidsIfDue();
+  assert.deepEqual(calls.map(path=>path.split('/').slice(-2).join('/')),['123/Campaigns','1/products']);
+  service=make(); // A restart resumes the pending campaign.
+  await service.captureBidsIfDue();
+  await service.captureBidsIfDue();
+  assert.equal(calls.length,3);
+  assert.deepEqual((await service.state()).bidObservations.map(x=>[x.campaignId,x.sku,x.bid,x.at]),[['1','A',36,tick],['2','A',36,tick]]);
+  assert.deepEqual((await service.state()).bidChanges,[]);
+  tick=Date.parse('2026-12-20T19:01:00Z'); // Monday already in Almaty.
+  await service.captureBidsIfDue();
+  assert.equal(calls.length,5);
+  const stored=(await service.state()).bidObservations;
+  assert.equal(stored.length,3);
+  assert.equal(stored[2].at,tick);
+});
+
+test('weekly capture obeys the provider retry window and does not fabricate an observation',async()=>{
+  let tick=Date.parse('2026-12-16T14:50:00Z'), calls=0;
+  let data={account:{id:123},cookies:{}};
+  const service=createKaspiMarketingService({
+    now:()=>tick,read:async()=>structuredClone(data),write:async value=>{data=structuredClone(value);},
+    fetchImpl:async()=>{
+      calls++;
+      return new Response(null,{status:429});
+    },
+  });
+  await service.captureBidsIfDue();
+  await service.captureBidsIfDue();
+  assert.equal(calls,1);
+  assert.deepEqual((await service.state()).bidObservations,[]);
+  tick+=16*60000;
+  await service.captureBidsIfDue();
+  assert.equal(calls,2);
+});
