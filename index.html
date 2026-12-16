@@ -2419,7 +2419,7 @@ function openPurchaseShipment(encodedKey){const rows=purchaseShipmentRows(encode
 function purchaseSharedDeliveryButton(rows,key){
  if(!rows.every(isRealPurchase))return '';
  const shared=rows.some(x=>x.sharedDeliveryWith);
- return `<button type="button" class="btn full" onclick="event.stopPropagation();openPurchaseSharedDelivery('${esc(key.replace(/'/g,'%27'))}')">${shared?'Изменить общую доставку':'Общая доставка с другой закупкой'}</button>`;
+ return `<button type="button" class="btn full" onclick="event.stopPropagation();openPurchaseSharedDelivery('${esc(key.replace(/'/g,'%27'))}')">${shared?'Общая доставка':'Общая доставка с другой закупкой'}</button>`;
 }
 function filterSharedDeliveryPurchases(value){
  const terms=normalizeName(value.replace(/№/g,' ')).split(' ').filter(Boolean);
@@ -2433,12 +2433,57 @@ function filterSharedDeliveryPurchases(value){
  document.getElementById('sharedDeliveryNoResults').hidden=found>0;
  list.scrollTop=0;
 }
+function purchaseSharedDeliveryMoney(value){return new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' ₸';}
+function purchaseSharedDeliveryCents(rows){
+ const amounts=rows.map(x=>Number(x.delivery??0));
+ return amounts.every(x=>Number.isFinite(x)&&x>=0)?Math.round(amounts.reduce((a,b)=>a+b,0)*100):NaN;
+}
+function purchaseSharedDeliveryTotalCents(first,second){
+ const cents=purchaseSharedDeliveryCents([...first,...second]);
+ // The carrier can report the same parcel charge on both purchases. Count it once only with matching provenance.
+ const {amantransAccountId:account,amantransOrderId:order,amantransDeliveryTotal:charge}=first[0]||{};
+ if(account&&order&&Number(charge)>0&&[...first,...second].every(row=>
+  String(row.amantransAccountId)===String(account)&&String(row.amantransOrderId)===String(order)&&Number(row.amantransDeliveryTotal)===Number(charge)
+ )&&[first,second].every(rows=>purchaseSharedDeliveryCents(rows)===Math.round(Number(charge)*100)))return Math.round(Number(charge)*100);
+ return cents;
+}
+function purchaseSharedDeliverySuggestion(items,track){
+ if(!items.length||items.some(row=>row.sharedDeliveryWith||!isRealPurchase(row)||row.returnAdjustment)||
+    !track||/^TMP-/i.test(String(track).trim())||typeof amanDuplicateTracks!=='function')return null;
+ const key=String(items[0].shipmentId||items[0].id||'');
+ if(!key)return null;
+ const matches=amanDuplicateTracks(items,track).filter(x=>x.group.startsWith('inferno:')===key.startsWith('inferno:'));
+ if(matches.length!==1)return null;
+ const partner=matches[0].group,rows=purchaseShipmentRows(encodeURIComponent(partner));
+ if(!rows.length||[...items,...rows].some(row=>row.sharedDeliveryWith||!isRealPurchase(row)||row.returnAdjustment||!Number.isSafeInteger(Number(row.qty))||Number(row.qty)<=0))return null;
+ return {key,partner,cents:purchaseSharedDeliveryTotalCents(items,rows)};
+}
+function linkSuggestedPurchaseSharedDelivery(encodedKey,encodedPartner){
+ if(!requireWarehouseEditReady())return;
+ const items=purchaseShipmentRows(encodedKey);
+ const suggestion=purchaseSharedDeliverySuggestion(items,amanPurchaseTrack(items));
+ if(!suggestion||suggestion.partner!==decodeURIComponent(encodedPartner))return alert('Совпадение треков изменилось. Откройте закупку заново.');
+ return savePurchaseSharedDelivery(encodedKey,suggestion.partner);
+}
+function updatePurchaseSharedDeliveryChoice(encodedKey,partner){
+ const button=document.getElementById('sharedDeliveryLink'),preview=document.getElementById('sharedDeliveryPreview');
+ if(!button||!preview)return;
+ document.getElementById('sharedDeliveryPurchase').value=partner;
+ const other=purchaseShipmentRows(encodeURIComponent(partner));
+ const cents=purchaseSharedDeliveryTotalCents(purchaseShipmentRows(encodedKey),other);
+ button.disabled=!other.length||!Number.isSafeInteger(cents)||cents<=0;
+ preview.textContent=button.disabled?'Сумма доставки ещё не указана. Свяжите закупки, когда она появится.':'Общая доставка: '+purchaseSharedDeliveryMoney(cents/100)+' · распределится по количеству';
+}
 function openPurchaseSharedDelivery(encodedKey){
  if(!requireWarehouseEditReady())return;
  const key=decodeURIComponent(encodedKey),rows=purchaseShipmentRows(encodedKey),partner=rows.find(x=>x.sharedDeliveryWith)?.sharedDeliveryWith;
  if(!rows.length||!rows.every(isRealPurchase))return;
  const candidates=purchaseShipmentGroups().filter(g=>g.key!==key&&g.key.startsWith('inferno:')===key.startsWith('inferno:')&&(partner?g.key===partner:g.rows.every(x=>!x.sharedDeliveryWith)));
- if(!candidates.length)return alert('Нет другой закупки для общей доставки.');
+ if(!candidates.length)return alert(partner?'Связанная закупка не найдена.':'Нет другой закупки для общей доставки.');
+ if(partner){
+  const other=candidates[0],title=purchaseShipmentHeading(other.key,other.orderedAt,other.batch);
+  return showSheet(`<h3>Общая доставка</h3><div class="item">Связана с ${esc(title)}</div><div class="link-note">Доставка всей посылки: ${esc(purchaseSharedDeliveryMoney(purchaseSharedDeliveryCents([...rows,...other.rows])/100))}<br>Доля этой закупки: ${esc(purchaseSharedDeliveryMoney(purchaseSharedDeliveryCents(rows)/100))}</div>`);
+ }
  const labels=candidates.map(g=>({
   key:g.key,
   label:purchaseShipmentHeading(g.key,g.orderedAt,g.batch)+' · '+purchaseShipmentTotals(g).qty+' шт.',
@@ -2452,24 +2497,24 @@ function openPurchaseSharedDelivery(encodedKey){
    <span>${esc(label)}</span>
   </label>
  </div>`).join('');
- const picker=partner?`<div class="item">${esc(labels[0].label)}</div>`:
-  `<div class="field"><label for="sharedDeliverySearch">Вторая закупка</label><input id="sharedDeliverySearch" type="search" autocomplete="off" placeholder="Номер, трек или название товара" oninput="filterSharedDeliveryPurchases(this.value)"></div>
-   <div id="sharedDeliveryChoices" role="radiogroup" aria-label="Вторая закупка" style="max-height:min(32vh,280px);overflow-y:auto;margin-bottom:10px"
-     onchange="document.getElementById('sharedDeliveryPurchase').value=event.target.value">${options}</div>
-   <div id="sharedDeliveryNoResults" class="muted" role="status" hidden>Закупки не найдены</div>`;
- const total=partner?Math.round((purchaseShipmentTotals({rows}).delivery+purchaseShipmentTotals(candidates[0]).delivery)*100)/100:'';
- showSheet(`<h3>Общая доставка</h3><input type="hidden" id="sharedDeliveryPurchase" value="${esc(partner||'')}">${picker}<div class="field"><label for="sharedDeliveryTotal">Доставка всей посылки ₸</label><input id="sharedDeliveryTotal" type="number" min="0" step="0.01" value="${total}"></div><div class="muted">Сумма распределяется по количеству единиц в двух закупках.</div><button type="button" class="btn dark full" onclick="savePurchaseSharedDelivery('${esc(encodedKey)}')">Распределить доставку</button>`);
+ showSheet(`<h3>Общая доставка</h3><input type="hidden" id="sharedDeliveryPurchase" value="">
+  <div class="field"><label for="sharedDeliverySearch">Вторая закупка</label><input id="sharedDeliverySearch" type="search" autocomplete="off" placeholder="Номер, трек или название товара" oninput="filterSharedDeliveryPurchases(this.value)"></div>
+  <div id="sharedDeliveryChoices" role="radiogroup" aria-label="Вторая закупка" style="max-height:min(32vh,280px);overflow-y:auto;margin-bottom:10px"
+   onchange="updatePurchaseSharedDeliveryChoice('${esc(encodedKey)}',event.target.value)">${options}</div>
+  <div id="sharedDeliveryNoResults" class="muted" role="status" hidden>Закупки не найдены</div>
+  <div id="sharedDeliveryPreview" class="muted" role="status">Выберите вторую закупку. «Склад» сложит сохранённые суммы доставки и распределит итог по количеству.</div>
+  <button id="sharedDeliveryLink" type="button" class="btn dark full" onclick="savePurchaseSharedDelivery('${esc(encodedKey)}')" disabled>Связать закупки</button>`);
 }
-function savePurchaseSharedDelivery(encodedKey){
+function savePurchaseSharedDelivery(encodedKey,suggestedPartner){
  if(!requireWarehouseEditReady())return;
- const key=decodeURIComponent(encodedKey),partner=document.getElementById('sharedDeliveryPurchase')?.value,raw=document.getElementById('sharedDeliveryTotal')?.value;
- const cents=Math.round(Number(raw)*100);
- if(!partner||partner===key||partner.startsWith('inferno:')!==key.startsWith('inferno:')||!raw||!Number.isSafeInteger(cents)||cents<0)return alert('Выберите вторую закупку и укажите фактическую сумму доставки.');
+ const key=decodeURIComponent(encodedKey),partner=suggestedPartner??document.getElementById('sharedDeliveryPurchase')?.value;
+ if(!partner||partner===key||partner.startsWith('inferno:')!==key.startsWith('inferno:'))return alert('Выберите вторую закупку на том же складе.');
  const first=purchaseShipmentRows(encodedKey),second=purchaseShipmentRows(encodeURIComponent(partner));
- if(!first.length||!second.length||first.some(x=>x.sharedDeliveryWith&&x.sharedDeliveryWith!==partner)||second.some(x=>x.sharedDeliveryWith&&x.sharedDeliveryWith!==key))return alert('Связь закупок изменилась. Откройте форму заново.');
+ if(!first.length||!second.length||[...first,...second].some(x=>x.sharedDeliveryWith))return alert('Связь закупок изменилась. Откройте форму заново.');
  const rows=[...first,...second];
  if(rows.some(x=>!isRealPurchase(x)||x.returnAdjustment||!Number.isSafeInteger(Number(x.qty))||Number(x.qty)<=0))return alert('Проверьте количество товаров в обеих закупках.');
- if(!confirm(`Распределить ${fmt(cents/100)} на обе закупки? Прежние суммы доставки будут заменены.`))return;
+ const cents=purchaseSharedDeliveryTotalCents(first,second);
+ if(!Number.isSafeInteger(cents)||cents<=0)return alert('В закупках нет сохранённой суммы доставки.');
  const qty=rows.reduce((sum,x)=>sum+Number(x.qty),0);
  let seen=0,allocated=0;
  for(const [items,otherKey] of [[first,partner],[second,key]]){
@@ -3093,7 +3138,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261102"></script>
 <script src="./store-selection-v1.js?v=20261201-link-filters"></script>
-<script src="./amantrans-v1.js?v=20261209-purchase-rebind"></script>
+<script src="./amantrans-v1.js?v=20261216-shared-delivery"></script>
 <script>initOwnerAuth();</script>
 </body>
 </html>
