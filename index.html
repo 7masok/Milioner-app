@@ -973,6 +973,18 @@ async function deleteWbAdGroup(button){const job=wbAdGroupEditor;if(!job?.id||!c
 function adsFreshnessHtml(data,now=Date.now()){
  const time=n=>esc(new Date(Number(n)).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'}));
  if(!data.updatedAt)return '<div class="ad-warning">Ожидаем первую загрузку рекламы WB.</div>';
+ if(data.listAt||data.statsAt){
+  const label=(stage,job)=>{
+   if(!job?.message)return '';
+   const detail=job.source==='wb'?'WB ограничил запросы. ':job.source==='warehouse'?'Лимит «Склада». ':'Не удалось обновить. ';
+   return '<div class="ad-warning">'+stage+': '+detail+(Number(job.retryAt)>now?'Повтор не раньше '+time(job.retryAt)+'.':'Ожидаем автоматический повтор.')+'</div>';
+  };
+  const date=n=>Number(n)>0?time(n):'ещё нет данных';
+  return '<div class="ad-updated">Список кампаний: '+date(data.listAt)+' · Статистика: '+date(data.statsAt)+' · Алматы</div>'+
+   label('Список кампаний',data.listDelay|| (data.lastError?{message:data.lastError,retryAt:data.nextAttemptAt}:null))+
+   label('Клики, заказы и расходы',data.statsDelay)+
+   (!data.statsDelay?.message&&(data.campaigns||[]).some(r=>r.statsStale)?'<div class="ad-warning">Часть статистики ещё не загружена.</div>':'');
+ }
  const age=now-Number(data.updatedAt),retry=Number(data.nextAttemptAt)>now;
  const limited=/429|cooldown|too many requests/i.test(String(data.lastError||''));
  const stale=age>20*60000,partial=Boolean(data.lastError)||(data.campaigns||[]).some(r=>r.statsStale);

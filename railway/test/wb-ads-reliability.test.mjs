@@ -16,7 +16,7 @@ function harness(configured = []) {
     Date, Intl, URL, AbortController, setTimeout, clearTimeout, setInterval,
     express: { Router: () => ({ get() {}, put() {}, post() {}, use() {} }) },
     pool: { query: async (sql, args) => { queries.push({ sql, args }); return { rows: configured }; } },
-    stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
+    readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
   });
   vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/export /g, '') + '\nglobalThis.api = { enforce, fetchCampaigns, setStoredCampaignStatus, localDate, requestInterval, campaignName, campaignApiName, campaignPeriodMetrics, experimentStartBlock, saveBulkAdsLimits, saveWbCampaignName, storedSnapshot, saveSnapshot };', context);
   context.mockRequest = async url => { calls.push(url); return {}; };
@@ -155,7 +155,7 @@ test('a default title from WB does not overwrite an earlier confirmed custom nam
   ]);
 });
 
-test('duplicate campaign rows trigger an exact lookup and never merge old articles',async()=>{
+test('conflicting campaign rows never use a second request or authorize the wrong articles',async()=>{
   const h=harness();
   const black={nm_id:123,subject:{nm_id:789}},gray={nm_id:456};
   h.context.mockRequest=async url=>{
@@ -163,11 +163,11 @@ test('duplicate campaign rows trigger an exact lookup and never merge old articl
       {id:1,status:9,name:'Отвертки черные',nm_settings:[black,gray]},
       {id:1,status:9,name:'Отвертки черные',nm_settings:[black]},
     ]};
-    if(url.endsWith('adverts?ids=1'))return {adverts:[{id:1,status:9,name:'Отвертки черные',nm_settings:[black]}]};
+    if(url.endsWith('adverts?ids=1'))assert.fail('unexpected competing list request');
     return {cards:[]};
   };
   const result=await h.api.fetchCampaigns('WB',null);
-  assert.deepEqual(Array.from(result.campaigns[0].nmIds),[123]);
+  assert.deepEqual(Array.from(result.campaigns[0].nmIds),[]);
 });
 
 test('campaign statistics keep daily rows for the last 30 days while today stays separate', async () => {
@@ -318,4 +318,49 @@ test('bulk settings module adds a toolbar button and sends only edited fields', 
   context.adsMarket='Kaspi';
   context.drawAdsDashboard();
   assert.equal(toolbar.hidden,true);
+});
+
+test('campaigns refresh while the statistics method is blocked; saved numbers are not zeroed', async () => {
+  const h=harness();
+  const later=Date.now()+3*3600000;
+  h.context.readAdApiWindow=async (_db,url)=>url.includes('/fullstats')?later:0;
+  h.context.mockRequest=async url=>{
+    h.calls.push(url);
+    return url.includes('/adverts')?{adverts:[{id:1,status:9,name:'Now',nm_settings:[{nm_id:77}]}]}:{cards:[]};
+  };
+  const row={...campaign(1),statsUpdatedAt:123,clicks:19,name:'Before'};
+  const result=await h.api.fetchCampaigns('WB',{updatedAt:123,day:h.api.localDate(),campaigns:[row]});
+  assert.equal(result.campaigns[0].name,'Now');
+  assert.equal(result.campaigns[0].clicks,19);
+  assert.equal(result.campaigns[0].statsUpdatedAt,123);
+  assert.equal(result.statsDelay.retryAt,later);
+  assert.ok(!h.calls.some(url=>url.includes('/fullstats')));
+});
+
+test('using the statistics slot does not require a second live list request', async () => {
+  const h=harness();
+  h.context.readAdApiWindow=async (_db,url)=>url.includes('/adverts')?Date.now()+3*3600000:0;
+  h.context.mockRequest=async url=>{
+    h.calls.push(url);
+    return [{advertId:1, days:[{date:h.api.localDate(),clicks:24}]}];
+  };
+  const row={...campaign(1),name:'Saved',membershipSource:'wb-settings-v1',nmIds:[77]};
+  const result=await h.api.fetchCampaigns('WB',{listAt:123,updatedAt:123,day:h.api.localDate(),campaigns:[row]});
+  assert.equal(result.campaigns[0].name,'Saved');
+  assert.equal(result.campaigns[0].clicks,24);
+  assert.equal(result.listAt,123);
+  assert.equal(h.calls.length,1);
+  assert.match(h.calls[0],/fullstats/);
+});
+
+test('the next stats slot picks campaigns not checked in the preceding batch', async()=>{
+ const h=harness();
+ h.context.readAdApiWindow=async (_db,url)=>url.includes('/adverts')?Date.now()+3600000:0;
+ h.context.mockRequest=async url=>{h.calls.push(url);return [];};
+ const rows=Array.from({length:60},(_,i)=>({...campaign(i+1),name:'Saved',statsCheckedAt:i<50?Date.now()-3601000:0}));
+ await h.api.fetchCampaigns('WB',{listAt:123,updatedAt:123,day:h.api.localDate(),campaigns:rows});
+ assert.equal(h.calls.length,1);
+ const ids=new URL(h.calls[0]).searchParams.get('ids').split(',').map(Number);
+ assert.equal(ids.length,50);
+ assert.deepEqual(ids.slice(0,10),[51,52,53,54,55,56,57,58,59,60]);
 });
