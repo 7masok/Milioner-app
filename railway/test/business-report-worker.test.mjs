@@ -242,3 +242,22 @@ test('recent unchanged reports skip recalculation and are rebuilt after an input
   assert.equal(calculations,1);
  }finally{pool.query=original;await db.close()}
 });
+
+test('recent report seeding waits until 09:00, and a legacy short timer does not recalculate before 21:00',async()=>{
+ const db=await database(),old=pool.query,h=3600000,now=FROM+1*h;
+ const client={release(){},async query(q,args){if(q.includes('pg_try_advisory_lock'))return{rows:[{locked:true}]};if(q.includes('pg_advisory_unlock'))return{rows:[]};return db.query(q,args)}};
+ pool.query=(...args)=>db.query(...args);
+ try{
+  await db.query('DELETE FROM business_report_jobs');
+  await queueBusinessReports('Kaspi',FROM-DAY,FROM+DAY,{now,priority:2});
+  const row=async()=> (await db.query('SELECT * FROM business_report_jobs')).rows[0];
+  assert.equal(Number((await row()).next_at),FROM+9*h);
+  const morning=FROM+9*h;
+  await db.query('UPDATE business_report_jobs SET started_at=$1,completed_at=$1,next_at=$2',[morning,morning+60000]);
+  let called=0;
+  await runBusinessReportWorker({clientPool:{connect:async()=>client},now:morning+h,calculate:async()=>{called++;return []}});
+  assert.equal(called,0);
+  assert.equal(Number((await row()).next_at),FROM+21*h);
+  assert.equal(Number((await row()).completed_at),morning);
+ }finally{pool.query=old;await db.close()}
+});

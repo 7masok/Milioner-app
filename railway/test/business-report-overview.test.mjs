@@ -34,8 +34,13 @@ test('year retains partial known months, both years, and does not send daily rec
  assert.equal(model.buckets.length,12);
  assert.equal(model.events,undefined);
 });
-test('archive bounds stay in Almaty and long active windows get less frequent refreshes',()=>{
+test('archive bounds and refresh slots stay in Almaty',()=>{
  assert.deepEqual(preparedOverviewRange('month',start,now),{from:at('2026-11-01'),to:now+day});
  assert.equal(preparedOverviewRange('month',start+day,now),null);
- assert.ok(reportRefreshDelay(now+day,now,false,now-10*day)>reportRefreshDelay(now+day,now,false,now-day));
+ const hour=3600000;
+ assert.equal(reportRefreshDelay(now+day,now,false),9*hour);
+ assert.equal(reportRefreshDelay(now+day,now+9*hour,true),12*hour);
+ assert.equal(reportRefreshDelay(now-2*day,now+21*hour,false),12*hour);
+ assert.equal(reportRefreshDelay(now-30*day,now,true),9*hour);
+ assert.equal(reportRefreshDelay(now-30*day,now,false),7*day);
 });
