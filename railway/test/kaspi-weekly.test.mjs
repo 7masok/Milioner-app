@@ -145,3 +145,33 @@ test('Kaspi weekly retry survives restart, backs off, and honors the provider re
   assert.equal(kaspiWeeklyAttemptState(week,end-1,undefined,end+90000).retryAt,end);
   assert.equal(kaspiWeeklyAttemptState(week,end,saved,0).status,'expired');
 });
+
+test('mandatory and random use separate persisted slots in the same Almaty day', async()=>{
+ const {startDailyTest,dailySlotTaken,pickDailyPriceCandidates}=await import('../src/kaspi-weekly.js');
+ const at=Date.parse('2026-12-18T10:00:00+05:00');
+ const row=(productId,clicks,orders)=>({productId,price:790,stock:9,metrics:{cost:160,automationFeeRate:.16,clicks,orders}});
+ const weak=row('low',50,2), strong=row('high',50,6), stale=row('few',49,12);
+ const noAds=row('never'), orderCounts=new Map([['low',5],['high',6],['few',7]]);
+ const plan=pickDailyPriceCandidates({entries:[noAds,weak,strong,stale],inStock:new Set(['never']),
+   orderCounts,mandatory:true,random:true,choose:()=>0});
+ assert.equal(plan.mandatory.productId,'never');
+ assert.equal(plan.mandatory.minProfit,100);
+ assert.equal(plan.random.productId,'low');
+ assert.equal(plan.random.nextPrice,711);
+ assert.equal(pickDailyPriceCandidates({entries:[weak,strong,stale],inStock:new Set(),
+   orderCounts,mandatory:true,random:true,choose:()=>.99}).random.nextPrice,869);
+ const settings={};
+ assert.equal(await startDailyTest(settings,plan.mandatory,'1',at,async()=>false),null);
+ assert.equal(dailySlotTaken(settings,at,'mandatory'),false);
+ assert.equal((await startDailyTest(settings,plan.mandatory,'1',at,async()=>true)).mandatory,true);
+ const restarted=JSON.parse(JSON.stringify(settings));
+ assert.equal(dailySlotTaken(restarted,at,'mandatory'),true);
+ assert.equal(dailySlotTaken(restarted,at,'random'),false);
+ assert.equal((await startDailyTest(restarted,plan.random,'1',at,async()=>true)).priceTestKind,'random');
+ assert.equal(await startDailyTest(restarted,{...plan.random,productId:'high'},'1',at,async()=>true),null);
+ assert.equal(dailySlotTaken(restarted,at+86400000,'random'),false);
+ // A completed run from the old version never blocks the new random slot.
+ const old={kaspiDailyPriceRun:{day:'2026-12-18',done:true}};
+ assert.equal(dailySlotTaken(old,at,'mandatory'),true);
+ assert.equal(dailySlotTaken(old,at,'random'),false);
+});

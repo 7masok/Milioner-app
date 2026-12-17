@@ -28,11 +28,14 @@ function kaspiAdOrderModel(snapshot,range){
     for(const key of [order.code,order.id])if(key)byCode.set(String(key),order);
     for(const id of new Set(order.lines.map(line=>line.productId).filter(Boolean).map(String)))count.set(id,(count.get(id)||0)+1);
   }
+  const orderHistoryIncomplete=historyIncomplete||orders.some(order=>!order.lines.length
+    ||order.lines.some(line=>!(line.orderedProductId??line.productId)&&!localProduct(line)))
+    ||Boolean(model.pendingOrders||model.rows.some(row=>!row.productId&&row.revenue!==0));
   const incomplete=historyIncomplete||Boolean(model.pendingOrders||model.adsDateMissing
     ||model.rows.some(row=>!row.productId&&(row.revenue!==0||row.ads>0)));
   return {products:model.rows.map(row=>({...row,orderCount:count.get(String(row.productId))||0})),byCode,
     orderCount:orders.length,revenue:model.revenue,qty:model.qty,spend:model.ads,adsDateMissing:model.adsDateMissing,
-    profit:model.unknownRevenue||model.pendingOrders?null:model.profit,historyIncomplete,incomplete};
+    profit:model.unknownRevenue||model.pendingOrders?null:model.profit,historyIncomplete,incomplete,orderHistoryIncomplete};
 }
 window.loadKaspiCampaignFinance=async function(range){
   const snapshot=await loadKaspiOrders(0,{range});

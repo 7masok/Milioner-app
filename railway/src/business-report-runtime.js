@@ -88,7 +88,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    const recent=ctx.kaspiAdOrderModel(orders,recentRange);
    const recentTotals={...recent,byProduct:new Map(recent.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
    const priceOrders=priceOrderHistory?ctx.kaspiAdOrderModel(orders,{from:ctx.iso(ctx.dayStart(to)-27*86400000),to}):null;
-   const priceOrderCounts=priceOrders&&!priceOrders.incomplete
+   const priceOrderCounts=priceOrders&&!priceOrders.orderHistoryIncomplete
      ?new Map(priceOrders.products.filter(row=>row.productId).map(row=>[String(row.productId),row.orderCount])):null;
    const campaigns=ctx.campaignRows(state.kaspiAdExpenses||[],from,to,ctx.kaspiAdsMatchProduct,to);
    const claims=new Map();
@@ -136,6 +136,12 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     }
    }
    return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,priceOrderCounts,incomplete:totals.incomplete,
+    priceTerms(productId){
+     const item=ctx.prod(productId),cost=ctx.warehouseUnitCost(item);
+     if(!item||!(cost>0))return {};
+     // Same commission, Kaspi Pay and tax calculation as the order report.
+     return {cost,automationFeeRate:ctx.rateForName(item.name)/100+.0095+.0008};
+    },
     metrics(row,campaign,current){
      const metrics=ctx.campaignMetrics(row,finance,claims);
      const history=ctx.bidHistory(row,campaign,finance,claims,from,to);
