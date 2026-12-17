@@ -125,3 +125,15 @@ test('old details-reader backoff does not block a new independent status method,
 test('an observation predating the daily switch never starts the new slot',async()=>{
  const f=deferredFixture();f.refresh(plan.startAt-1000);const r=await advanceExperiment(plan,{},f.io,plan.startAt);assert.equal(r.state,'checking');assert.equal(f.calls.length,0);
 });
+
+test('freshness separates a fresh campaign list from a real WB statistics block',()=>{
+ const ctx={Date,Number,Boolean,esc:String};
+ vm.createContext(ctx);
+ vm.runInContext(fn('adsFreshnessHtml'),ctx);
+ const now=Date.parse('2026-12-17T17:00:00Z');
+ const html=ctx.adsFreshnessHtml({updatedAt:now,listAt:now,statsAt:now-7200000,
+   listDelay:{retryAt:now+3600000},statsDelay:{source:'wb',message:'429',retryAt:now+4*3600000}},now);
+ assert.match(html,/Список кампаний:.*Статистика:/);
+ assert.match(html,/Клики, заказы и расходы: WB ограничил запросы/);
+ assert.doesNotMatch(html,/Список кампаний: WB ограничил/);
+});

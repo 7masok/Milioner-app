@@ -1,4 +1,4 @@
-import {reserveAdApiRequest,saveAdApiRetry,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
+import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
 import express from 'express';
 import {createWbAdGroups} from './wb-ad-groups.js';
 import {createWbQueryHistory} from './wb-query-history.js';
@@ -64,18 +64,18 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function retryAfterMs(response) {
+function retryAfterMs(response,url) {
   const raw = String(
     response.headers.get('x-ratelimit-retry')
     || response.headers.get('retry-after')
     || response.headers.get('x-ratelimit-reset')
     || '',
   ).trim();
-  if (!raw) return RATE_LIMIT_TTL_MS;
+  if (!raw) return adRetryInterval(url);
   const seconds = Number(raw);
   if (Number.isFinite(seconds)) return Math.max(1000, seconds * 1000 + 250);
   const date = Date.parse(raw);
-  return Number.isFinite(date) ? Math.max(1000, date - Date.now() + 250) : RATE_LIMIT_TTL_MS;
+  return Number.isFinite(date) ? Math.max(1000, date - Date.now() + 250) : adRetryInterval(url);
 }
 
 function requestInterval(url) {
@@ -102,6 +102,7 @@ async function request(url, token, { method = 'GET', body } = {}) {
       error.status = 429;
       error.endpoint = new URL(url).pathname;
       error.retryAt = cooldownUntil;
+      error.limitSource = 'warehouse';
       throw error;
     }
 
@@ -134,7 +135,8 @@ async function request(url, token, { method = 'GET', body } = {}) {
           const error = new Error(data?.message || data?.error || data?.detail || ('WB API HTTP ' + response.status));
           error.status = response.status;
           if (response.status === 429) {
-            const waitMs = retryAfterMs(response);
+            const waitMs = retryAfterMs(response,url);
+            error.limitSource = 'wb';
             window.cooldowns[limiter.key] = Date.now() + waitMs;
             requestWindows.set(queueKey, window);
             error.retryAt = window.cooldowns[limiter.key];
@@ -328,14 +330,12 @@ function sameCampaignArticles(a,b) {
   return a && b && a.length===b.length && a.every(id=>b.includes(id));
 }
 
-async function currentCampaignRow(id, token) {
-  const rows=campaignRows(await request(ADVERT_API+'/api/advert/v2/adverts?ids='+id,token))
-    .filter(row=>campaignId(row)===id);
-  const articles=campaignArticles(rows[0]);
-  if (!articles || !rows.every(row=>sameCampaignArticles(articles,campaignArticles(row)))) {
-    throw Object.assign(new Error('WB не подтвердил актуальный состав этой кампании.'),{status:409});
-  }
-  return rows[0];
+const CAMPAIGN_LIST_URL = ADVERT_API + '/api/advert/v2/adverts?statuses=4,9,11';
+const CAMPAIGN_STATS_URL = ADVERT_API + '/adv/v3/fullstats';
+
+function adRefreshDelay(error) {
+  return { retryAt: Number(error?.retryAt)||Date.now()+CHECK_MS,
+    source: error?.limitSource || 'unknown', message: String(error?.message || error).slice(0,250) };
 }
 
 async function fetchCampaigns(marketName, previous) {
@@ -345,10 +345,27 @@ async function fetchCampaigns(marketName, previous) {
 
   const previousRows = Array.isArray(previous?.campaigns) ? previous.campaigns : [];
   const previousById = new Map(previousRows.map(row => [Number(row.id), row]));
-  // Always fetch the full manageable set; name recovery must not hide other campaigns.
-  const received = campaignRows(await request(
-    ADVERT_API + '/api/advert/v2/adverts?statuses=4,9,11', token,
-  )).filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)));
+  let received = null, listAt = Number(previous?.listAt || 0), listDelay = null;
+  const listNext = Math.max(Number(previous?.listDelay?.retryAt || 0),await readAdApiWindow(pool,CAMPAIGN_LIST_URL,token));
+  if (listNext > Date.now()) {
+    listDelay={...previous?.listDelay,retryAt:listNext};
+  } else {
+    try {
+      const data=await request(CAMPAIGN_LIST_URL,token);
+      if (!Array.isArray(data) && !Array.isArray(data?.adverts)) throw new Error('WB не подтвердил список кампаний');
+      received=campaignRows(data).filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)));
+      listAt=Date.now();
+    } catch(error) {
+      listDelay=adRefreshDelay(error);
+      console.warn('WB ads campaign list unavailable',marketName,listDelay.source,listDelay.retryAt);
+    }
+  }
+  if (!received && !previous?.updatedAt) {
+    if (listDelay) throw Object.assign(new Error(listDelay.message || 'Ожидаем разрешённого времени загрузки списка кампаний WB'),listDelay);
+    throw new Error('Нет сохранённого списка кампаний WB');
+  }
+  const campaignListFresh=received!==null;
+  received ||= [];
   const byCampaign = new Map();
   for (const row of received) {
     const id=campaignId(row);
@@ -357,13 +374,12 @@ async function fetchCampaigns(marketName, previous) {
     byCampaign.get(id).push(row);
   }
   const list=[];
-  for (const [id,rows] of byCampaign) {
+  for (const rows of byCampaign.values()) {
     const items=campaignArticles(rows[0]);
     if (rows.length===1 || rows.every(row=>sameCampaignArticles(items,campaignArticles(row)))) list.push(rows[0]);
-    else {
-      try { list.push(await currentCampaignRow(id,token)); }
-      catch { list.push({...rows[0],nm_settings:null}); }
-    }
+    // A conflicting association cannot authorize stock actions. Wait for the
+    // next complete response rather than spending the same method's quota again.
+    else list.push({...rows[0],nm_settings:null});
   }
   const unresolvedNames = list.filter(row => !campaignApiName(row));
   if (unresolvedNames.length) {
@@ -376,48 +392,55 @@ async function fetchCampaigns(marketName, previous) {
   const historyFrom = localDate(Date.now() - 29 * 86400000);
   const historyTo = day;
   const previousIsToday = String(previous?.day || '') === day;
-  const statIds = [...new Set(list
+  const statIds = [...new Set((campaignListFresh ? list : previousRows)
     .filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)))
-    .map(campaignId)
-    .filter(Boolean))];
+    .map(campaignId).filter(Boolean))]
+    .sort((a,b)=>(Number(previousById.get(a)?.statsCheckedAt||0)-Number(previousById.get(b)?.statsCheckedAt||0))||a-b);
   const stats = [];
-  let statsError = null;
-  try {
-    for (let offset = 0; offset < statIds.length; offset += 50) {
-      const ids = statIds.slice(offset, offset + 50);
+  let statsError = null, statsDelay = null, statsCheckedAt = 0, checkedIds = [];
+  const statsNext=Math.max(Number(previous?.statsDelay?.retryAt||0),await readAdApiWindow(pool,CAMPAIGN_STATS_URL,token));
+  if(statsNext>Date.now()) {
+    statsDelay={...previous?.statsDelay,retryAt:statsNext};
+  } else if (statIds.length) {
+    try {
+      const ids=statIds.slice(0,50);
       stats.push(...campaignRows(await request(
-        ADVERT_API + '/adv/v3/fullstats?ids=' + ids.join(',') + '&beginDate=' + historyFrom + '&endDate=' + historyTo,
-        token,
+        CAMPAIGN_STATS_URL + '?ids=' + ids.join(',') + '&beginDate=' + historyFrom + '&endDate=' + historyTo,token,
       )));
+      checkedIds=ids;
+      statsCheckedAt=Date.now();
+    } catch(error) {
+      statsError=error;
+      statsDelay=adRefreshDelay(error);
+      console.warn('WB ads statistics unavailable',marketName,statsDelay.source,statsDelay.retryAt);
     }
-  } catch (error) {
-    // A statistics limit must not discard campaign names already received by ID.
-    statsError = error;
-    console.warn('WB ads statistics unavailable', marketName, String(error?.message || error));
+  }
+  if (!campaignListFresh && !statsCheckedAt && !listDelay?.message && !statsDelay?.message) {
+    return { noChange:true, listDelay, statsDelay };
   }
 
   let cards = new Map();
   try {
-    cards = await cardCatalog(marketName, token);
+    if (campaignListFresh) cards = await cardCatalog(marketName, token);
   } catch (error) {
     // Campaign limits and auto-stop must keep working even if WB Content is temporarily unavailable.
     console.warn('WB ads card catalog unavailable', marketName, String(error?.message || error));
   }
 
   const byId = new Map(stats.map(row => [campaignId(row), row]));
-  const campaigns = list.map(row => {
+  const campaigns = (campaignListFresh ? list : previousRows).map(row => {
     const id = campaignId(row);
     const prior = previousById.get(id);
     const statRow = byId.get(id);
-    const label = campaignName(row, statRow, cards);
+    const label = campaignListFresh ? campaignName(row, statRow, cards) : null;
     const hasFreshStats = Boolean(statRow);
     const priorName = prior?.nameSource === 'wb' ? String(prior.name || '').trim() : '';
     const preservedName = !isDefaultCampaignName(priorName) ? priorName : '';
-    const customName = label.apiName && !isDefaultCampaignName(label.apiName) ? label.apiName : preservedName;
+    const customName = label?.apiName && !isDefaultCampaignName(label.apiName) ? label.apiName : preservedName;
     return {
       id,
-      name: customName || label.title,
-      nameSource: customName ? 'wb' : label.apiName ? 'default' : 'missing',
+      name: label ? (customName || label.title) : prior.name,
+      nameSource: label ? (customName ? 'wb' : label.apiName ? 'default' : 'missing') : prior.nameSource,
       status: Number(row?.status ?? row?.statusId ?? 0),
       paymentType: String(row?.payment_type || row?.paymentType || ''),
       // Never carry yesterday's totals into a new day when WB statistics are
@@ -425,7 +448,8 @@ async function fetchCampaigns(marketName, previous) {
       // again immediately using yesterday's spend.
       // Show exactly the latest value reported by WB. Keep the non-decreasing
       // maximum separately so a delayed partial response cannot defeat auto-stop.
-      statsStale: !hasFreshStats,
+      statsStale: !hasFreshStats && (!previousIsToday || Boolean(statsDelay?.message) || Boolean(prior?.statsStale) || !prior?.statsUpdatedAt || checkedIds.includes(id)),
+      statsCheckedAt: checkedIds.includes(id) ? statsCheckedAt : Number(prior?.statsCheckedAt || 0),
       statsUpdatedAt: hasFreshStats ? Date.now() : Number(prior?.statsUpdatedAt || 0),
       todaySpend: hasFreshStats ? spend(statRow, day) : (previousIsToday ? Number(prior?.todaySpend || 0) : 0),
       maxTodaySpend: monotonicDailyMetric(
@@ -442,12 +466,12 @@ async function fetchCampaigns(marketName, previous) {
       periodMetrics: hasFreshStats
         ? campaignPeriodMetrics(statRow, historyFrom, historyTo)
         : (Array.isArray(prior?.periodMetrics) ? prior.periodMetrics : []),
-      membershipSource: 'wb-settings-v1',
-      nmIds:label.nmIds, productTitles:label.productTitles, vendorCodes:label.vendorCodes,
-      vendorCodesByNm:label.vendorCodesByNm,
+      membershipSource: label ? 'wb-settings-v1' : prior.membershipSource,
+      nmIds:label?.nmIds ?? prior?.nmIds ?? [], productTitles:label?.productTitles ?? prior?.productTitles ?? [],
+      vendorCodes:label?.vendorCodes ?? prior?.vendorCodes ?? [], vendorCodesByNm:label?.vendorCodesByNm ?? prior?.vendorCodesByNm ?? {},
     };
   });
-  return { campaigns, statsError, historyFrom, historyTo };
+  return { campaigns, statsError, historyFrom, historyTo, listAt, listDelay, statsDelay, statsAt:statsCheckedAt||Number(previous?.statsAt||0) };
 }
 
 async function inventoryFor(marketName, campaigns) {
@@ -503,6 +527,8 @@ async function storedSnapshot(marketName) {
     day: String(payload.day || localDate()),
     // Legacy snapshots mixed statistics products into membership. Never use them
     // for displayed inventory or stock automation while waiting for a fresh sync.
+    listAt:Number(payload.listAt||0), statsAt:Number(payload.statsAt||0),
+    listDelay:payload.listDelay||null, statsDelay:payload.statsDelay||null,
     historyFrom: String(payload.historyFrom || ''),
     historyTo: String(payload.historyTo || ''),
     campaigns: (Array.isArray(payload.campaigns) ? payload.campaigns : []).map(row =>
@@ -515,7 +541,7 @@ async function storedSnapshot(marketName) {
 }
 
 async function saveSnapshot(marketName, value) {
-  const now = Date.now();
+  const now = value.updatedAt ?? (Math.max(value.listAt||0,value.statsAt||0)||Date.now());
   await pool.query(
     `INSERT INTO wb_ads_snapshots(market,payload,updated_at,last_error,next_attempt_at)
      VALUES($1,$2,$3,'',0)
@@ -563,15 +589,10 @@ async function refreshMarket(marketName) {
     const previous = await storedSnapshot(marketName);
     if (previous?.nextAttemptAt > Date.now()) return previous;
     try {
-      const { campaigns, statsError, historyFrom, historyTo } = await fetchCampaigns(marketName, previous);
-      const saved = await saveSnapshot(marketName, { market: marketName, day: localDate(), historyFrom, historyTo, campaigns });
-      if (!verifiedSnapshots.has(marketName)) {
-        verifiedSnapshots.add(marketName);
-      }
-      if (statsError) {
-        await saveRefreshError(marketName, statsError);
-        return storedSnapshot(marketName);
-      }
+      const { noChange, statsError: _statsError, ...result } = await fetchCampaigns(marketName, previous);
+      if (noChange) return {...previous,listDelay:result.listDelay,statsDelay:result.statsDelay};
+      const saved = await saveSnapshot(marketName, { market: marketName, day: localDate(), ...result, updatedAt:Math.max(result.listAt||0,result.statsAt||0,previous?.updatedAt||0) });
+      if (!verifiedSnapshots.has(marketName)) verifiedSnapshots.add(marketName);
       return saved;
     } catch (error) {
       await saveRefreshError(marketName, error);
@@ -927,8 +948,8 @@ async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false){
  if(rule.manualPaused)return 'Ручная пауза: возобновите кампанию вручную и снова поставьте на паузу в WB перед тестом.';
  if(rule.stockPaused)return 'Автозапуск заблокирован защитой остатков.';
  const capped=rule.enabled&&Number(rule.dailyLimit)>0;
- if(autoPrepare&&!capped){if(!snap?.updatedAt||Date.now()-Number(snap.updatedAt)>70*60*1000)return 'Ожидаем актуального состава кампании WB.';}
- else if(!snap?.updatedAt||Date.now()-Number(snap.updatedAt)>20*60*1000||snap.lastError||snap.day!==localDate()||(row?.statsStale&&Number(row?.status)!==4))return 'Для запуска нужны свежие полные данные рекламы за сегодня.';
+ if(autoPrepare&&!capped){if(!(snap?.listAt||snap?.updatedAt)||Date.now()-Number(snap.listAt||snap.updatedAt)>70*60*1000)return 'Ожидаем актуального состава кампании WB.';}
+ else if(!snap?.updatedAt||Date.now()-Number(snap.updatedAt)>20*60*1000||snap.lastError||snap.listDelay?.message||snap.statsDelay?.message||snap.day!==localDate()||((row?.statsStale||(snap?.listAt && Date.now()-Number(row?.statsUpdatedAt||0)>20*60*1000))&&Number(row?.status)!==4))return 'Для запуска нужны свежие полные данные рекламы за сегодня.';
  const stock=(await inventoryFor(m,row?[row]:[])).get(id),reason=stockBlock(stock,rule);if(reason)return reason;
  if(!autoPrepare&&(!rule.enabled||Number(rule.dailyLimit)<=0))return 'Задайте каждой кампании дневной лимит и включите остановку по лимиту.';
  if(rule.scheduleEnabled)return 'Отключите отдельный ежедневный запуск кампании: расписанием управляет тест.';
@@ -995,10 +1016,10 @@ export function startWbAdsLimitLoop() {
       const previous = await storedSnapshot(marketName);
       await enforce(marketName, previous, { allowSchedule: true, allowStarts: true });
       const snapshot = await refreshMarket(marketName);
-      await enforce(marketName, snapshot, { allowStarts: !snapshot?.lastError });
+      await enforce(marketName, snapshot, { allowStarts: !snapshot?.lastError && !snapshot?.listDelay?.message && !snapshot?.statsDelay?.message });
       await wbCampaignGroups.experiments.run(marketName);
       const pendingRules=await rules(marketName);
-      const retries=[Number(snapshot?.nextAttemptAt||0),...[...pendingRules.values()].map(r=>Number(actionErrorInfo(r.lastActionError)?.retryAt)||0)].filter(at=>at>Date.now());
+      const retries=[Number(snapshot?.nextAttemptAt||0),Number(snapshot?.listDelay?.retryAt||0),Number(snapshot?.statsDelay?.retryAt||0),...[...pendingRules.values()].map(r=>Number(actionErrorInfo(r.lastActionError)?.retryAt)||0)].filter(at=>at>Date.now());
       if(retries.length){scheduleRetry(marketName,Math.min(...retries));return;}
       if (Number(snapshot?.nextAttemptAt || 0) > Date.now()) {
         scheduleRetry(marketName, snapshot.nextAttemptAt);
@@ -1007,7 +1028,7 @@ export function startWbAdsLimitLoop() {
 
     } catch (error) {
       if (Number(error?.status) === 429) {
-        console.warn('WB ads rate limited', marketName, error?.endpoint || '', error?.retryAt ? new Date(Number(error.retryAt)).toISOString() : '');
+        console.warn('WB ads rate limited', marketName, error?.endpoint || '', error?.limitSource || 'unknown', error?.retryAt ? new Date(Number(error.retryAt)).toISOString() : '');
       } else {
         console.error('WB ads refresh', marketName, error);
       }
