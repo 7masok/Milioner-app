@@ -41,3 +41,24 @@ test('attribution dedupes order aliases, reallocates line profit and excludes am
   assert.deepEqual([...ambiguous.unknown],['a','b']);
   assert.equal(allocateAssisted([{products:new Map([['a',{productId:'a',lines:[{orders:1}]}]])}],orders).unknown.has('a'),true);
 });
+
+test('mandatory Kaspi test needs 0–3 distinct orders and 28 confirmed stock days, never ad clicks',async()=>{
+ const {mandatoryPricePlan}=await import('../src/kaspi-automation-policy.js');
+ const candidate={price:990,stock:10,metrics:{cost:160,automationFeeRate:.15}};
+ assert.equal(mandatoryPricePlan(candidate,0,28).nextPrice,373);
+ assert.equal(mandatoryPricePlan(candidate,3,28).nextPrice,373);
+ for(const [orders,days] of [[4,28],[null,28],[0,27]])assert.equal(mandatoryPricePlan(candidate,orders,days),null);
+ assert.equal(mandatoryPricePlan({...candidate,price:300},0,28),null);
+ assert.equal(mandatoryPricePlan({...candidate,price:1900,metrics:{cost:600,automationFeeRate:.15}},1,28).nextPrice,1263);
+});
+
+test('Kaspi price retries resume from durable attempt and coalesce missed daily slots',async()=>{
+ const {dailyPriceAttempt}=await import('../src/kaspi-automation-policy.js');
+ const day='2026-12-17',next='2026-12-18',now=500000;
+ let previous;
+ for(const delay of [5,15,30,60,60]){
+   previous=dailyPriceAttempt(day,JSON.parse(JSON.stringify(previous||null)),now);
+   assert.equal(previous.retryAt-now,delay*60000);
+ }
+ assert.equal(dailyPriceAttempt(next,previous,now).retryAt-now,5*60000);
+});

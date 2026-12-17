@@ -77,3 +77,22 @@ export function allocateAssisted(campaigns, orders) {
   }
   return {adjustment,unknown};
 }
+
+// No ad conversion may substitute for missing all-traffic data.
+export function mandatoryPricePlan(row, orderCount, inStockDays) {
+  const {price,stock,metrics:{cost,automationFeeRate:fee}}=row;
+  if(!Number.isSafeInteger(orderCount)||orderCount<0||orderCount>=4||inStockDays!==28
+     ||!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
+  const minProfit=Math.max(100,cost/2);
+  for(const [low,high] of [[1,999],[1000,2999],[3000,4999]]){
+    const nextPrice=Math.max(low,Math.ceil((cost+minProfit+kaspiDelivery2026(low))/(1-fee)-1e-9));
+    if(nextPrice>high)continue;
+    return nextPrice<price?{...row,nextPrice,discount:true,orderCount,minProfit}:null;
+  }
+  return null;
+}
+
+export function dailyPriceAttempt(day,prior,now) {
+  const attempt=prior?.day===day?Math.min(4,(prior.attempt||0)+1):1;
+  return {day,attempt,retryAt:now+[5,15,30,60][attempt-1]*60000};
+}
