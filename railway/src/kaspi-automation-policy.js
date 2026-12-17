@@ -78,7 +78,7 @@ export function allocateAssisted(campaigns, orders) {
   return {adjustment,unknown};
 }
 
-// No ad conversion may substitute for missing all-traffic data.
+// The mandatory route uses actual orders, independent of ad traffic.
 export function mandatoryPricePlan(row, orderCount, inStockDays) {
   const {price,stock,metrics:{cost,automationFeeRate:fee}}=row;
   if(!Number.isSafeInteger(orderCount)||orderCount<0||orderCount>=4||inStockDays!==28
@@ -90,6 +90,21 @@ export function mandatoryPricePlan(row, orderCount, inStockDays) {
     return nextPrice<price?{...row,nextPrice,discount:true,orderCount,minProfit}:null;
   }
   return null;
+}
+
+export function randomPricePlan(row, orderCount) {
+  const {price,stock,metrics:{cost,automationFeeRate:fee,clicks,orders}}=row;
+  if(!Number.isSafeInteger(orderCount)||orderCount<4||!Number.isSafeInteger(clicks)||clicks<50
+    ||!Number.isSafeInteger(orders)||orders<0||orders>clicks
+    ||!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
+  const discount=orders*100<=4*clicks, raise=orders*100>=12*clicks;
+  if(!discount&&!raise)return null;
+  const nextPrice=discount?Math.ceil(price*.9-1e-9):Math.floor(price*1.1+1e-9);
+  const delivery=kaspiDelivery2026(nextPrice), previousDelivery=kaspiDelivery2026(price);
+  if(nextPrice===price||delivery===null||previousDelivery===null)return null;
+  const margin=nextPrice*(1-fee)-cost-delivery, minProfit=Math.max(100,cost/2);
+  if(margin<minProfit-1e-8||(raise&&margin<=price*(1-fee)-cost-previousDelivery))return null;
+  return {...row,nextPrice,discount,orderCount,priceTestKind:'random'};
 }
 
 export function dailyPriceAttempt(day,prior,now) {
