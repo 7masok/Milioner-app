@@ -92,6 +92,16 @@ function indexes(links, products, market) {
   }
   return { bySku, byArticle, catalog, nmProducts };
 }
+// Candidates only. Definitive matching still uses the same barcode, size,
+// order and sticker rules as the full audit.
+export function wbAuditProductCandidates(market, links, products, productId) {
+  const index = indexes(links.filter(x => !x.market || x.market === market), products, market);
+  return {
+    skus: [...index.bySku].filter(([, ids]) => ids.has(productId)).map(([sku]) => sku),
+    articles: [...index.byArticle].filter(([, ids]) => ids.has(productId)).map(([article]) => article),
+    cards: [...index.nmProducts].filter(([, ids]) => ids.has(productId)).map(([nm]) => nm)
+  };
+}
 function linkProduct(row, index) {
   // A barcode is more specific than the common nmId/article of a card with sizes.
   const precise = row.barcode && index.bySku.get(row.barcode);

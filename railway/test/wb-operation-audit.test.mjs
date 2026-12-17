@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { buildWbOperationAudit } from '../src/wb-operation-audit.js';
-import { reportsRouter } from '../src/reports.js';
+import { PGlite } from '@electric-sql/pglite';
+import { reportsRouter, wbProductAuditFinanceSql } from '../src/reports.js';
 import { pool } from '../src/db.js';
 
 const DAY = 86400000, START = Date.parse('2026-10-01T00:00:00+05:00');
@@ -225,7 +226,7 @@ test('both report paths expose product entry without a separate audit button, be
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   const report = readFileSync(new URL('../../kaspi-report-v2.js', import.meta.url), 'utf8');
-  const tag = '<script src="./wb-operation-audit-v1.js?v=20261208-keep-product-scope"></script>';
+  const tag = '<script src="./wb-operation-audit-v1.js?v=20261218-report-product-scope"></script>';
   assert.ok(html.includes(tag)); assert.ok(html.indexOf(tag) < html.lastIndexOf('initOwnerAuth()'));
   assert.ok(html.includes('async function openWbFinanceReport(market,days){return openStoreDetail(market,days)}'));
   assert.ok(report.includes('wbReportProductAuditAction(market,days,'));
@@ -814,4 +815,52 @@ test('product sales report keeps its exact warehouse key when catalog metadata h
  await new Promise(r=>setImmediate(r));
  assert.equal(current().product,'p:unknown');
  assert.match(f.elements.get('[data-audit-body]').innerHTML,/Нет загруженных операций/);
+});
+
+test('annual detail ignores 50,001 other-card operations and keeps linked expenses and variant conflicts', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE wb_finance_rows(market text, rrd_id text, rr_date bigint, sale_date bigint, vendor_code text, nm_id text, doc_type text, operation text, raw_json text)`);
+    await db.query(`INSERT INTO wb_finance_rows
+      SELECT 'WB', 'other-' || x, $1, 0, 'other', '901', 'Продажа', 'Продажа', '{"sku":"unrelated"}'
+      FROM generate_series(1,50001) x`, [START]);
+    const input = [
+      row(1,'Продажа',{srid:'target',shkId:'target-unit'}),
+      row(2,'Логистика',{sku:'',srid:'target',shkId:'',deliveryService:51},{nm_id:'',vendor_code:''}),
+      row(3,'Логистика',{sku:'',srid:'',shkId:'target-unit',deliveryService:17},{nm_id:'',vendor_code:''}),
+      row(4,'Продажа',{sku:'barcode-b',srid:'shared',shkId:'b-unit'}),
+      row(5,'Продажа',{srid:'shared',shkId:'a-unit'}),
+      row(6,'Логистика',{sku:'',srid:'shared',shkId:'',deliveryService:999},{nm_id:'',vendor_code:''}),
+      row(7,'Продажа',{}, {market:'WB2'}),
+      row(8,'Продажа',{}, {rr_date:START-1})
+    ];
+    for(const r of input)await db.query('INSERT INTO wb_finance_rows VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8)',[r.market,r.rrd_id,r.rr_date,r.vendor_code,r.nm_id,r.doc_type,r.operation,r.raw_json]);
+    const actual = await db.query(wbProductAuditFinanceSql, ['WB', START, START+365*DAY, ['barcode-a'], ['barcode-a'], []]);
+    assert.deepEqual(actual.rows.map(x=>x.rrd_id),['1','2','3','4','5','6']);
+    const {result,status} = await invoke({market:'WB1',days:'0',from:START,to:START+365*DAY,productId:'a'}, sql => {
+      if(sql.startsWith('WITH period_rows'))return actual.rows;
+      if(sql.includes('product_links'))return base.links;
+      if(sql.includes('warehouse_products'))return base.products;
+      // Advertising can still hit its own broad denominator limit. The ERP
+      // must keep the financial operations and not imply that ad cost is zero.
+      if(sql.includes('FROM marketplace_order_lines'))return Array(50001).fill({});
+      return [];
+    });
+    assert.equal(status,200);
+    assert.deepEqual(result.operations.map(x=>x.rrdId),['1','2','3','5']);
+    assert.equal(result.operations.filter(x=>x.kind==='logistics').reduce((sum,x)=>sum+x.delivery,0),68);
+    assert.equal(result.incompleteAdvertising,true);
+    assert.ok(result.operations.every(x=>x.adUnknown));
+  } finally {await db.close();}
+});
+
+test('product report sends the exact encoded ID and retains it when changing dates', async () => {
+  const f=uiFixture(), urls=[];
+  f.context.apiJson=async url=>{urls.push(url);return {ok:true,...build([])}};
+  f.context.window.openWbOperationAudit('WB',0,{start:START,end:START+365*DAY},{product:'p:sku+123',productOnly:true,item:{name:'Таблетница 3'},mode:'operations'});
+  await new Promise(r=>setImmediate(r));
+  f.context.window.openWbOperationAudit('WB',30);
+  await new Promise(r=>setImmediate(r));
+  assert.match(urls[0],/days=0.*&productId=sku%2B123$/);
+  assert.match(urls[1],/days=30&productId=sku%2B123$/);
 });
