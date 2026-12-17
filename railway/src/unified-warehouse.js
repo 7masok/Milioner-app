@@ -1,4 +1,5 @@
-import {composeBusinessSelection} from './business-dashboard-cache.js';
+import {preparedOverviewRange} from './business-report-overview.js';
+import {composeBusinessSelection,readPreparedOverviewPart,preparedOverviewResponse} from './business-dashboard-cache.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import {infernoSession} from './warehouse-scope.js';
@@ -69,6 +70,21 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
  }catch(e){next(e);}});
  router.get('/market-status',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/market-status'),call(req,true,'/api/market-status').catch(()=>({markets:[{market:'WB',configured:null,unavailable:true}]}))]);res.json({...main,markets:[...(main.markets||[]),...scopeValue(child.markets||[])]});}catch(e){next(e);}});
  router.get('/connections',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/connections'),call(req,true,'/api/connections').catch(()=>({connections:[]}))]);res.json({...main,connections:[...(main.connections||[]),...(child.connections||[]).filter(x=>x.id==='WB').map(x=>({...x,id:'WB3',label:'WB3 · Инферно'}))]});}catch(e){next(e);}});
+ router.get('/business-dashboard-overview',async(req,res,next)=>{try{
+  const markets=String(req.query.markets||req.query.market||'').split(',').filter(Boolean),allowed=['Kaspi','WB','WB2','WB3','Ozon'];
+  const period=req.query.period,start=Number(req.query.start),range=preparedOverviewRange(period,start);
+  if(!range||!markets.length||markets.some(m=>!allowed.includes(m))||new Set(markets).size!==markets.length)return res.status(400).json({ok:false,error:'Некорректный период или магазины'});
+  const parts=await Promise.all(markets.map(async m=>{
+   if(m!=='WB3')return readPreparedOverviewPart(m,range.from,range.to);
+   try{
+    const raw=await call(req,true,'/api/business-dashboard-overview-part?market=WB&period='+period+'&start='+start);
+    const scoped=scopeApiValue(raw);scoped.starts=scopeValue(raw.starts);
+    for(const row of scoped.days||[]){try{row.day.storeStarts=JSON.stringify(scopeValue(JSON.parse(row.day.storeStarts||'{}')))}catch{}}
+    return scoped;
+   }catch{return null}
+  }));
+  res.json(preparedOverviewResponse(period,start,markets,parts));
+ }catch(e){next(e)}});
  // Federate prepared snapshots only; no browser/marketplace calculations.
  router.get('/business-dashboard-days',async(req,res,next)=>{try{
   const markets=String(req.query.markets||req.query.market||'').split(',').filter(Boolean),allowed=['Kaspi','WB','WB2','WB3','Ozon'],from=Number(req.query.from),to=Number(req.query.to),day=86400000;

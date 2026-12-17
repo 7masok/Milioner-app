@@ -200,3 +200,24 @@ test('later store jobs do not invalidate composed year days stamped with the old
  f.api.businessServerRevisions.push({from:bounds.start,to:end,at:NOW+1000});
  const year=f.api.businessModelFromDays('year',0);assert.ok(year);assert.equal(year.knownMonths,10);assert.equal(year.unavailable,false);assert.equal(year.summary.revenue,2900);
 });
+
+test('prepared calendar requests a single compact model and uses it for all four metrics',async()=>{
+ for(const period of ['year','month']){
+  const f=fixture({period}),requests=[];
+  f.window.BUSINESS_PREPARED_OVERVIEW=true;
+  f.window.loadBusinessMarketplaceDaily=()=>{throw Error('unexpected live history request')};
+  f.api.setServerManaged();
+  f.ctx.MILLIONER_API='https://example.invalid';
+  f.ctx.fetch=async url=>{
+   requests.push(url);
+   assert.match(url,/\/api\/business-dashboard-overview\?/);
+   const start=Number(new URL(url).searchParams.get('start'));
+   const snapshot={...monthData({start,end:start+28*DAY}),period,pending:true,ordersReady:true,yesterday:{...monthData({start:start-31*DAY,end:start}),unavailable:true}};
+   return{ok:true,json:async()=>({version:'calendar-v2',snapshot,generatedAt:NOW})};
+  };
+  const model=await f.window.renderBusinessDashboard(true);
+  assert.equal(model.orders.amount,100);
+  for(const metric of ['buyouts','orderProfit','buyoutProfit','orders'])f.window.setBusinessDashboardMetric(metric);
+  assert.equal(requests.length,1);
+ }
+});

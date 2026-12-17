@@ -59,6 +59,19 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
  // No network or business write capability is available in this context.
  ctx.save=()=>{throw Error('Report calculations cannot save warehouse data')};ctx.fetch=()=>{throw Error('Report calculations cannot access the network')};
  return {
+  overview({period,start,days,markets}){
+   ctx.BUSINESS_SUPPORTED_MARKETS=new Set(markets);
+   ctx.businessMarket=market;
+   ctx.businessOpeningSignature=ctx.businessOpeningKey(state.settings.reportStoreStarts,market);
+   ctx.businessServerManaged=true;
+   ctx.businessPreparedOverview=true;
+   ctx.businessDaysHydrated=true;
+   for(const row of days)ctx.businessDays.set(row.day.bounds.start,{data:row.day,at:row.generatedAt});
+   const chosen=new Date(start+offset),today=new Date(now+offset);
+   const yearOffset=chosen.getUTCFullYear()-today.getUTCFullYear();
+   const selected=period==='year'?yearOffset:yearOffset*12+chosen.getUTCMonth()-today.getUTCMonth();
+   return ctx.businessModelFromDays(period,selected);
+  },
   async kaspiAdvertising({from,to,confirmedDays,bidChanges,test,priceOrderHistory=false}){
    ctx.confirmedAdDays=new Set(confirmedDays);ctx.bidChanges=bidChanges;ctx.emptyTests={};
    loadAdsCalculations();

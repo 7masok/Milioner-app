@@ -2,6 +2,7 @@ import {config} from './config.js';
 import {queueBusinessReports,readBusinessPreparation} from './business-report-jobs.js';
 import {kaspiHistoryRepairAt,kaspiHistoryHasGap,kaspiHistoryStatus} from './kaspi-order-history.js';
 import crypto from 'node:crypto';
+import {preparedOverviewRange,projectPreparedOverview} from './business-report-overview.js';
 import {reportStoreStartDate} from './report-history-range.js';
 import {readBusinessProgress} from './business-dashboard-progress.js';
 import {pool} from './db.js';
@@ -111,11 +112,12 @@ export function composeBusinessDays(rows,from,to,warehouse,revision,now=Date.now
  return out;
 }
 // Only add already prepared store days. No finance calculation runs here.
-export function composeBusinessSelection(parts,markets,from,to,now=Date.now()){
- const revision=crypto.createHash('sha256').update(JSON.stringify(parts.map(p=>p?.sourceRevision||null))).digest('hex'),rows=[],starts={};
+export function composeBusinessSelection(parts,markets,from,to,now=Date.now(),opening={}){
+ const revision=crypto.createHash('sha256').update(JSON.stringify(parts.map(p=>p?.sourceRevision||null))).digest('hex'),rows=[],starts={...opening};
  for(let i=0;i<markets.length;i++)for(const r of parts[i]?.days||[]){try{Object.assign(starts,JSON.parse(r.day.storeStarts||'{}'))}catch{}}
+ const byStore=parts.map(part=>new Map((part?.days||[]).map(r=>[r.day.bounds.start,r])));
  for(let t=from;t<to;t+=DAY)for(let i=0;i<markets.length;i++){
-  const market=markets[i],record=parts[i]?.days?.find(r=>r.day.bounds.start===t);
+  const market=markets[i],record=byStore[i]?.get(t);
   const unknown=missingBusinessStore(market,t,JSON.stringify(starts));
   rows.push({cache_key:'base:'+t+':'+market,version:BUSINESS_CACHE_VERSION,source_revision:record?.fresh?revision:null,payload:record?.day||unknown,generated_at:Number(record?.generatedAt)||now});
  }
@@ -125,7 +127,66 @@ export function composeBusinessSelection(parts,markets,from,to,now=Date.now()){
 }
 async function readKaspiRepairs(){const r=await pool.query('SELECT payload FROM kaspi_order_history_state WHERE id=1');return kaspiHistoryStatus(r.rows[0]?.payload)}
 function checkedKaspiSnapshot(model,at,market,history){return market!=='Kaspi'&&market!=='all'||model&&[model,model.yesterday,model.yesterdayCompare].filter(Boolean).every(m=>at>=kaspiHistoryRepairAt(history,m.bounds)&&(!kaspiHistoryHasGap(history,m.bounds.start,m.bounds.end)||m.ordersPartialMarkets?.includes('Kaspi')))}
+// Keep parsed closed days on the server. Only changed PostgreSQL rows need
+// to be read as JSON again. The bounded memo is disposable and is not a data store.
+const overviewDays=new Map(),overviewModels=new Map();
+const memoPut=(map,key,value,limit)=>{map.delete(key);map.set(key,value);while(map.size>limit)map.delete(map.keys().next().value)};
+export async function readPreparedOverviewPart(market,from,to){
+ const keys=[];for(let t=from;t<to;t+=DAY)keys.push(scopedKey('base:'+t,market));
+ await ensureCache();
+ const [meta,opening,history]=await Promise.all([
+  pool.query('SELECT cache_key,generated_at FROM business_dashboard_cache WHERE cache_key=ANY($1::text[]) AND version=$2',[keys,BUSINESS_CACHE_VERSION]),
+  pool.query("SELECT payload::jsonb #> '{settings,reportStoreStarts}' AS starts FROM warehouse_state WHERE id=1"),
+  market==='Kaspi'?readKaspiRepairs():Promise.resolve(null)
+ ]);
+ const starts=opening.rows[0]?.starts||{},missing=meta.rows.filter(r=>overviewDays.get(r.cache_key)?.generated_at!==r.generated_at).map(r=>r.cache_key);
+ if(missing.length){
+  const {rows}=await pool.query('SELECT cache_key,generated_at,payload FROM business_dashboard_cache WHERE cache_key=ANY($1::text[]) AND version=$2',[missing,BUSINESS_CACHE_VERSION]);
+  for(const row of rows)memoPut(overviewDays,row.cache_key,row,5000);
+ }
+ const days=[];
+ for(const entry of meta.rows){
+  const row=overviewDays.get(entry.cache_key);
+  if(!row)continue;
+  const {payload:day,generated_at:at}=row;
+  if(!validScope(day,market)||!matchesOpening(day,{settings:{reportStoreStarts:starts}},market)||!checkedKaspiSnapshot(day,Number(at),market,history))continue;
+  days.push({day,generatedAt:Number(at)});
+ }
+ return {days,starts:starts[market]?{[market]:starts[market]}:{},ok:true};
+}
+export function preparedOverviewResponse(period,start,markets,parts,now=Date.now()){
+ const range=preparedOverviewRange(period,start,now),starts=Object.assign({},...parts.filter(Boolean).map(x=>x.starts||{}));
+ const key=JSON.stringify([period,start,[...markets].sort()]),token=JSON.stringify([range.to,markets,starts,parts.map(p=>p?.days?.map(r=>[r.day.bounds.start,r.generatedAt]).sort((a,b)=>a[0]-b[0])??null)]);
+ const cached=overviewModels.get(key);
+ // Calendar-to-the-minute comparison needs at most one projection per minute.
+ const current=period==='year'?new Date(start+OFFSET).getUTCFullYear()===new Date(now+OFFSET).getUTCFullYear():new Date(start+OFFSET).toISOString().slice(0,7)===new Date(now+OFFSET).toISOString().slice(0,7);
+ if(cached?.token===token&&(!current||Math.floor(cached.at/60000)===Math.floor(now/60000)))return cached.result;
+ if(parts.every(p=>!p)||parts.every(p=>!p?.days?.length)&&!markets.every(m=>Date.parse(starts[m]+'T00:00:00+05:00')>=range.to))
+  return {ok:true,serverManaged:true,version:BUSINESS_CACHE_VERSION,snapshot:null};
+ const combined=composeBusinessSelection(parts,markets,range.from,range.to,now,starts);
+ const known=new Set(parts.flatMap(p=>(p?.days||[]).map(r=>r.day.bounds.start)));
+ const days=combined.days.filter(r=>r.day.beforeOpening||known.has(r.day.bounds.start));
+ const snapshot=projectPreparedOverview({period,start,days,markets,starts,now});
+ if(snapshot)snapshot.storeSelection=markets.join(',');
+ const result={ok:true,serverManaged:true,version:BUSINESS_CACHE_VERSION,snapshot,generatedAt:Math.max(...parts.flatMap(p=>(p?.days||[]).map(r=>r.generatedAt)),0)||null};
+ memoPut(overviewModels,key,{token,at:now,result},32);
+ return result;
+}
 export function registerBusinessDashboardCache(router){
+ router.get('/business-dashboard-overview',asyncRoute(async(req,res)=>{
+  const market=cacheMarket(req.query.market),period=req.query.period,start=Number(req.query.start),range=preparedOverviewRange(period,start);
+  if(!market||!range)return res.status(400).json({ok:false,error:'Некорректный период или магазин'});
+  const markets=market==='all'?(config.storeProfile==='WB3'?['WB']:MARKETS):[market];
+  const parts=await Promise.all(markets.map(m=>readPreparedOverviewPart(m,range.from,range.to)));
+  res.json(preparedOverviewResponse(period,start,markets,parts));
+ }));
+ router.get('/business-dashboard-overview-part',asyncRoute(async(req,res)=>{
+  const market=cacheMarket(req.query.market),period=req.query.period,range=preparedOverviewRange(period,Number(req.query.start));
+  if(!market||market==='all'||!range)return res.status(400).json({ok:false,error:'Некорректный период или магазин'});
+  const part=await readPreparedOverviewPart(market,range.from,range.to);
+  res.json(part);
+ }));
+
  router.get('/business-dashboard-progress',asyncRoute(async(req,res)=>{
   const market=cacheMarket(req.query.market);if(!market)return res.status(400).json({ok:false,error:'Некорректный магазин'});
   const hasRange=req.query.from!==undefined||req.query.to!==undefined,from=Number(req.query.from),to=Number(req.query.to);
@@ -155,7 +216,9 @@ export function registerBusinessDashboardCache(router){
   const [revision,result,warehouse]=await Promise.all([sourceRevision(),pool.query('SELECT cache_key,version,source_revision,payload,generated_at FROM business_dashboard_cache WHERE cache_key=ANY($1::text[])',[keys]),market==='all'?pool.query('SELECT payload FROM warehouse_state WHERE id=1'):Promise.resolve({rows:[]})]);
   const days=market==='all'?composeBusinessDays(result.rows,from,to,warehouse.rows[0]?.payload,revision,Date.now(),MARKETS,historyRepairs):result.rows.filter(r=>r.version===BUSINESS_CACHE_VERSION&&validBusinessDay(r.payload)&&validScope(r.payload,market)).map(r=>({day:r.payload,generatedAt:Number(r.generated_at),reusable:reusableBusinessSnapshot(r.payload,Number(r.generated_at)),fresh:!partialSnapshot(r.payload)&&!r.payload.pending&&r.source_revision===revision&&Date.now()-Number(r.generated_at)<(r.payload.bounds.end>Date.now()?60000:15*60000)&&!(Number(r.generated_at)<r.payload.bounds.end&&r.payload.bounds.end<=Date.now())}));
   const visible=market==='all'?days:days.filter(r=>checkedKaspiSnapshot(r.day,r.generatedAt,market,historyRepairs));
-  if(visible.length<Math.ceil((to-from)/DAY)||visible.some(d=>!d.fresh&&!d.reusable))await queueBusinessReports(market,from,to);
+  const cachedByDay=new Map(visible.map(r=>[r.day.bounds.start,r]));
+  const needed=[];for(let t=from;t<to;t+=DAY){const row=cachedByDay.get(t);if(!row||!row.fresh&&!row.reusable)needed.push(t)}
+  for(let i=0;i<needed.length;){const first=needed[i++];let last=first;while(needed[i]===last+DAY)last=needed[i++];await queueBusinessReports(market,first,last+DAY);}
   res.json({ok:true,serverManaged:true,version:BUSINESS_CACHE_VERSION,sourceRevision:revision,historyRepairs,days:visible});
  }));
  router.put('/business-dashboard-days',requireTrustedOrigin,asyncRoute(async(req,res)=>{
