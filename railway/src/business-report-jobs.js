@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {pool} from './db.js';
 import {REPORT_HISTORY_FROM} from './report-history-range.js';
 export const REPORT_DAY=86400000,REPORT_MARKETS=['Kaspi','WB','WB2','Ozon'];
@@ -63,5 +64,5 @@ export async function readBusinessPreparation(client,market,range){
  const errors=jobs.rows.filter(j=>j.last_error),working=jobs.rows.some(j=>(!Number(j.started_at)||Number(j.started_at)>Number(j.completed_at))&&!j.last_error);
  return {serverManaged:true,from,to,total:Math.ceil((to-from)/REPORT_DAY),saved,savedDays,orders,finance,orderDays,financeDays,byMarket,status:errors.length?'retry':working?'loading':orders<Math.ceil((to-from)/REPORT_DAY)||finance<Math.ceil((to-from)/REPORT_DAY)?'waiting':'ready',
   nextAt:jobs.rows.length?Math.min(...jobs.rows.map(j=>Number(j.next_at)||0)):0,error:errors.length?'Сервер повторит расчёт автоматически':'',
-  revisions:jobs.rows.filter(j=>Number(j.completed_at)>0).map(j=>({from:Number(j.range_from),to:Number(j.range_to),at:Number(j.completed_at)})).sort((a,b)=>a.from-b.from||a.to-b.to||a.at-b.at)};
+  revisions:byMarket.map(({market})=>({market,hash:createHash('sha256').update(JSON.stringify(records.rows.filter(r=>r.market===market).map(r=>[Number(r.start),Number(r.generated_at)]).sort((a,b)=>a[0]-b[0]))).digest('hex')}))};
 }

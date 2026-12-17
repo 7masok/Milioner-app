@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../../business-dashboard-v1.js',import.meta.url),'utf8');
-const code=source.slice(source.indexOf('async function businessResolveModel('),source.indexOf('\nwindow.renderBusinessDashboard='));
+const code=source.match(/^function businessUsesPreparedOverview.+/m)[0]+'\n'+source.slice(source.indexOf('async function businessResolveModel('),source.indexOf('\nwindow.renderBusinessDashboard='));
 test('saved day renders without waiting for comparison or legacy snapshot',async()=>{
  const ready={orders:{amount:1250},yesterday:{unavailable:true}};
  let oldReads=0,comparisons=0;

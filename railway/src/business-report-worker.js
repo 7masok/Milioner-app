@@ -23,9 +23,9 @@ export async function reportOrderForecast(runtime,now){
  return value;
 }
 
-function reportRefreshDelay(rangeEnd,at,partial){
+export function reportRefreshDelay(rangeEnd,at,partial,rangeStart=rangeEnd-2*REPORT_DAY){
  const today=midnight(at);
- if(rangeEnd>today)return 5*MINUTE;
+ if(rangeEnd>today)return (rangeEnd-rangeStart<=2*REPORT_DAY?5:partial?60:30)*MINUTE;
  if(rangeEnd>today-7*REPORT_DAY)return (partial?60:30)*MINUTE;
  return partial?6*60*MINUTE:ARCHIVE_RECHECK;
 }
@@ -50,8 +50,8 @@ async function unchangedReportDays(client,job,now){
  const keys=[];
  for(let day=from;day<to;day+=REPORT_DAY)keys.push('base:'+day+':'+job.market);
  const result=await client.query(`SELECT count(*)::int AS count FROM business_dashboard_cache
-  WHERE cache_key=ANY($1::text[]) AND version=$2 AND source_revision=$3 AND payload->>'serverPrepared'='true'`,
-  [keys,BUSINESS_CACHE_VERSION,revision]);
+  WHERE cache_key=ANY($1::text[]) AND version=$2 AND payload->>'serverPrepared'='true'`,
+  [keys,BUSINESS_CACHE_VERSION]);
  return keys.length>0&&Number(result.rows[0]?.count)===keys.length;
 }
 
@@ -144,13 +144,18 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
    // that global revision independently, so it must not reset the report timer.
    await client.query(`INSERT INTO business_dashboard_cache(cache_key,version,source_revision,payload,generated_at)
     SELECT x->>'key',$2,$3,x->'payload',$4 FROM jsonb_array_elements($1::jsonb) x
-    ON CONFLICT(cache_key) DO UPDATE SET version=excluded.version,source_revision=excluded.source_revision,payload=excluded.payload,generated_at=excluded.generated_at WHERE business_dashboard_cache.generated_at<=excluded.generated_at`,[JSON.stringify(rows),BUSINESS_CACHE_VERSION,revision,at]);
+    ON CONFLICT(cache_key) DO UPDATE SET version=excluded.version,source_revision=excluded.source_revision,payload=excluded.payload,generated_at=excluded.generated_at WHERE business_dashboard_cache.generated_at<=excluded.generated_at
+    AND (business_dashboard_cache.payload IS DISTINCT FROM excluded.payload
+      OR business_dashboard_cache.version<>excluded.version
+      OR $5::boolean
+      OR (business_dashboard_cache.generated_at < (excluded.payload->'bounds'->>'end')::bigint+172800000
+        AND excluded.generated_at >= (excluded.payload->'bounds'->>'end')::bigint+172800000))`,[JSON.stringify(rows),BUSINESS_CACHE_VERSION,revision,at,Number(job.priority)>=3]);
    const rangeEnd=Number(job.range_to);
    const partial=days.some(d=>d.ordersPartialMarkets?.length||d.summary?.missingMarkets?.length||d.summary?.partialOzonHistory||d.pending);
    await client.query(`UPDATE business_report_jobs SET completed_at=$2,
     next_at=CASE WHEN range_to>$6 THEN $2::bigint ELSE $3::bigint END,source_revision=$4,last_error='',
     priority=CASE WHEN range_to-range_from<=172800000 AND range_to>$5 THEN 2 ELSE 0 END WHERE job_key=$1`,
-    [job.job_key,at,at+reportRefreshDelay(rangeEnd,at,partial),revision,midnight(at)-REPORT_DAY,rangeEnd]);
+    [job.job_key,at,at+reportRefreshDelay(rangeEnd,at,partial,Number(job.range_from)),revision,midnight(at)-REPORT_DAY,rangeEnd]);
    await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error}
   const financeReady=days.filter(d=>!d.pending&&!d.summary?.missingMarkets?.length&&!d.summary?.partialOzonHistory).length;

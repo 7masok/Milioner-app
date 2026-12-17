@@ -89,7 +89,7 @@ test('money formatting removes negative zero and unknown WB fields render as das
 
 test('business dashboard assets are cache-busted and served', () => {
   assert.match(html, /kaspi-report-v2\.js\?v=20261202-order-outcomes/);
-  assert.match(html, /business-dashboard-v1\.js\?v=20261108-composed-report-freshness/);
+  assert.match(html, /business-dashboard-v1\.js\?v=20261218-prepared-overview/);
   assert.match(html, /ozon-fbo-v1\.js\?v=20261020-year-memory/);
   assert.match(server, /'business-dashboard-v1\.js'/);
 });
