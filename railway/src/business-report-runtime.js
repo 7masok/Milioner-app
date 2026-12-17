@@ -59,7 +59,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
  // No network or business write capability is available in this context.
  ctx.save=()=>{throw Error('Report calculations cannot save warehouse data')};ctx.fetch=()=>{throw Error('Report calculations cannot access the network')};
  return {
-  async kaspiAdvertising({from,to,confirmedDays,bidChanges,test}){
+  async kaspiAdvertising({from,to,confirmedDays,bidChanges,test,priceOrderHistory=false}){
    ctx.confirmedAdDays=new Set(confirmedDays);ctx.bidChanges=bidChanges;ctx.emptyTests={};
    loadAdsCalculations();
    const range={from,to};
@@ -87,6 +87,9 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    const totals={...model,byProduct:new Map(model.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
    const recent=ctx.kaspiAdOrderModel(orders,recentRange);
    const recentTotals={...recent,byProduct:new Map(recent.products.filter(row=>row.productId).map(row=>[String(row.productId),row]))};
+   const priceOrders=priceOrderHistory?ctx.kaspiAdOrderModel(orders,{from:ctx.iso(ctx.dayStart(to)-27*86400000),to}):null;
+   const priceOrderCounts=priceOrders&&!priceOrders.incomplete
+     ?new Map(priceOrders.products.filter(row=>row.productId).map(row=>[String(row.productId),row.orderCount])):null;
    const campaigns=ctx.campaignRows(state.kaspiAdExpenses||[],from,to,ctx.kaspiAdsMatchProduct,to);
    const claims=new Map();
    for(const campaign of campaigns)for(const row of campaign.products.values())for(const code of new Set(row.lines.flatMap(line=>line.orderCodes||[]))){
@@ -132,7 +135,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
        .map(row=>[String(row.productId),row.profit])});
     }
    }
-   return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,incomplete:totals.incomplete,
+   return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,priceOrderCounts,incomplete:totals.incomplete,
     metrics(row,campaign,current){
      const metrics=ctx.campaignMetrics(row,finance,claims);
      const history=ctx.bidHistory(row,campaign,finance,claims,from,to);
