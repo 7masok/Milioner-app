@@ -7,7 +7,7 @@ import { registerProductOrderSeries } from './product-sales-series.js';
 import express from 'express';
 import { pool } from './db.js';
 import { asyncRoute,requireTrustedOrigin } from './http.js';
-import { advertisingWithoutProvisionalDuplicates, buildWbOperationAudit } from './wb-operation-audit.js';
+import { advertisingWithoutProvisionalDuplicates, buildWbOperationAudit, wbAuditProductCandidates } from './wb-operation-audit.js';
 import { wbFinancePeriodSql } from './wb-finance-period.js';
 import { wbOrderDay } from './wb-order-advertising.js';
 import { reconcileWbReportProducts } from './wb-report-reconciliation.js';
@@ -494,6 +494,43 @@ reportsRouter.get('/purchase-sale-results', asyncRoute(async (_req, res) => {
   res.json({ ok: true, results });
 }));
 
+// Keep shared card, exact order and sticker peers until definitive linking.
+// This preserves logistics/returns with missing item identity and prevents
+// claiming a different size's expenses when a card or key is shared.
+export const wbProductAuditFinanceSql = `WITH period_rows AS MATERIALIZED (
+  SELECT f.*,
+    btrim(COALESCE(NULLIF(btrim(raw_json::jsonb->>'nmId'),''),NULLIF(btrim(raw_json::jsonb->>'nm_id'),''),nm_id::text,'')) AS audit_nm,
+    btrim(COALESCE(NULLIF(btrim(raw_json::jsonb->>'sku'),''),NULLIF(btrim(raw_json::jsonb->>'barcode'),''),'')) AS audit_barcode,
+    lower(btrim(COALESCE(NULLIF(btrim(raw_json::jsonb->>'vendorCode'),''),NULLIF(btrim(raw_json::jsonb->>'saName'),''),NULLIF(btrim(raw_json::jsonb->>'sa_name'),''),vendor_code,''))) AS audit_article,
+    btrim(COALESCE(NULLIF(btrim(raw_json::jsonb->>'srid'),''),NULLIF(btrim(raw_json::jsonb->>'orderUid'),''),NULLIF(btrim(raw_json::jsonb->>'order_uid'),''),'')) AS audit_order,
+    btrim(COALESCE(NULLIF(btrim(raw_json::jsonb->>'shkId'),''),NULLIF(btrim(raw_json::jsonb->>'shk_id'),''),'')) AS audit_sticker
+  FROM wb_finance_rows f WHERE f.market=$1 AND (${wbFinancePeriodSql('f')}) >= $2 AND (${wbFinancePeriodSql('f')}) < $3
+), seeds AS (
+  SELECT * FROM period_rows WHERE audit_nm=ANY($4::text[]) OR audit_barcode=ANY($4::text[]) OR audit_article=ANY($5::text[]) OR audit_nm=ANY($6::text[])
+), card_rows AS MATERIALIZED (
+  SELECT * FROM period_rows WHERE rrd_id IN (SELECT rrd_id FROM seeds)
+    OR audit_nm IN (SELECT audit_nm FROM seeds WHERE audit_nm NOT IN ('','0'))
+)
+SELECT * FROM period_rows WHERE rrd_id IN (SELECT rrd_id FROM card_rows)
+  OR audit_order IN (SELECT audit_order FROM card_rows WHERE audit_order NOT IN ('','0'))
+  OR audit_sticker IN (SELECT audit_sticker FROM card_rows WHERE audit_sticker NOT IN ('','0'))
+ORDER BY rr_date,rrd_id LIMIT 50001`;
+
+function scopedWbAudit(audit, productId, incompleteAdvertising) {
+  const products = audit.products.filter(row => row.productId === productId);
+  const ids = new Set(products.flatMap(row => row.rows));
+  const operations = audit.operations.filter(row => ids.has(row.rrdId));
+  if (incompleteAdvertising) for (const row of operations) row.adUnknown = true;
+  const key = 'p:' + productId;
+  return {
+    scope: 'product', market: audit.market, range: audit.range, rowCount: operations.length, products, operations,
+    orders: audit.orders.filter(row => row.productKey === key), units: audit.units.filter(row => row.productKey === key),
+    advertising: audit.advertising.filter(row => row.productId === productId),
+    advertisingAllocation: audit.advertisingAllocation.filter(row => row.productId === productId),
+    allocationThrough: audit.allocationThrough, incompleteAdvertising
+  };
+}
+
 reportsRouter.get('/wb-operation-audit', asyncRoute(async (req, res) => {
   const selected = market(req.query.market);
   if (!['WB', 'WB2'].includes(selected)) return res.status(400).json({ ok: false, error: 'market must be WB or WB2' });
@@ -503,28 +540,42 @@ reportsRouter.get('/wb-operation-audit', asyncRoute(async (req, res) => {
   const { since, until } = requestPeriodBounds(req), daysList = [];
   if (until - since > 366 * 86_400_000) return res.status(400).json({ ok: false, error: 'Выберите период не более года' });
   for (let time = since; time < until; time += 86_400_000) daysList.push(dateKey(time));
+  const productId = String(req.query.productId || '').trim();
+  if (productId.length > 150) return res.status(400).json({ok:false,error:'Проверьте товар'});
+  const storeFinance = productId ? null : pool.query(`SELECT * FROM wb_finance_rows WHERE market=$1 AND (${wbFinancePeriodSql()}) >= $2 AND (${wbFinancePeriodSql()}) < $3 ORDER BY rr_date,rrd_id LIMIT 50001`, [selected, since, until]);
+  const linksJob = pool.query('SELECT market,sku,product_id AS "productId" FROM product_links WHERE market=$1', [selected]);
+  const productsJob = pool.query('SELECT id,name,payload FROM warehouse_products');
+  const empty = { rows: [] };
+  const financeJob = storeFinance || Promise.all([linksJob, productsJob]).then(([links, products]) => {
+    const {skus, articles, cards} = wbAuditProductCandidates(selected, links.rows, products.rows, productId);
+    return skus.length || cards.length ? pool.query(wbProductAuditFinanceSql, [selected,since,until,skus,articles,cards]) : empty;
+  });
+  const sridSql = "COALESCE(NULLIF(o.raw_json::jsonb->'order'->>'rid',''),NULLIF(o.raw_json::jsonb->'order'->>'srid',''),NULLIF(o.raw_json::jsonb->>'rid',''),NULLIF(o.raw_json::jsonb->>'srid',''),NULLIF(o.raw_json::jsonb->'order'->>'orderUid',''),o.raw_json::jsonb->>'orderUid')";
   const [finance, links, products, ads, history, sync] = await Promise.all([
-    pool.query(`SELECT * FROM wb_finance_rows WHERE market=$1 AND (${wbFinancePeriodSql()}) >= $2 AND (${wbFinancePeriodSql()}) < $3 ORDER BY rr_date,rrd_id LIMIT 50001`, [selected, since, until]),
-    pool.query('SELECT market,sku,product_id AS "productId" FROM product_links WHERE market=$1', [selected]),
-    pool.query('SELECT id,name,payload FROM warehouse_products'),
+    financeJob, linksJob, productsJob,
     pool.query('SELECT day,advert_id AS "advertId",campaign,amount,nm_ids AS "nmIds",raw_json FROM wb_ad_costs WHERE market=$1 AND day=ANY($2::text[]) ORDER BY day,advert_id,upd_num', [selected, daysList]),
-    pool.query('SELECT MIN(rr_date) AS "firstDate",MAX(rr_date) AS "lastDate",MAX(updated_at) AS "updatedAt" FROM wb_finance_rows WHERE market=$1', [selected]),
-    pool.query('SELECT finished_at AS "finishedAt",finance_ok AS "financeOk",promotion_ok AS "promotionOk",error FROM wb_finance_sync_runs WHERE market=$1 ORDER BY id DESC LIMIT 1', [selected])
+    productId ? empty : pool.query('SELECT MIN(rr_date) AS "firstDate",MAX(rr_date) AS "lastDate",MAX(updated_at) AS "updatedAt" FROM wb_finance_rows WHERE market=$1', [selected]),
+    productId ? empty : pool.query('SELECT finished_at AS "finishedAt",finance_ok AS "financeOk",promotion_ok AS "promotionOk",error FROM wb_finance_sync_runs WHERE market=$1 ORDER BY id DESC LIMIT 1', [selected])
   ]);
   if (finance.rows.length > 50000) return res.status(422).json({ ok: false, error: 'Больше 50 000 операций. Выберите более короткий период.' });
+  const financeSrids = productId ? [...new Set(finance.rows.map(row => {
+    const raw = typeof row.raw_json === 'string' ? JSON.parse(row.raw_json) : row.raw_json || {};
+    return [raw.srid,raw.orderUid,raw.order_uid].map(x=>String(x??'').trim()).find(Boolean);
+  }).filter(x=>x&&x!=='0'))] : [];
   const [purchases, costs] = await Promise.all([
     pool.query('SELECT product_id,qty,status,payload FROM warehouse_purchases WHERE status=ANY($1::text[]) LIMIT 50001', [['received', 'at_warehouse']]),
-    pool.query(`SELECT o.market,COALESCE(NULLIF(o.raw_json::jsonb->'order'->>'rid',''),NULLIF(o.raw_json::jsonb->'order'->>'srid',''),NULLIF(o.raw_json::jsonb->>'rid',''),NULLIF(o.raw_json::jsonb->>'srid',''),NULLIF(o.raw_json::jsonb->'order'->>'orderUid',''),o.raw_json::jsonb->>'orderUid') AS srid,
+    productId && !financeSrids.length ? empty : pool.query(`SELECT o.market,COALESCE(NULLIF(o.raw_json::jsonb->'order'->>'rid',''),NULLIF(o.raw_json::jsonb->'order'->>'srid',''),NULLIF(o.raw_json::jsonb->>'rid',''),NULLIF(o.raw_json::jsonb->>'srid',''),NULLIF(o.raw_json::jsonb->'order'->>'orderUid',''),o.raw_json::jsonb->>'orderUid') AS srid,
       s.product_id AS "productId",s.qty,s.payload->>'cost' AS cost,s.payload->>'stockShortage' AS "stockShortage"
       FROM warehouse_sales s JOIN marketplace_order_lines o ON o.market=s.channel AND s.external_key=o.market||':'||o.order_id||':'||o.entry_id
-      WHERE s.channel=$1 AND COALESCE(NULLIF(o.raw_json::jsonb->'order'->>'rid',''),NULLIF(o.raw_json::jsonb->'order'->>'srid',''),NULLIF(o.raw_json::jsonb->>'rid',''),NULLIF(o.raw_json::jsonb->>'srid',''),NULLIF(o.raw_json::jsonb->'order'->>'orderUid',''),o.raw_json::jsonb->>'orderUid') IN
-      (SELECT COALESCE(raw_json::jsonb->>'srid',raw_json::jsonb->>'orderUid',raw_json::jsonb->>'order_uid') FROM wb_finance_rows WHERE market=$1 AND (${wbFinancePeriodSql()}) >= $2 AND (${wbFinancePeriodSql()}) < $3)
-      LIMIT 50001`, [selected, since, until])
+      WHERE s.channel=$1 AND ${sridSql} ${productId ? '=ANY($2::text[])' : `IN
+      (SELECT COALESCE(raw_json::jsonb->>'srid',raw_json::jsonb->>'orderUid',raw_json::jsonb->>'order_uid') FROM wb_finance_rows WHERE market=$1 AND (${wbFinancePeriodSql()}) >= $2 AND (${wbFinancePeriodSql()}) < $3)`}
+      LIMIT 50001`, productId ? [selected,financeSrids] : [selected,since,until])
   ]);
   if (purchases.rows.length > 50000 || costs.rows.length > 50000) return res.status(422).json({ ok: false, error: 'Слишком много записей себестоимости. Выберите более короткий период.' });
   const allocationInputs=await readWbOrderAdvertisingInputs(selected,finance.rows,daysList);
-  if(allocationInputs.error)return res.status(422).json({ok:false,error:allocationInputs.error});
-  const audit = buildWbOperationAudit({ market: selected, rows: finance.rows, links: links.rows, products: products.rows, adRows: ads.rows, purchaseRows: purchases.rows, saleCosts: costs.rows, since, until,...allocationInputs,allocationDays:daysList });
+  if(allocationInputs.error&&!productId)return res.status(422).json({ok:false,error:allocationInputs.error});
+  const audit = buildWbOperationAudit({ market: selected, rows: finance.rows, links: links.rows, products: products.rows, adRows: ads.rows, purchaseRows: purchases.rows, saleCosts: costs.rows, since, until,...(allocationInputs.error?{allocationAdRows:[]}:allocationInputs),allocationDays:daysList });
+  if (productId) return res.json({ok:true,...scopedWbAudit(audit,productId,Boolean(allocationInputs.error))});
   res.json({ ok: true, ...audit, history: history.rows[0] || null, sync: sync.rows[0] || null });
 }));
 
