@@ -118,7 +118,7 @@ test('requested ranges coalesce with the persistent history grid rather than cre
  try{await queueBusinessReports('Kaspi',FROM,FROM+3*DAY);await queueBusinessReports('Kaspi',FROM+DAY,FROM+4*DAY);const rows=(await db.query("SELECT * FROM business_report_jobs WHERE job_key<>'job'")).rows;assert.equal(rows.length,1);assert.ok(Number(rows[0].range_from)<=FROM);assert.equal(Number(rows[0].range_to),FROM+4*DAY)}finally{pool.query=old;await db.close()}
 });
 
-test('reading or re-seeding a saved period respects its timer but extending the range requests preparation',async()=>{
+test('reading or re-seeding respects the timer and extensions wait for the morning slot',async()=>{
  const db=await database(),old=pool.query;pool.query=(...args)=>db.query(...args);
  try{
   const now=FROM+7*DAY;
@@ -128,7 +128,7 @@ test('reading or re-seeding a saved period respects its timer but extending the 
   const row=async()=> (await db.query("SELECT * FROM business_report_jobs WHERE job_key<>'job'")).rows[0];
   assert.equal(Number((await row()).next_at),now+DAY);
   await queueBusinessReports('Kaspi',FROM,FROM+3*DAY,{now,priority:1});
-  assert.equal(Number((await row()).next_at),now);
+  assert.equal(Number((await row()).next_at),now+9*3600000);
  }finally{pool.query=old;await db.close()}
 });
 test('a missing forecast source does not block another store calculation',async()=>{
@@ -222,7 +222,7 @@ test('a Kaspi gap only marks the affected day inside a calculated range',async()
 });
 
 test('recent unchanged reports skip recalculation and are rebuilt after an input revision changes',async()=>{
- const db=await database(),original=pool.query,now=FROM+DAY,completed=now-5*60_000;
+ const db=await database(),original=pool.query,now=FROM+DAY+9*3600000,completed=now-5*60_000;
  pool.query=(...args)=>db.query(...args);
  const client={release(){},async query(q,args){if(q.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};if(q.includes('pg_advisory_unlock'))return {rows:[]};return db.query(q,args)}};
  try{
