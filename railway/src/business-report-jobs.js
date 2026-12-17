@@ -2,6 +2,14 @@ import {createHash} from 'node:crypto';
 import {pool} from './db.js';
 import {REPORT_HISTORY_FROM} from './report-history-range.js';
 export const REPORT_DAY=86400000,REPORT_MARKETS=['Kaspi','WB','WB2','Ozon'];
+const HOUR=3600000,ALMATY_OFFSET=5*HOUR;
+export const reportMidnight=t=>Math.floor((t+ALMATY_OFFSET)/REPORT_DAY)*REPORT_DAY-ALMATY_OFFSET;
+export const REPORT_SLOT=12*HOUR;
+// Slots: 09:00 and 21:00 in Almaty, independent of the Railway host timezone.
+export const reportSlotAt=t=>Math.floor((t+ALMATY_OFFSET-9*HOUR)/REPORT_SLOT)*REPORT_SLOT+9*HOUR-ALMATY_OFFSET;
+export const nextReportSlot=t=>reportSlotAt(t)+REPORT_SLOT;
+export const recentReportRange=(end,now)=>end>reportMidnight(now)-7*REPORT_DAY;
+
 let ready;
 export function ensureBusinessReportJobs(){return ready ||= pool.query(`CREATE TABLE IF NOT EXISTS business_report_jobs (
  job_key TEXT PRIMARY KEY,market TEXT NOT NULL,range_from BIGINT NOT NULL,range_to BIGINT NOT NULL,
@@ -13,11 +21,11 @@ export async function queueBusinessReports(market,from,to,{client=pool,now=Date.
  for(const m of market==='all'?REPORT_MARKETS:[market]){
   if(!REPORT_MARKETS.includes(m))continue;
   const first=priority<2?REPORT_HISTORY_FROM+Math.floor((from-REPORT_HISTORY_FROM)/(28*REPORT_DAY))*28*REPORT_DAY:from;
-  for(let start=first;start<to;start+=28*REPORT_DAY){const end=Math.min(to,start+28*REPORT_DAY);
+  for(let start=first;start<to;start+=28*REPORT_DAY){const end=Math.min(to,start+28*REPORT_DAY),due=priority<3&&recentReportRange(end,now)?Math.max(reportMidnight(now)+9*HOUR,reportSlotAt(now)):now;
    await client.query(`INSERT INTO business_report_jobs(job_key,market,range_from,range_to,priority,next_at) VALUES($1,$2,$3,$4,$5,$6)
     ON CONFLICT(job_key) DO UPDATE SET range_to=GREATEST(business_report_jobs.range_to,excluded.range_to),priority=GREATEST(business_report_jobs.priority,excluded.priority),
-    next_at=CASE WHEN excluded.range_to>business_report_jobs.range_to THEN LEAST(business_report_jobs.next_at,excluded.next_at) ELSE business_report_jobs.next_at END
-    WHERE excluded.range_to>business_report_jobs.range_to OR excluded.priority>business_report_jobs.priority`,[m+':'+start,m,start,end,priority,now]);
+    next_at=CASE WHEN excluded.range_to>business_report_jobs.range_to AND business_report_jobs.priority<3 AND business_report_jobs.last_error='' THEN excluded.next_at ELSE business_report_jobs.next_at END
+    WHERE excluded.range_to>business_report_jobs.range_to OR excluded.priority>business_report_jobs.priority`,[m+':'+start,m,start,end,priority,due]);
   }
  }
 }

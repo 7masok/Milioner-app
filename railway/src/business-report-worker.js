@@ -3,14 +3,13 @@ import {config} from './config.js';
 import {readBusinessProgress} from './business-dashboard-progress.js';
 import {REPORT_HISTORY_FROM} from './report-history-range.js';
 import {ensureCache,sourceRevision,validBusinessDay,reusableBusinessSnapshot,BUSINESS_CACHE_VERSION} from './business-dashboard-cache.js';
-import {ensureBusinessReportJobs,queueBusinessReports,wakeBusinessReportRepairs,REPORT_DAY,REPORT_MARKETS} from './business-report-jobs.js';
+import {ensureBusinessReportJobs,queueBusinessReports,wakeBusinessReportRepairs,REPORT_DAY,REPORT_MARKETS,reportSlotAt,nextReportSlot,recentReportRange,reportMidnight as midnight} from './business-report-jobs.js';
 import {createBusinessReportRuntime} from './business-report-runtime.js';
 import {readBusinessReportApi} from './business-report-reader.js';
 import {hydrateWarehouseProducts} from './warehouse-products.js';
 import {hydrateWarehousePurchases} from './warehouse-purchases.js';
 import {hydrateWarehouseSales} from './warehouse-sales.js';
 import {hydrateKaspiAdExpenses} from './warehouse-kaspi-ads.js';
-const midnight=t=>Math.floor((t+18000000)/REPORT_DAY)*REPORT_DAY-18000000;
 const MINUTE=60000;
 const ARCHIVE_RECHECK=7*REPORT_DAY;
 let forecastCache;
@@ -23,11 +22,13 @@ export async function reportOrderForecast(runtime,now){
  return value;
 }
 
-export function reportRefreshDelay(rangeEnd,at,partial,rangeStart=rangeEnd-2*REPORT_DAY){
- const today=midnight(at);
- if(rangeEnd>today)return (rangeEnd-rangeStart<=2*REPORT_DAY?5:partial?60:30)*MINUTE;
- if(rangeEnd>today-7*REPORT_DAY)return (partial?60:30)*MINUTE;
- return partial?6*60*MINUTE:ARCHIVE_RECHECK;
+export function reportRefreshDelay(rangeEnd,at,partial){
+ return partial||recentReportRange(rangeEnd,at)?nextReportSlot(at)-at:ARCHIVE_RECHECK;
+}
+function regularReportNotDue(job,now){
+ if(Number(job.priority)>=3||job.last_error||!recentReportRange(Number(job.range_to),now))return false;
+ // Respect the current slot when an older deployment left a short timer.
+ return Number(job.completed_at)>=reportSlotAt(now);
 }
 
 async function deferPreparedArchive(client,job,now){
@@ -114,18 +115,23 @@ export async function logWbBuyerTransitAudit(){
  }finally{client.release()}
 }
 
-let lastSeed=0,lastHistorySeed=0,lastRepairScan=0;
+let lastLiveSeed=0,lastHistorySeed=0,lastRepairScan=0;
 export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob}={}){
  await ensureCache();await ensureBusinessReportJobs();
  const client=await clientPool.connect();let locked=false,job;
  try{
   locked=Boolean((await client.query('SELECT pg_try_advisory_lock(730150,1) AS locked')).rows[0]?.locked);if(!locked)return;
   job=(await client.query('SELECT * FROM business_report_jobs WHERE next_at<=$1 ORDER BY priority DESC,(started_at=0) DESC,started_at,range_to DESC LIMIT 1',[now])).rows[0];if(!job)return;
+  if(regularReportNotDue(job,now)){
+   await client.query("UPDATE business_report_jobs SET next_at=$2 WHERE job_key=$1 AND range_to=$3 AND priority<3 AND last_error=''",
+    [job.job_key,nextReportSlot(now),job.range_to]);
+   return;
+  }
   if(await deferPreparedArchive(client,job,now))return;
   if(await unchangedReportDays(client,job,now)){
    const updated=await client.query(`UPDATE business_report_jobs SET next_at=$2
     WHERE job_key=$1 AND range_to=$3 AND priority<3 AND last_error=''`,
-    [job.job_key,now+5*MINUTE,job.range_to]);
+    [job.job_key,nextReportSlot(now),job.range_to]);
    if(updated.rowCount)console.info('BUSINESS_REPORT_REUSED', JSON.stringify({market:job.market,from:Number(job.range_from),to:Number(job.range_to)}));
    return {reused:updated.rowCount===1};
   }
@@ -155,7 +161,7 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
    await client.query(`UPDATE business_report_jobs SET completed_at=$2,
     next_at=CASE WHEN range_to>$6 THEN $2::bigint ELSE $3::bigint END,source_revision=$4,last_error='',
     priority=CASE WHEN range_to-range_from<=172800000 AND range_to>$5 THEN 2 ELSE 0 END WHERE job_key=$1`,
-    [job.job_key,at,at+reportRefreshDelay(rangeEnd,at,partial,Number(job.range_from)),revision,midnight(at)-REPORT_DAY,rangeEnd]);
+    [job.job_key,at,at+reportRefreshDelay(rangeEnd,at,partial),revision,midnight(at)-REPORT_DAY,rangeEnd]);
    await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error}
   const financeReady=days.filter(d=>!d.pending&&!d.summary?.missingMarkets?.length&&!d.summary?.partialOzonHistory).length;
@@ -178,7 +184,10 @@ export function startBusinessReportLoop(){
    coverageRefreshQueued=true;
   }
   const today=midnight(now),markets=config.storeProfile==='WB3'?['WB']:REPORT_MARKETS;
-  if(now-lastSeed>15*MINUTE){lastSeed=now;for(const market of markets)await queueBusinessReports(market,today-REPORT_DAY,today+REPORT_DAY,{priority:2,now});}
+  if(lastLiveSeed!==today){
+   for(const market of markets)await queueBusinessReports(market,today-REPORT_DAY,today+REPORT_DAY,{priority:2,now});
+   lastLiveSeed=today;
+  }
   if(lastHistorySeed!==today){
    for(const market of markets)await queueBusinessReports(market,REPORT_HISTORY_FROM,today+REPORT_DAY,{priority:0,now});
    lastHistorySeed=today;
