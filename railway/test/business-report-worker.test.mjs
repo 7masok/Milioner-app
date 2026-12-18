@@ -261,3 +261,24 @@ test('recent report seeding waits until 09:00, and a legacy short timer does not
   assert.equal(Number((await row()).completed_at),morning);
  }finally{pool.query=old;await db.close()}
 });
+
+test('follow-up price test compares the original price window, never the intervening raise',async()=>{
+ const baseline=FROM,exposure=FROM+30*DAY;
+ const s=state();
+ s.kaspiAdExpenses=[{id:'comp',campaignName:'price',fromDate:'2026-07-01',toDate:'2026-07-31',
+   importedAt:1,lines:[{date:'2026-07-31',amount:500,productId:'p'}]}];
+ const windows=[];
+ const run=async gap=>createBusinessReportRuntime({state:s,market:'Kaspi',now:exposure+14*DAY,readApi:async path=>{
+  const q=new URL(path,'http://example.test').searchParams;
+  const start=Number(q.get('after')),end=Number(q.get('before'));windows.push([start,end]);
+  return {orders:[{...order,creationDate:start,orderId:String(start),qty:1,totalPrice:start===baseline?1000:900,
+    sellerDeliveryCost:57}],historyCoverage:[{market:'Kaspi',from:FROM,liveTo:exposure+14*DAY,
+    gaps:gap&&start===baseline?[{from:start,to:start+DAY}]:[]}]};
+ }}).kaspiAdvertising({from:'2026-07-01',to:'2026-08-13',confirmedDays:[],test:{productId:'p',days:14,
+   baselineStartAt:baseline,exposureStartAt:exposure}});
+ const result=await run(false);
+ assert.deepEqual(windows,[[baseline,baseline+14*DAY],[exposure,exposure+14*DAY]]);
+ assert.equal(result.beforeOrders,1);assert.equal(result.afterOrders,1);
+ assert.ok(result.after<result.before-500);
+ assert.equal(await run(true),null);
+});

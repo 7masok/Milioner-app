@@ -79,20 +79,25 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
    const recentRange={from:ctx.iso(ctx.dayStart(to)-29*86400000),to};
    const fullWeek=ctx.dayStart(to)-ctx.dayStart(from)===6*86400000;
    const start=test?ctx.dayStart(from):Math.min(ctx.dayStart(recentRange.from),ctx.dayStart(from)-(fullWeek?28:0)*86400000);
-   const orders=await readApi('/api/orders?market=Kaspi&history=1&adOrderCoverage=1&limit=15000&after='+start+'&before='+(ctx.dayStart(to)+86400000));
+   const readOrders=(lo,hi)=>readApi('/api/orders?market=Kaspi&history=1&adOrderCoverage=1&limit=15000&after='+lo+'&before='+hi);
+   if(test&&Number.isFinite(test.exposureStartAt)&&Number.isFinite(test.baselineStartAt)){
+    // Distinct windows avoid pulling the intervening stage into the history cap.
+    const compare=async start=>{
+     const orders=await readOrders(start,start+test.days*86400000);
+     const result=ctx.kaspiAdOrderModel(orders,{from:ctx.iso(start),to:ctx.iso(start+(test.days-1)*86400000)});
+     if(result.incomplete)return null;
+     const row=result.products.find(row=>String(row.productId)===String(test.productId));
+     if(row?.unknownCost)return null;
+     return {profit:row?.profit??0,orders:row?.orderCount??0};
+    };
+    const before=await compare(test.baselineStartAt),after=await compare(test.exposureStartAt);
+    const item=ctx.prod(test.productId),cost=ctx.warehouseUnitCost(item);
+    return before&&after?{before:before.profit,after:after.profit,beforeOrders:before.orders,afterOrders:after.orders,basis:'orders',
+      priceTerms:{cost,automationFeeRate:item?ctx.rateForName(item.name)/100+.0095+.0008:null}}:null;
+   }
+   const orders=await readOrders(start,ctx.dayStart(to)+86400000);
    if(test){
     ctx.data={orders};
-    if(Number.isFinite(test.exposureStartAt)&&Number.isFinite(test.baselineStartAt)){
-     const compare=start=>{
-      const result=ctx.kaspiAdOrderModel(orders,{from:ctx.iso(start),to:ctx.iso(start+(test.days-1)*86400000)});
-      if(result.incomplete)return null;
-      const row=result.products.find(row=>String(row.productId)===String(test.productId));
-      if(row?.unknownCost)return null;
-      return {profit:row?.profit??0,orders:row?.orderCount??0};
-     };
-     const before=compare(test.baselineStartAt),after=compare(test.exposureStartAt);
-     return before&&after?{before:before.profit,after:after.profit,beforeOrders:before.orders,afterOrders:after.orders,basis:'orders'}:null;
-    }
     return ctx.testProfit(test,now);
    }
    const model=ctx.kaspiAdOrderModel(orders,range);

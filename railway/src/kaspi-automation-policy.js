@@ -107,6 +107,34 @@ export function randomPricePlan(row, orderCount) {
   return {...row,nextPrice,discount,orderCount,priceTestKind:'random'};
 }
 
+// The other side is always relative to the original price, never to +10%.
+export function oppositePricePlan(base, terms) {
+  const cost=terms?.cost, fee=terms?.automationFeeRate;
+  if(!(Number.isFinite(base)&&base>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
+  const price=Math.ceil(base*.9-1e-9);
+  const delivery=kaspiDelivery2026(price);
+  return price<base&&delivery!==null&&price*(1-fee)-cost-delivery>=Math.max(100,cost/2)-1e-8?price:null;
+}
+
+export function priceCycleChoice(test,outcome,lower) {
+  if(!Number.isFinite(outcome?.before)||!Number.isFinite(outcome?.after))return null;
+  const base=test.cycleBase?.price??test.before;
+  if(Math.round(outcome.after*100)>=Math.round(outcome.before*100))return {price:test.after,reason:'net-profit-kept'};
+  if(!test.cycleBase&&test.after>base&&lower!=null)return {price:lower,reason:'test-opposite-price'};
+  return {price:base,reason:'net-profit-restored'};
+}
+
+export function priceCycleRetestBlocked(test,row,orders,cleanWindowStart) {
+  const guard=test?.retestGuard;
+  if(!guard||row.price!==guard.price)return false;
+  if(row.metrics.cost>0&&guard.cost>0&&row.metrics.cost!==guard.cost)return false;
+  if(Number.isFinite(guard.fee)&&Number.isFinite(row.metrics.automationFeeRate)&&row.metrics.automationFeeRate!==guard.fee)return false;
+  // Wait until the comparison window no longer includes either test. Require
+  // material movement in real order count, not one extra order or ad clicks.
+  return !(cleanWindowStart>=guard.at&&Number.isSafeInteger(guard.orders)&&Number.isSafeInteger(orders)
+    &&Math.abs(orders-guard.orders)>=Math.max(4,Math.ceil(guard.orders*.5)));
+}
+
 export function dailyPriceAttempt(day,prior,now) {
   const attempt=prior?.day===day?Math.min(4,(prior.attempt||0)+1):1;
   return {day,attempt,retryAt:now+[5,15,30,60][attempt-1]*60000};

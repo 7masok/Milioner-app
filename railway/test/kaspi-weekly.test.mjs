@@ -175,3 +175,62 @@ test('mandatory and random use separate persisted slots in the same Almaty day',
  assert.equal(dailySlotTaken(old,at,'mandatory'),true);
  assert.equal(dailySlotTaken(old,at,'random'),false);
 });
+
+test('failed +10% goes directly to −10%; restart keeps original comparison and restores original if both lose',async()=>{
+ const {reconcilePriceCycle,priceTestWindows,kaspiReportWeek,dailySlotTaken}=await import('../src/kaspi-weekly.js');
+ const base=Date.parse('2026-12-01T06:00:00Z'), now=base+15*86400000;
+ const raise={productId:'p',name:'P',accountId:'a',campaignId:'1',before:1000,after:1100,days:14,startedAt:base,
+  weekly:true,automatic:true,priceTestKind:'random',selectionOrders:10};
+ let settings={kaspiPriceTests:{p:raise},kaspiWeeklyReports:{[kaspiReportWeek(base).week]:{priceTests:[{...raise}]}}};
+ const before=priceTestWindows(raise).baseline;
+ const terms={cost:200,automationFeeRate:.15};
+ const outcome={before:1000,after:800,beforeOrders:8,afterOrders:5,priceTerms:terms,basis:'orders'};
+ const writes=[];
+ const applyPrice=async(...args)=>{writes.push(args);return true;};
+ // A technical failure creates neither a decision nor a duplicate phase.
+ await assert.rejects(reconcilePriceCycle(settings,raise,outcome,now,{baseline:before,lower:900,
+  applyPrice:async()=>{throw Error('database temporarily unavailable');}}),/temporarily unavailable/);
+ assert.equal(raise.decision,undefined);
+ await reconcilePriceCycle(settings,raise,outcome,now,{baseline:before,lower:900,applyPrice});
+ assert.deepEqual(writes,[[1100,900,200]]);
+ assert.equal(raise.decision.reason,'test-opposite-price');
+ assert.equal(settings.kaspiWeeklyReports[kaspiReportWeek(base).week].priceTests[0].decision.winner,900);
+ settings=JSON.parse(JSON.stringify(settings));
+ const lower=settings.kaspiPriceTests.p;
+ assert.equal(lower.fetchedAt,undefined);
+ assert.equal(lower.before,1100);
+ assert.equal(lower.cycleBase.price,1000);
+ assert.equal(priceTestWindows(lower).baseline,before);
+ assert.equal(dailySlotTaken(settings,now,'random'),false);
+ const close=now+16*86400000;
+ await reconcilePriceCycle(settings,lower,{...outcome,after:900},close,{baseline:before,lower:null,applyPrice});
+ assert.deepEqual(writes.at(-1),[900,1000,undefined]);
+ assert.equal(lower.decision.reason,'net-profit-restored');
+ assert.deepEqual(lower.retestGuard,{price:1000,at:close,cost:200,fee:.15,orders:10});
+});
+
+test('price cycle uses summed profit, preserves ties, and cannot waive the margin or a manual edit',async()=>{
+ const {oppositePricePlan,priceCycleChoice,priceCycleRetestBlocked}=await import('../src/kaspi-automation-policy.js');
+ const {reconcilePriceCycle}=await import('../src/kaspi-weekly.js');
+ const test={productId:'p',startedAt:1,before:1000,after:1100};
+ const metrics={cost:200,automationFeeRate:.15};
+ assert.equal(oppositePricePlan(1000,metrics),900);
+ assert.equal(oppositePricePlan(1000,{...metrics,cost:600}),null);
+ assert.equal(priceCycleChoice(test,{before:200,after:200},900).price,1100);
+ assert.equal(priceCycleChoice(test,{before:200,after:199},null).price,1000);
+ assert.equal(priceCycleChoice(test,null,900),null);
+ const second={...test,after:900,cycleBase:{price:1000,start:10,orders:10}};
+ assert.equal(priceCycleChoice(second,{before:200,after:250},null).price,900);
+ assert.equal(priceCycleChoice(second,{before:200,after:200},null).price,900);
+ const previous={retestGuard:{price:1000,cost:200,fee:.15,orders:10,at:50}};
+ const row={price:1000,metrics};
+ assert.equal(priceCycleRetestBlocked(previous,row,20,40),true);
+ assert.equal(priceCycleRetestBlocked(previous,row,14,60),true);
+ assert.equal(priceCycleRetestBlocked(previous,row,15,60),false);
+ assert.equal(priceCycleRetestBlocked(previous,{...row,metrics:{...metrics,cost:210}},10,40),false);
+ const settings={kaspiPriceTests:{p:test}};
+ await reconcilePriceCycle(settings,test,{before:200,after:150,priceTerms:metrics},2,{baseline:1,lower:900,
+  applyPrice:async(previous)=>previous===1090});
+ assert.equal(test.decision.applied,false);
+ assert.equal(settings.kaspiPriceTests.p,test);
+});
