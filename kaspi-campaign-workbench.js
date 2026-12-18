@@ -1174,8 +1174,7 @@
         +(enabled?'Включена':'Включить')+'</button></div>';
     }).join(''):'';
     return '<details class="kaw-auto-settings" data-ka-auto-settings'+(autoSettingsOpen?' open':'')+'><summary>Кампании для тестов · '
-      +(autoSettingsReady?'включено '+autoSelected.size:'выбрать')+'</summary><p class="kaw-note">Автоматика работает только в отмеченных кампаниях. '
-      +'Проверка ставок раз в неделю. Новый тест цены — не больше одного в день на 14 дней. Бюджет не меняется.</p>'
+      +(autoSettingsReady?'включено '+autoSelected.size:'выбрать')+'</summary>'
       +(autoSettingsError?'<div class="kaw-note" role="alert">'+esc(autoSettingsError)+'</div>':'')
       +(!autoSettingsReady&&!autoSettingsError?'<div class="kaw-note">Загружаю настройки…</div>':'')
       +(autoSettingsReady&&!campaigns.size?'<div class="kaw-note">Нет загруженных кампаний Kaspi.</div>':'')
@@ -1455,7 +1454,7 @@
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
-    return heading+control+settings+'<p class="kaw-note">Прибыль расчётная, после рекламы. Проценты у корзин и рекламных заказов — от рекламных кликов. Места по прибыли указаны рядом с датами. Стрелки сравнивают соседние недели, для текущей — одинаковые дни. Янтарным выделены товары, которых сейчас нет в наличии. Текущая неделя считается по полным дням. «≈» означает предварительное сравнение или неполные данные рекламы. Неполные итоги показываются по уже загруженным отчётам. «—» означает, что данных нет или они ещё не сверены. Ставки сохраняются с датой проверки. «Последняя известная» не означает, что ставку проверяли всю неделю. Общие переходы из «Аналитики магазина» в «Склад» пока не загружаются.</p>'
+    return heading+control+settings
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
