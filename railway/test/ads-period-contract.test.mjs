@@ -64,23 +64,43 @@ test('Kaspi has its own advertising tab and selects only the marketing connectio
   assert.equal(ctx.result.shop, 'LUXAR');
 });
 
-test('link audit reads only WB1 and WB2', async () => {
+test('advertising audit requests 30 days and renders only unresolved WB expenses', async () => {
   const requests = [];
   const ctx = vm.createContext({
-    window: {},
-    adsAuditPeriodSpec: () => ({ days: 180 }),
-    adsAuditWbUrl: market => market,
-    showSheet() {},
+    window: {}, MILLIONER_API: 'https://warehouse.test',
+    esc: String, fmt: amount => amount + ' ₸',
+    showSheet: markup => { ctx.markup = markup; },
     document: { getElementById: () => ({ isConnected: true }) },
-    apiJson: async market => { requests.push(market); return { market }; },
-    paintAdsLinkAudit() {},
+    apiJson: async url => {
+      requests.push(url);
+      return url.includes('market=WB2') ? { rows: [] } : { rows: [
+        { status: 'linked', campaign: 'Hidden campaign', amount: 900 },
+        { status: 'unmatched', campaign: 'Unresolved campaign', amount: 200,
+          day: '2026-12-17', reason: 'no_nm_ids', reasonText: 'Verbose explanation' },
+      ] };
+    },
+    marketplaceReportContext: { days: 0 },
+    reportCustomFrom: '2026-12-01', reportCustomTo: '2026-12-02',
   });
-  const start = html.indexOf('async function openAdsLinkAudit(period)');
-  const end = html.indexOf('\n}', start) + 2;
+  const start = html.indexOf('function adsAuditReasonLabel(');
+  const end = html.indexOf('let wbAdGroupEditor=', start);
   vm.runInContext(html.slice(start, end), ctx);
   await ctx.openAdsLinkAudit();
-  assert.deepEqual(requests, ['WB', 'WB2']);
-  assert.deepEqual(Object.keys(ctx.window.__adsAuditView), ['wb1', 'wb2']);
+  assert.deepEqual(requests.map(url => new URL(url).search), ['?market=WB&days=30', '?market=WB2&days=30']);
+  assert.match(ctx.markup, /Без привязки · 30 дней/);
+  assert.match(ctx.markup, /WB1 · Unresolved campaign/);
+  assert.match(ctx.markup, /2026-12-17 · WB не передал товары/);
+  assert.match(ctx.markup, /200 ₸/);
+  assert.doesNotMatch(ctx.markup, /Hidden campaign|900 ₸|Verbose explanation|Автоматически восстанавливаются|Всего/);
+  ctx.setAdsAuditMarket('WB2');
+  assert.match(ctx.markup, /Непривязанных расходов нет/);
+  assert.doesNotMatch(ctx.markup, /Unresolved campaign/);
+  assert.equal(requests.length, 2);
+  await ctx.openReportAdsLinkAudit();
+  const customParams = new URL(requests[2]).searchParams;
+  assert.equal(customParams.get('days'), '0');
+  assert.equal(Number(customParams.get('from')), Date.parse('2026-12-01T00:00:00+05:00'));
+  assert.equal(Number(customParams.get('to')), Date.parse('2026-12-03T00:00:00+05:00'));
 });
 
 test('Kaspi advertising report keeps its total and skips the audit action', async () => {
