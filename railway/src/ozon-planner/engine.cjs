@@ -13,7 +13,14 @@
  function calculate(item,route,settings,shipments,now){
   const base=day(now||today()), r=rate(item), lead=route?num(route.prepare)+num(route.travel)+num(route.accept):null;
   if(item.stock===null||item.stock===undefined||item.stock==='')return {item,missing:'Укажи текущий остаток',qty:0,priority:4};
-  if(r===null||lead===null)return {item,missing:r===null?'Укажи продажи':'Укажи срок доставки',qty:0,priority:4};
+  const deficit=item.source==='Ozon API'&&['DEFICIT','WAS_DEFICIT'].includes(item.ozonLiquidity);
+  if(deficit&&num(item.stock)===0&&(r===null||r===0))return {item,r:null,lead,missing:'Ozon отмечает дефицит, но темп продаж неизвестен',qty:0,priority:4};
+  if(lead===null&&r>0&&num(item.stock)===0&&item.source==='Ozon API'&&!shipments.some(s=>(!s.sku||s.sku===item.sku)&&(!s.cluster&&!s.clusterId||sameCluster(item,s))&&!['received','cancelled'].includes(s.status)&&s.ozonState!=='OVERDUE')){
+   const calculated=Math.max(0,Math.ceil(r*(num(settings.cover)+num(settings.safety))-1e-9)), ozon=item.ozon==null||item.ozon===''?null:num(item.ozon),pack=Math.max(1,num(item.pack)||1);
+   const qty=Math.ceil((settings.ozonFloor&&ozon!==null?Math.max(calculated,ozon):calculated)/pack)*pack;
+   return {item,r,lead:null,qty,calculated,ozon,pack,priority:0,missing:null,routePending:true};
+  }
+  if(r===null||lead===null)return {item,r,lead,missing:r===null?'Ozon не передал спрос по кластеру':'Ozon не вернул срок кросс-докинга',qty:0,priority:4};
   const safety=num(settings.safety), cover=num(settings.cover), ev=events(item,shipments,base), overdue=ev.filter(e=>e.t<0);
   const awaitingQty=shipments.filter(s=>s.sku===item.sku&&sameCluster(item,s)&&s.status==='in_transit'&&!s.unconfirmed&&!(s.linkedOzonId&&shipments.some(remote=>remote.id===s.linkedOzonId&&remote.source==='Ozon API'))&&(!s.eta||!Number.isFinite(day(s.eta))||day(s.eta)<base)).reduce((q,s)=>q+Math.max(0,num(s.qty)),0);
   const arrival=project(num(item.stock),r,ev,lead), future=ev.filter(e=>e.t>lead&&e.t<=lead+cover+safety);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {collectSnapshot,createOzonReader,parseOzonJson} from '../src/ozon-planner/collector.js';
-import {buildPrepared,emptyConfiguration,validateConfiguration,today} from '../src/ozon-planner/model.js';
+import {buildPrepared,displayPlannerState,emptyConfiguration,validateConfiguration,today} from '../src/ozon-planner/model.js';
 const fixed=Date.parse('2026-10-17T13:00:00Z');
 function fixture({badStock=false,hasNext=false}={}){const calls=[];return {calls,api:async(path,body)=>{calls.push({path,body});switch(path){
  case '/v3/supply-order/list':return {order_ids:['9007199254740997'],last_id:''};
@@ -31,3 +31,37 @@ test('client configuration cannot overwrite the source or ready plan',()=>{const
 test("lossless parser preserves fractional sales rates and scientific notation",()=>{const p=parseOzonJson('{"ads_cluster":0.047619047619047616,"daily":1.2345678901234567,"exponent":1.2345678901234567e-3,"id":9007199254740997}');assert.equal(p.ads_cluster,0.047619047619047616);assert.equal(p.daily,1.2345678901234567);assert.equal(p.exponent,1.2345678901234567e-3);assert.equal(p.id,"9007199254740997");});
 
 test('restart resumes incomplete collection but respects successful-slot and error cooldowns',async()=>{const {sourceDue}=await import('../src/ozon-planner/service.js');const now=100000;assert.equal(sourceDue({attempt_at:90000,updated_at:80000,next_allowed_at:999999,last_error:''},now),true);assert.equal(sourceDue({attempt_at:80000,updated_at:90000,next_allowed_at:999999,last_error:''},now),false);assert.equal(sourceDue({attempt_at:90000,updated_at:80000,next_allowed_at:999999,last_error:'HTTP 429'},now),false);assert.equal(sourceDue({attempt_at:90000,updated_at:80000,next_allowed_at:90000,last_error:'HTTP 429'},now),true);});
+
+test('Ozon liquidity and shared cluster identity survive automatic collection', async()=>{
+ const f=fixture(),api=async(path,body)=>path==='/v1/analytics/stocks'?{items:[
+  {sku:'4161490186',cluster_name:'Ростов',cluster_id:3,available_stock_count:0,ads_cluster:0,turnover_grade_cluster:'WAS_DEFICIT'}
+ ]}:f.api(path,body);
+ const source=await collectSnapshot(api,{now:()=>fixed,today:'2026-10-17'});
+ assert.equal(source.rows[0].clusterId,'42','analytics cluster_id is not a macro cluster ID');
+ assert.equal(source.rows[0].ozonLiquidity,'WAS_DEFICIT');
+ const prepared=buildPrepared(emptyConfiguration(),source),p=prepared.plans[0];
+ assert.equal(p.r,null);assert.match(p.missing,/дефицит/);
+ assert.equal(displayPlannerState(prepared.state).routes[0].dropoffId,'480');assert.equal(p.lead,12);
+});
+
+test('empty cluster can show an estimated replenishment quantity without guessing a route',()=>{
+ const config=emptyConfiguration(),asOf=today();
+ const row={sku:'4161490186',name:'Малина',cluster:'Москва',stock:0,daily:0.5,ozonLiquidity:'WAS_DEFICIT'};
+ const source={asOf,rows:[row],supplies:[],missingOrderIds:[]};
+ const p=buildPrepared(config,source).plans[0];
+ assert.equal(p.qty,Math.ceil(0.5*(config.settings.cover+config.settings.safety)));
+ assert.equal(p.routePending,true);assert.equal(p.lead,null);assert.equal(p.deadline,undefined);
+ const unknown={orderId:'12',cluster:'Москва',state:'IN_TRANSIT',items:[]};
+ assert.ok(buildPrepared(config,{...source,supplies:[unknown]}).plans[0].missing);
+ assert.ok(buildPrepared(config,{...source,rows:[{...row,stock:2}]}).plans[0].missing);
+});
+
+test('cross-dock estimates do not use explicitly direct deliveries',async()=>{
+ const f=fixture(),api=async(path,body)=>{
+  const data=await f.api(path,body);
+  if(path==='/v3/supply-order/get')data.orders[0].supplies[0].is_crossdock=false;
+  return data;
+ };
+ const p=buildPrepared(emptyConfiguration(),await collectSnapshot(api,{now:()=>fixed,today:'2026-10-17'})).plans[0];
+ assert.equal(p.lead,null);
+});
