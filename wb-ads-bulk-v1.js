@@ -27,6 +27,26 @@ style.textContent = `
 .wb-ad-bulk-list input{flex:none;width:18px;height:18px}
 .wb-ad-bulk-actions{margin:6px 0}
 .wb-ad-bulk-actions>button{min-height:36px;padding:5px 9px;font-size:12px}
+#adsWbPanel .wb-compact .ad-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,42%);gap:6px;align-items:center;padding:6px 0 0}
+#adsWbPanel .wb-compact label:not([hidden]){display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;min-height:36px;margin:0}
+#adsWbPanel .wb-compact label:nth-child(odd){grid-column:1}
+#adsWbPanel .wb-compact label:last-child{grid-column:1/-1;justify-content:space-between}
+#adsWbPanel .wb-compact :is(input:not([type=checkbox]),select){box-sizing:border-box;min-width:0;width:100%;height:36px;border:1px solid #dae4df;background:#f7faf9;border-radius:9px;padding:4px 7px;font:inherit;color:#18322a}
+#adsWbPanel .wb-compact label select{width:55%}
+#adsWbPanel .wb-compact input[type=checkbox]{appearance:none;flex:none;width:32px;height:19px;padding:0;border:none;border-radius:14px;background:#c3ccca;margin:0 2px 0 0;cursor:pointer}
+#adsWbPanel .wb-compact input[type=checkbox]:checked{background:#078756}
+#adsWbPanel .wb-compact input[type=checkbox]:before{content:'';display:block;width:15px;height:15px;margin:2px;background:white;border-radius:50%}
+#adsWbPanel .wb-compact input[type=checkbox]:checked:before{transform:translateX(13px)}
+#adsWbPanel .wb-compact .btn.dark{flex:1;background:#078756;color:white;border:none}
+#adsWbPanel .wb-compact .btn.danger{border:0;background:transparent}
+#adsWbPanel .ad-card-body>.ad-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#adsWbPanel .ad-card-body .btn{margin:0;min-height:36px;padding:5px;font-size:12px;border-radius:10px}
+#adsWbPanel.wb-testing .wb-ad-group-toggle:disabled{opacity:1;cursor:default;color:inherit}
+#adsWbPanel.wb-testing .wb-ad-group>.ad-actions{display:flex;flex-wrap:nowrap;margin:6px 9px}
+#adsWbPanel.wb-testing .wb-ad-group>.ad-actions button{flex:1;min-height:36px;padding:4px;font-size:12px}
+#adsWbPanel.wb-testing .wb-test-note{margin:6px 9px!important;padding:9px;font-size:12px;line-height:1.4}
+#adsWbPanel.wb-testing .wb-ad-group-body{padding:0 6px 5px;border:0}
+#adsWbPanel .wb-ad-group-body>.ad-card{border-radius:11px}
 `;
 document.head.append(style);
 
@@ -128,6 +148,67 @@ function splitAds(data){
  const campaigns=data.campaigns||[];
  return {active,ordinary,history,regular:campaigns.filter(c=>!ids.has(Number(c.id))),testing:campaigns.filter(c=>ids.has(Number(c.id)))};
 }
+function compactTest(card,body,actions){
+ body.hidden=false;
+ const title=card.querySelector('.wb-ad-group-toggle');
+ title.removeAttribute('onclick');
+ title.removeAttribute('aria-expanded');
+ title.disabled=true;
+ title.querySelector('.ad-chevron').remove();
+ const comparison=body.querySelector(':scope > details');
+ if(comparison&&actions){
+  const button=document.createElement('button');
+  button.type='button';button.className='btn';button.textContent='Сравнить';
+  button.onclick=()=>showSheet('<h3>Сравнение кампаний</h3>'+comparison.innerHTML);
+  comparison.querySelector('summary').remove();
+  comparison.remove();
+  actions.append(button);
+ }
+}
+function compactCampaign(detail){
+ const settings=detail.querySelector('.ad-settings');
+ const grid=settings.querySelector('.ad-settings-grid');
+ const actions=detail.querySelector('.ad-actions');
+ actions.querySelector('[onclick^="adsOpenSchedule"]')?.remove();
+ const box=document.createElement('div');
+ box.className='ad-settings wb-compact';
+ settings.querySelector('summary').remove();
+ box.append(...settings.childNodes);
+ settings.replaceWith(box);
+ const [schedule,time,limit,money,stock]=grid.querySelectorAll('label');
+ function pair(toggle,field,label,caption){
+  const input=toggle.querySelector('input');
+  toggle.lastChild.textContent=label;
+  field.firstChild.textContent='';
+  field.querySelector('input').setAttribute('aria-label',caption);
+  const update=()=>{field.hidden=!input.checked;};
+  input.addEventListener('change',update);
+  update();
+ }
+ pair(schedule,time,'Запуск · Алматы','Время запуска по Алматы');
+ pair(limit,money,'Лимит в день, ₸','Дневной лимит в тенге');
+ stock.firstChild.textContent='Запас < 5 дней';
+ grid.prepend(limit,money);
+ const save=box.querySelector('.dark');
+ save.textContent='Сохранить';
+ box.querySelector('.ad-actions').prepend(save);
+ const meta=detail.querySelector('.ad-meta');
+ const stockList=detail.querySelector('.ad-stock');
+ const extra=detail.querySelectorAll('.ad-meta')[1];
+ const info=document.createElement('button');
+ info.type='button';info.className='btn';info.textContent='Детали';
+ info.onclick=()=>showSheet('<h3>Данные кампании</h3>'+extra.outerHTML+stockList.outerHTML);
+ extra.remove();stockList.remove();
+ actions.append(info);
+ for(const warning of detail.querySelectorAll('.ad-warning')){
+  const match=warning.textContent.match(/WB ограничил запросы.*?(\d{2})\.(\d{2})\.(\d{4})/);
+  if(match&&match[3]+'-'+match[2]+'-'+match[1]<adsIsoDateOffset()){
+   extra.append(document.createElement('br'),warning.textContent);
+   warning.remove();
+  }
+ }
+ if(meta&&!meta.textContent.trim())meta.remove();
+}
 function drawSections(panel,data,parts,tests){
  const {active,regular,history}=parts;
  let nav=panel.querySelector('.wb-sections');
@@ -161,6 +242,7 @@ function drawSections(panel,data,parts,tests){
   const body=card.querySelector('.wb-ad-group-body');
   const note=body.querySelector(':scope > .link-note');
   const actions=body.querySelector(':scope > .ad-actions');
+  compactTest(card,body,actions);
   if(note){
    note.classList.add('wb-test-note');
    if(['blocked','error'].includes(r.state))note.classList.add('warn');
@@ -171,7 +253,7 @@ function drawSections(panel,data,parts,tests){
    body.before(note);
   }
   if(actions){
-   actions.querySelector('button').textContent='План и результаты';
+   actions.querySelector('button').textContent='План и итоги';
    body.before(actions);
   }
  });
@@ -227,6 +309,7 @@ drawAdsDashboard = function(...args) {
   button.textContent=['default','missing'].includes(row.nameSource)?'Задать своё имя':'Изменить имя';
   button.addEventListener('click',()=>openCampaignName(row));
   actions.append(button);
+  if(panel)compactCampaign(detail);
  }
 };
 })();
