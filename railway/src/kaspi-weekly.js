@@ -71,7 +71,7 @@ async function calculate(now, params) {
 
 export function priceTestWindows(test) {
   const exposureStart=midnight(test.fetchedAt||test.startedAt)+DAY;
-  const baseline=test.cycleBase?.start??midnight(test.startedAt)-test.days*DAY;
+  const baseline=test.cycleBase?.start??test.deliveryBaseline?.start??midnight(test.startedAt)-test.days*DAY;
   return {baseline,exposureStart,end:exposureStart+test.days*DAY};
 }
 
@@ -156,6 +156,7 @@ async function finishTests(settings, connection, now, db) {
       const changed=changes.some(row=>row.at<baselineEnd||row.at>=exposureStart);
       const previousTests=Object.values(settings.kaspiWeeklyReports||{}).flatMap(report=>[report.priceTest,...(report.priceTests||[])]);
       const oldExperiment=previousTests.some(prior=>prior?.productId===id&&prior.startedAt<baselineEnd
+        &&prior.startedAt!==test.deliveryBaseline?.priorStartedAt
         &&(prior.decision?.at||prior.stoppedAt||endOfTest(prior))>baseline);
       comparable=!changed&&!oldExperiment
         &&(await readPriceStockHistory(db,[id],from,iso(baselineEnd),baseline,now,test.days)).has(id)
@@ -173,7 +174,7 @@ async function finishTests(settings, connection, now, db) {
       }
       if(cycle&&outcome){
         let lower=null;
-        if(!current.cycleBase&&Math.round(outcome.after*100)<Math.round(outcome.before*100)){
+        if(!current.cycleBase&&!current.crossesDelivery&&Math.round(outcome.after*100)<Math.round(outcome.before*100)){
           const offer=(await kaspiFeedRows(client)).find(row=>row.productId===test.productId&&row.stock>0);
           if(offer)lower=oppositePricePlan(current.before,outcome.priceTerms);
         }
@@ -355,6 +356,19 @@ export async function startDailyTest(settings,price,accountId,now,applyPrice) {
   const test={productId:id,name:price.name,before:price.price,after:price.nextPrice??price.metrics.testPriceFloor,
     days:14,startedAt:now,...(price.minProfit?{mandatory:true,priceTestKind:'mandatory'}:price.priceTestKind?{priceTestKind:price.priceTestKind}:{}),daily:true,weekly:true,automatic:true,accountId,...(price.campaignId?{campaignId:price.campaignId,exposureTracked:true}:{})};
   if(Number.isSafeInteger(price.orderCount))test.selectionOrders=price.orderCount;
+  if(price.crossesDelivery){
+    test.crossesDelivery=true;
+    const prior=settings.kaspiPriceTests?.[id];
+    if(prior?.before<999&&prior.after===999&&prior.fetchedAt&&prior.days===test.days
+      &&prior.decision?.reason==='net-profit-kept'&&prior.decision.applied){
+      const window=priceTestWindows(prior);
+      // Use the already measured 999 period only while the rolling baseline
+      // still overlaps that experiment. A later price edit is still checked.
+      if(window.end<=midnight(now)&&midnight(now)-test.days*DAY<prior.decision.at){
+        test.deliveryBaseline={start:window.exposureStart,priorStartedAt:prior.startedAt};
+      }
+    }
+  }
   storePriceTest(settings,test);
   return test;
 }
