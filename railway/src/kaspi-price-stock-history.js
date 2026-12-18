@@ -31,12 +31,12 @@ export function continuousMovementStock(opening, movements, currentStock) {
   return Number(currentStock)===balance;
 }
 
-export async function readPriceStockHistory(db, ids, from, day, start, now) {
+export async function readPriceStockHistory(db, ids, from, day, start, now, requiredDays=28) {
   if(!ids.length)return new Set();
   const samples=(await db.query(`SELECT product_ids,hours FROM kaspi_price_test_stock_days
     WHERE day>=$1::date AND day<$2::date`,[from,day])).rows;
   const observed=samples.map(row=>new Set(row.product_ids));
-  const complete=samples.filter(row=>row.hours===16777215).length===28;
+  const complete=samples.filter(row=>row.hours===16777215).length===requiredDays;
   const available=new Set(ids.filter(id=>complete&&observed.every(products=>products.has(id))));
   const missing=ids.filter(id=>!available.has(id)&&observed.every(products=>products.has(id)));
   if(!missing.length)return available;

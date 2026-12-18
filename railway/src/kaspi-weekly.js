@@ -1,4 +1,4 @@
-import {optedIn, weeklyDecision, mandatoryPricePlan, randomPricePlan, dailyPriceAttempt} from './kaspi-automation-policy.js';
+import {optedIn, weeklyDecision, mandatoryPricePlan, randomPricePlan, dailyPriceAttempt, oppositePricePlan, priceCycleChoice, priceCycleRetestBlocked} from './kaspi-automation-policy.js';
 import {pool, transaction, withDatabaseReadClient} from './db.js';
 import {ensureCache} from './business-dashboard-cache.js';
 import {archiveKaspiWeeks, readKaspiWeekPriceChanges} from './kaspi-weekly-history.js';
@@ -69,7 +69,61 @@ async function calculate(now, params) {
   });
 }
 
-async function finishTests(settings, connection, now) {
+export function priceTestWindows(test) {
+  const exposureStart=midnight(test.fetchedAt||test.startedAt)+DAY;
+  const baseline=test.cycleBase?.start??midnight(test.startedAt)-test.days*DAY;
+  return {baseline,exposureStart,end:exposureStart+test.days*DAY};
+}
+
+function storePriceTest(settings,test) {
+  (settings.kaspiPriceTests||={})[test.productId]=test;
+  const period=kaspiReportWeek(test.startedAt);
+  const reports=settings.kaspiWeeklyReports||={};
+  const report=reports[period.week]||=period;
+  (report.priceTests||=[]).push(test);
+}
+
+function savePriceDecision(settings,test,decision) {
+  test.decision=decision;
+  const report=settings.kaspiWeeklyReports?.[kaspiReportWeek(test.startedAt).week];
+  const entry=report?.priceTests?.find(row=>row.startedAt===test.startedAt&&row.productId===test.productId);
+  if(entry)entry.decision=decision;
+  if(report?.priceTest?.startedAt===test.startedAt&&report.priceTest.productId===test.productId)report.priceTest.decision=decision;
+}
+
+// A failed raise and its follow-up share the same original benchmark. The
+// decision, price write and new stage are committed in the same transaction.
+export async function reconcilePriceCycle(settings,current,outcome,now,{baseline,lower,applyPrice}) {
+  const choice=priceCycleChoice(current,outcome,lower);
+  if(!choice)return false;
+  const from=current.restoredAt?(current.cycleBase?.price??current.before):current.after;
+  const {priceTerms,...profit}=outcome;
+  let applied=await applyPrice(from,choice.price,choice.reason==='test-opposite-price'?priceTerms?.cost:undefined);
+  if(choice.reason==='test-opposite-price'&&applied){
+    const {productId,name,accountId,campaignId,days}=current;
+    savePriceDecision(settings,current,{at:now,winner:choice.price,applied,...profit,reason:choice.reason});
+    storePriceTest(settings,{productId,name,accountId,campaignId,days,before:from,after:choice.price,
+      startedAt:now,daily:true,weekly:true,automatic:true,exposureTracked:true,priceTestKind:'opposite',
+      cycleBase:{price:current.before,start:baseline,orders:current.selectionOrders}});
+  }else{
+    let {price,reason}=choice;
+    if(reason==='test-opposite-price'){
+      // A cost change between planning and the lock can invalidate the lower
+      // price. Only try a guarded restore, never overwrite a manual edit.
+      price=current.before;
+      applied=await applyPrice(from,price);
+      reason='net-profit-restored';
+    }
+    if(applied&&reason==='net-profit-restored'){
+      current.retestGuard={price,at:now,cost:priceTerms?.cost,fee:priceTerms?.automationFeeRate,
+        orders:current.cycleBase?.orders??current.selectionOrders};
+    }
+    savePriceDecision(settings,current,{at:now,winner:price,applied,...profit,reason});
+  }
+  return true;
+}
+
+async function finishTests(settings, connection, now, db) {
   let feedStatus;
   for (const test of Object.values(settings.kaspiPriceTests || {})) {
     if (!test.automatic || test.retryAt>now || test.stoppedAt || test.decision) continue;
@@ -86,45 +140,61 @@ async function finishTests(settings, connection, now) {
       }
       continue;
     }
-    // Use only full days after exposure. Keep the baseline before the original warehouse write.
-    const exposureStart=test.fetchedAt?midnight(test.fetchedAt)+DAY:midnight(test.startedAt)+DAY;
-    const end=exposureStart+test.days*DAY;
+    const {baseline,exposureStart,end}=priceTestWindows(test);
     if(optedIn(settings,test)&&now<end)continue;
-    const from=iso(midnight(test.startedAt)-test.days*DAY), to=iso(end-DAY);
+    const from=iso(baseline), to=iso(end-DAY);
     const days=new Set(connection.confirmedDays);
-    const baseline=midnight(test.startedAt)-test.days*DAY;
     feedStatus ||= await kaspiStockFeedStatus();
     const downloaded=feedStatus.lastFetchedAt>test.startedAt;
-    const outcome=optedIn(settings,test)&&downloaded&&connection.accountId===test.accountId
-      &&confirmed(days,baseline,baseline+test.days*DAY)&&confirmed(days,exposureStart,end)
+    const cycle=!!test.cycleBase||test.priceTestKind==='random'&&test.after>test.before;
+    let comparable=optedIn(settings,test)&&downloaded&&connection.accountId===test.accountId
+      &&confirmed(days,baseline,baseline+test.days*DAY)&&confirmed(days,exposureStart,end);
+    if(cycle&&comparable){
+      const id=test.productId, baselineEnd=baseline+test.days*DAY;
+      const changes=(await readKaspiWeekPriceChanges(db,baseline,end)).filter(row=>row.productId===id);
+      // A recorded change within either measured window invalidates it.
+      const changed=changes.some(row=>row.at<baselineEnd||row.at>=exposureStart);
+      const previousTests=Object.values(settings.kaspiWeeklyReports||{}).flatMap(report=>[report.priceTest,...(report.priceTests||[])]);
+      const oldExperiment=previousTests.some(prior=>prior?.productId===id&&prior.startedAt<baselineEnd
+        &&(prior.decision?.at||prior.stoppedAt||endOfTest(prior))>baseline);
+      comparable=!changed&&!oldExperiment
+        &&(await readPriceStockHistory(db,[id],from,iso(baselineEnd),baseline,now,test.days)).has(id)
+        &&(await readPriceStockHistory(db,[id],iso(exposureStart),iso(end),exposureStart,now,test.days)).has(id);
+    }
+    const outcome=comparable
       ?await calculate(now,{from,to,...connection,test:{...test,exposureStartAt:exposureStart,baselineStartAt:baseline}}):null;
 
     await warehouseEdit(async (latest,client) => {
       const current = latest.kaspiPriceTests?.[test.productId];
       if (!current || current.startedAt !== test.startedAt || current.decision || current.stoppedAt) return false;
       if (!current.campaignId || !optedIn(latest,current)) {
-        current.decision={at:now,winner:current.after,applied:false,inconclusive:true,reason:'automation-disabled'};
-        const recorded=latest.kaspiWeeklyReports?.[kaspiReportWeek(current.startedAt).week]?.priceTests
-          ?.find(entry=>entry.startedAt===current.startedAt&&entry.productId===current.productId);
-        if(recorded)recorded.decision=current.decision;
+        savePriceDecision(latest,current,{at:now,winner:current.after,applied:false,inconclusive:true,reason:'automation-disabled'});
         return true;
+      }
+      if(cycle&&outcome){
+        let lower=null;
+        if(!current.cycleBase&&Math.round(outcome.after*100)<Math.round(outcome.before*100)){
+          const offer=(await kaspiFeedRows(client)).find(row=>row.productId===test.productId&&row.stock>0);
+          if(offer)lower=oppositePricePlan(current.before,outcome.priceTerms);
+        }
+        return reconcilePriceCycle(latest,current,outcome,now,{baseline,lower,
+          applyPrice:(previous,price,cost)=>setTestPrice(client,test.productId,previous,price,cost)});
       }
       if(!outcome&&current.restoredAt&&now<end+7*DAY){
         current.retryAt=now+6*3600000;
         return true;
       }
-      const previous = current.restoredAt ? test.before : test.after;
+      const base=current.cycleBase?.price??test.before;
+      const previous = current.restoredAt ? base : test.after;
       // Mandatory tests stay at the baseline margin while the all-traffic
       // source is unavailable. No automatic raise or rollback on ad clicks.
-      const winner = current.mandatory ? test.after : outcome?.after > outcome?.before ? test.after : test.before;
+      const winner = current.mandatory ? test.after : outcome?.after > outcome?.before ? test.after : base;
       const applied = await setTestPrice(client,test.productId,previous,winner);
       if (outcome || !applied || now >= end + 7 * DAY) {
-        current.decision = {at:now, winner, applied, inconclusive:!outcome, ...outcome,
-          ...(current.mandatory?{reason:'waiting-all-traffic-conversion'}:{})};
-        const report=latest.kaspiWeeklyReports?.[kaspiReportWeek(current.startedAt).week];
-        const daily=report?.priceTests?.find(entry=>entry.startedAt===current.startedAt&&entry.productId===current.productId);
-        if(daily)daily.decision=current.decision;
-        if(report?.priceTest?.startedAt===current.startedAt)report.priceTest.decision=current.decision;
+        if(cycle&&!outcome&&applied)current.nextPriceTestAt=(current.restoredAt||now)+15*DAY;
+        const {priceTerms,...profit}=outcome||{};
+        savePriceDecision(latest,current,{at:now, winner, applied, inconclusive:!outcome, ...profit,
+          ...(current.mandatory?{reason:'waiting-all-traffic-conversion'}:{})});
       } else {
         current.restoredAt = now;
         current.retryAt=now+6*3600000;
@@ -284,11 +354,8 @@ export async function startDailyTest(settings,price,accountId,now,applyPrice) {
     ||(price.campaignId && !optedIn(settings,{accountId,campaignId:price.campaignId}))||!await applyPrice())return null;
   const test={productId:id,name:price.name,before:price.price,after:price.nextPrice??price.metrics.testPriceFloor,
     days:14,startedAt:now,...(price.minProfit?{mandatory:true,priceTestKind:'mandatory'}:price.priceTestKind?{priceTestKind:price.priceTestKind}:{}),daily:true,weekly:true,automatic:true,accountId,...(price.campaignId?{campaignId:price.campaignId,exposureTracked:true}:{})};
-  (settings.kaspiPriceTests||={})[id]=test;
-  const period=kaspiReportWeek(now);
-  const reports=settings.kaspiWeeklyReports||={};
-  const saved=reports[period.week]||=period;
-  (saved.priceTests||=[]).push(test);
+  if(Number.isSafeInteger(price.orderCount))test.selectionOrders=price.orderCount;
+  storePriceTest(settings,test);
   return test;
 }
 
@@ -375,8 +442,12 @@ async function runDailyPrice(settings,connection,now,db) {
     }
     const blocked=(latest,id)=>testBlocksProduct(latest.kaspiPriceTests?.[id],now)
       ||hasOpenBidTest(latest,id)||hasCurrentWeeklyBid(latest,id,now)||latest.kaspiWeeklyPriceDraft?.productId===id;
+    const canRetest=(latest,row)=>{
+      const prior=latest.kaspiPriceTests?.[row.productId];
+      return !(prior?.nextPriceTestAt>now)&&!priceCycleRetestBlocked(prior,row,report.priceOrderCounts.get(row.productId)??0,start-28*DAY);
+    };
     const entries=[...byProduct.values()].filter(group=>group.length===1).map(group=>group[0]).filter(row=>
-      !blocked(settings,row.productId)
+      !blocked(settings,row.productId)&&canRetest(settings,row)
       &&![...(historical.get(row.productId)||[])].some(key=>key!==connection.accountId+':'+row.campaignId));
     const low=entries.filter(row=>(report.priceOrderCounts.get(row.productId)??0)<4
       &&!settings.kaspiPriceTests?.[row.productId]?.mandatory);
@@ -392,7 +463,7 @@ async function runDailyPrice(settings,connection,now,db) {
         if(!Object.entries(latest.kaspiAutomationCampaigns||{}).some(([key,on])=>on===true&&key.startsWith(connection.accountId+':')))return false;
         if(price){
           const id=price.productId;
-          if(blocked(latest,id)||(kind==='mandatory'&&latest.kaspiPriceTests?.[id]?.mandatory))return false;
+          if(blocked(latest,id)||!canRetest(latest,price)||(kind==='mandatory'&&latest.kaspiPriceTests?.[id]?.mandatory))return false;
           started=await startDailyTest(latest,price,connection.accountId,now,async ()=>{
             const available=(await kaspiFeedRows(client)).find(row=>row.productId===id&&row.sku===price.sku);
             return available?.stock>0&&setTestPrice(client,id,price.price,price.nextPrice,price.metrics.cost);
@@ -566,7 +637,8 @@ export async function runKaspiWeekly(client, now = Date.now()) {
     throw error;
   }
   if(connection.connected&&!connection.reconnect){
-    try {await finishTests(settings,connection,now);}
+    try {await finishTests(settings,connection,now,client);
+      settings.kaspiPriceTests=readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]||{payload:{}}).settings?.kaspiPriceTests;}
     catch(error){console.warn('Kaspi price test reconciliation:',String(error.message).slice(0,180));}
   }
   try {

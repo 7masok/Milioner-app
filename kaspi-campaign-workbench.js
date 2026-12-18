@@ -920,15 +920,15 @@
         +' · прибыль '+profit(before?.profit)+' → '+profit(after?.profit)});
     }
     for (const test of result.tests) {
-      const label=test.automatic?'Тест цены в прайсе':'Запись о тесте цены';
+      const label=test.cycleBase?'Тест −10% от '+cash(test.cycleBase.price):test.automatic?'Тест цены в прайсе':'Запись о тесте цены';
       if (test.startedAt>0) onDate(test.startedAt).events.push({at:test.startedAt,
         html:label+' · '+cash(test.before)+' → '+cash(test.after)});
       const decision=test.decision;
       if (decision?.at>0) onDate(decision.at).events.push({at:decision.at,html:'Итог теста · '
-        +(decision.inconclusive?'данных для вывода недостаточно':decision.applied?'в прайсе '+cash(decision.winner):'цена изменена вручную')
+        +(decision.inconclusive?'данных для вывода недостаточно':decision.applied?(decision.reason==='test-opposite-price'?'начат тест −10%, в прайсе ':'в прайсе ')+cash(decision.winner):'цена изменена вручную')
         +(decision.beforeOrders!=null&&decision.afterOrders!=null?' · заказы '+value(decision.beforeOrders)+' → '+value(decision.afterOrders):'')
         +(number(decision.before)!=null&&number(decision.after)!=null
-          ? (decision.basis==='orders'?' · прогноз/день ':' · сохранённый итог/день ')+profit(decision.before)+' → '+profit(decision.after):'')});
+          ? (decision.basis==='orders'?' · прибыль за период ':' · сохранённый итог/день ')+profit(decision.before)+' → '+profit(decision.after):'')});
       if (test.stoppedAt>0 && !decision) onDate(test.stoppedAt).events.push({at:test.stoppedAt,html:'Тест цены остановлен'});
     }
     for (let i=0;i<result.prices.length;i++) {
@@ -1223,7 +1223,7 @@
     }
     for(const test of priceTestsByStart.values()){
       if(number(test.after)!=null)priceChanges.push({productId:test.productId,at:test.startedAt,before:test.before,price:test.after});
-      if(test.decision?.applied&&test.decision.at>0&&number(test.decision.winner)!=null&&test.decision.winner!==test.after)
+      if(test.decision?.reason!=='test-opposite-price'&&test.decision?.applied&&test.decision.at>0&&number(test.decision.winner)!=null&&test.decision.winner!==test.after)
         priceChanges.push({productId:test.productId,at:test.decision.at,before:test.after,price:test.decision.winner});
     }
     const skuIds=new Map();
