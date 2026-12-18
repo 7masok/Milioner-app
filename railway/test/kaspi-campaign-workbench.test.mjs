@@ -857,6 +857,8 @@ test('campaign opt-in opens from the product table and changes only the selected
  panel.expand({kaAutoSettings:''});
  await new Promise(setImmediate);
  assert.match(panel.innerHTML,/Кампании для тестов · включено 0/);
+ assert.doesNotMatch(panel.innerHTML,/Автоматика работает только в отмеченных кампаниях|Прибыль расчётная, после рекламы/);
+ assert.match(panel.innerHTML,/data-ka-profit-rows/);
  assert.match(panel.innerHTML,/data-ka-auto-key="42:19"/);
  panel.click({kaAutoKey:'42:19'});
  await new Promise(setImmediate);
