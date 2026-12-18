@@ -1393,7 +1393,7 @@
     const weeks=profitTableMemo.weeks;
     const heading='<div class="kaw-overview"><b>Таблица · текущая и 4 прошлые недели</b><span>'+esc(weekDate.formatRange(dayStart(periods[4].from),dayStart(to)))+'</span></div>';
     const control='<div class="kaw-profit-control">'+button('profit-full','1',profitTableFull?'Свернуть экран':'На весь экран','')
-      +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>'+(profitCampaign?'<div class="kaw-controls">'+button('profit-campaign-clear','1',profitCampaignName+' ×','')+'</div>':'');
+      +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>'+(profitCampaign?'<div class="kaw-controls">'+button('profit-campaign-clear','1',esc(profitCampaignName+' ×'),'')+'</div>':'');
     const settings=autoSettingsHtml(at)+testHistoryHtml(at);
     if(!snapshot&&pending)return heading+control+settings+'<div class="kaw-note">Загружаю таблицу…</div>';
     const needle=profitTableSearch.trim().toLocaleLowerCase('ru');
