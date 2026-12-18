@@ -150,15 +150,15 @@ test('mandatory and random use separate persisted slots in the same Almaty day',
  const {startDailyTest,dailySlotTaken,pickDailyPriceCandidates}=await import('../src/kaspi-weekly.js');
  const at=Date.parse('2026-12-18T10:00:00+05:00');
  const row=(productId,clicks,orders)=>({productId,price:790,stock:9,metrics:{cost:160,automationFeeRate:.16,clicks,orders}});
- const weak=row('low',50,2), strong=row('high',50,6), stale=row('few',49,12);
- const noAds=row('never'), orderCounts=new Map([['low',5],['high',6],['few',7]]);
+ const weak=row('low',50,6), strong=row('high'), stale=row('few',49,12);
+ const noAds=row('never'), orderCounts=new Map([['low',10],['high',11],['few',7]]);
  const plan=pickDailyPriceCandidates({entries:[noAds,weak,strong,stale],inStock:new Set(['never']),
    orderCounts,mandatory:true,random:true,choose:()=>0});
  assert.equal(plan.mandatory.productId,'never');
  assert.equal(plan.mandatory.minProfit,100);
  assert.equal(plan.random.productId,'low');
  assert.equal(plan.random.nextPrice,711);
- assert.equal(pickDailyPriceCandidates({entries:[weak,strong,stale],inStock:new Set(),
+ assert.equal(pickDailyPriceCandidates({entries:[weak,stale,strong],inStock:new Set(),
    orderCounts,mandatory:true,random:true,choose:()=>.99}).random.nextPrice,869);
  const settings={};
  assert.equal(await startDailyTest(settings,plan.mandatory,'1',at,async()=>false),null);
@@ -233,4 +233,40 @@ test('price cycle uses summed profit, preserves ties, and cannot waive the margi
   applyPrice:async(previous)=>previous===1090});
  assert.equal(test.decision.applied,false);
  assert.equal(settings.kaspiPriceTests.p,test);
+});
+
+test('random price directions rely on actual orders and stop at the delivery boundary', async()=>{
+ const {randomPricePlan}=await import('../src/kaspi-automation-policy.js');
+ const row=(price,fee=.12,cost=160)=>({price,stock:8,metrics:{cost,automationFeeRate:fee}});
+ assert.equal(randomPricePlan(row(980),3),null);
+ assert.equal(randomPricePlan(row(980),4).nextPrice,882);
+ assert.equal(randomPricePlan(row(980),10).nextPrice,882);
+ assert.equal(randomPricePlan(row(900),11).nextPrice,990);
+ assert.equal(randomPricePlan(row(980),11).nextPrice,999);
+ assert.equal(randomPricePlan(row(990),11).nextPrice,999);
+ assert.equal(randomPricePlan(row(999),10).nextPrice,900);
+ assert.deepEqual([randomPricePlan(row(999),11).nextPrice,randomPricePlan(row(999),11).crossesDelivery],[1199,true]);
+ assert.equal(randomPricePlan(row(999,.5),11),null);
+ assert.equal(randomPricePlan(row(999,.12,650),11),null);
+ assert.equal(randomPricePlan(row(1199),11).nextPrice,1318);
+});
+
+test('a successful 999 test can anchor the next comparison; an unprofitable crossing restores 999',async()=>{
+ const {startDailyTest,priceTestWindows,reconcilePriceCycle}=await import('../src/kaspi-weekly.js');
+ const at=Date.parse('2026-12-01T09:00:00+05:00'), day=86400000;
+ const prior={productId:'p',before:980,after:999,startedAt:at,fetchedAt:at,days:14,
+   decision:{at:at+15*day,reason:'net-profit-kept',applied:true}};
+ const settings={kaspiPriceTests:{p:prior}};
+ const next=await startDailyTest(settings,{productId:'p',price:999,nextPrice:1199,crossesDelivery:true,
+   priceTestKind:'random',orderCount:11},'a',at+16*day,async()=>true);
+ assert.ok(next.crossesDelivery);
+ const reloaded=JSON.parse(JSON.stringify(settings)).kaspiPriceTests.p;
+ const baseline=priceTestWindows(prior).exposureStart;
+ assert.equal(priceTestWindows(reloaded).baseline,baseline);
+ assert.equal(reloaded.deliveryBaseline.priorStartedAt,prior.startedAt);
+ const writes=[];
+ await reconcilePriceCycle(settings,reloaded,{before:1000,after:999},at+32*day,{
+   baseline,lower:900,applyPrice:async(...args)=>{writes.push(args);return true;}});
+ assert.deepEqual(writes,[[1199,999,undefined]]);
+ assert.equal(reloaded.decision.reason,'net-profit-restored');
 });

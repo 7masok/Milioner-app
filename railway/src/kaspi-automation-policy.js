@@ -93,18 +93,19 @@ export function mandatoryPricePlan(row, orderCount, inStockDays) {
 }
 
 export function randomPricePlan(row, orderCount) {
-  const {price,stock,metrics:{cost,automationFeeRate:fee,clicks,orders}}=row;
-  if(!Number.isSafeInteger(orderCount)||orderCount<4||!Number.isSafeInteger(clicks)||clicks<50
-    ||!Number.isSafeInteger(orders)||orders<0||orders>clicks
+  const {price,stock,metrics:{cost,automationFeeRate:fee}}=row;
+  if(!Number.isSafeInteger(orderCount)||orderCount<4
     ||!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
-  const discount=orders*100<=4*clicks, raise=orders*100>=12*clicks;
-  if(!discount&&!raise)return null;
-  const nextPrice=discount?Math.ceil(price*.9-1e-9):Math.floor(price*1.1+1e-9);
+  const discount=orderCount<=10;
+  const raised=Math.floor(price*1.1+1e-9);
+  const crossesDelivery=!discount&&price===999;
+  const nextPrice=discount?Math.ceil(price*.9-1e-9)
+    :crossesDelivery?Math.round(price*1.2):price<999?Math.min(raised,999):raised;
   const delivery=kaspiDelivery2026(nextPrice), previousDelivery=kaspiDelivery2026(price);
   if(nextPrice===price||delivery===null||previousDelivery===null)return null;
   const margin=nextPrice*(1-fee)-cost-delivery, minProfit=Math.max(100,cost/2);
-  if(margin<minProfit-1e-8||(raise&&margin<=price*(1-fee)-cost-previousDelivery))return null;
-  return {...row,nextPrice,discount,orderCount,priceTestKind:'random'};
+  if(margin<minProfit-1e-8||(!discount&&margin<=price*(1-fee)-cost-previousDelivery))return null;
+  return {...row,nextPrice,discount,orderCount,priceTestKind:'random',...(crossesDelivery?{crossesDelivery:true}:{})};
 }
 
 // The other side is always relative to the original price, never to +10%.
@@ -120,7 +121,7 @@ export function priceCycleChoice(test,outcome,lower) {
   if(!Number.isFinite(outcome?.before)||!Number.isFinite(outcome?.after))return null;
   const base=test.cycleBase?.price??test.before;
   if(Math.round(outcome.after*100)>=Math.round(outcome.before*100))return {price:test.after,reason:'net-profit-kept'};
-  if(!test.cycleBase&&test.after>base&&lower!=null)return {price:lower,reason:'test-opposite-price'};
+  if(!test.cycleBase&&!test.crossesDelivery&&test.after>base&&lower!=null)return {price:lower,reason:'test-opposite-price'};
   return {price:base,reason:'net-profit-restored'};
 }
 
