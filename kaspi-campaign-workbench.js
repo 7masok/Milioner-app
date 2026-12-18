@@ -395,6 +395,9 @@
     #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary { grid-template-columns:minmax(22px,auto) minmax(0,1fr) auto auto auto; }
     .kaw-auto-settings { margin:8px 0;padding:9px;border:1px solid var(--ka-border);border-radius:9px; }
     .kaw-auto-settings summary { font-weight:650;font-size:13px; }
+    .kaw-test-daily { padding:6px 0;border-bottom:1px solid var(--ka-border); }
+    .kaw-test-daily small { display:block;color:var(--ka-muted); }
+    .kaw-test-past { margin-top:7px; }
     .kaw-auto-campaign { display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--ka-border);padding:5px 0; }
     .kaw-auto-campaign button { min-height:36px;border-radius:8px;border:1px solid var(--ka-border);background:white; }
     .kaw-auto-campaign button[aria-pressed="true"] { background:#e5f6eb;color:#196c40;border-color:#acd9b9; }
@@ -749,7 +752,7 @@
   }
 
   function renderProduct(row, campaign, m, kind, t, at) {
-    const key = JSON.stringify([campaign.key, row.sku, row.productId, row.name, ...(!row.sku && row.linkKey ? [row.linkKey] : [])]);
+    const key = campaignProductKey(row,campaign);
     const open = productExpanded.has(key);
     const unlinked = !row.productId && row.lines.length > 0;
     const name = unlinked ? row.sourceName || row.sku : row.name;
@@ -806,6 +809,10 @@
     return '<button type="button" data-ka-'+attr+'="'+id+'" aria-pressed="'+(chosen === id)+'">'+label+'</button>';
   }
 
+  let profitCampaign='', profitCampaignName='', testHistoryOpen=false, testHistoryPastOpen=false;
+  const campaignProductSelection=new Map();
+  const campaignSelectionKey=row=>row.sku?'sku:'+row.sku:row.linkKey?'link:'+row.linkKey:'product:'+row.productId;
+  const campaignProductKey=(row,campaign)=>JSON.stringify([campaign.key,row.sku,row.productId,row.name,...(!row.sku&&row.linkKey?[row.linkKey]:[])]);
   const views = {profit:'Таблица', campaigns:'Кампании', catalog:'Без рекламы', tests:'Тесты', history:'История кампаний'};
   function choice(kind, label, options, selected) {
     return '<select class="kaw-choice" data-ka-choice="'+kind+'" aria-label="'+label+'">'
@@ -818,6 +825,7 @@
   }
   function selectView(next) {
     weeklyProduct=null;
+    profitCampaign='';profitCampaignName='';
     history=next==='history';
     mode=history?'campaigns':next;
     return mode==='campaigns' || mode==='tests';
@@ -1343,6 +1351,40 @@
     if(left===0||test.restoredAt)return {fill:100,label:'Сверка',detail:'Тест по дням закончен, итог ещё сверяется'};
     return {fill:Math.round(100*passed/days),label:left+' дн.',detail:'Осталось '+left+' из '+days+' полных дней',price:number(test.after)};
   }
+  const testHistoryTime=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Almaty',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  function testHistoryHtml(at){
+    const today=iso(at), earliest=iso(at-29*DAY), records=new Map();
+    const add=(test,kind)=>{
+      if(!test?.productId||!Number.isFinite(test.startedAt)||test.startedAt<=0||test.startedAt>at
+        ||number(test.before)==null||number(test.after)==null
+        ||(autoAccount&&test.accountId&&String(test.accountId)!==autoAccount)||iso(test.startedAt)<earliest)return;
+      const key=JSON.stringify([kind,test.productId,test.startedAt]);
+      records.set(key,{...records.get(key),...test,kind});
+    };
+    for(const report of Object.values(state.settings.kaspiWeeklyReports||{})){
+      for(const test of [report?.priceTest,...(report?.priceTests||[])])if(test?.automatic)add(test,'price');
+    }
+    for(const test of Object.values(state.settings.kaspiPriceTests||{}))if(test?.automatic)add(test,'price');
+    for(const list of Object.values(state.settings.kaspiCapBidTests||{}))for(const test of list||[])add(test,'bid');
+    const sorted=[...records.values()].sort((a,b)=>b.startedAt-a.startedAt);
+    const current=sorted.filter(item=>iso(item.startedAt)===today), older=sorted.filter(item=>iso(item.startedAt)!==today);
+    const rows=items=>items.map(test=>{
+      const label=test.kind==='bid'?'Ставка':test.priceTestKind==='random'?'Случайный'
+        :test.priceTestKind==='opposite'?'Повторный: −10%':test.mandatory||test.priceTestKind==='mandatory'?'Обязательный':'Цена';
+      const status=test.kind==='bid'?'Ставка применена':test.fetchedAt?'Kaspi забрал прайс':'Цена в прайсе «Склада»';
+      return '<div class="kaw-test-daily"><b>'+esc(prod(String(test.productId))?.name||test.name||('Товар '+test.productId))+'</b>'
+        +'<small>'+esc(weekDate.format(test.startedAt)+' · '+testHistoryTime.format(test.startedAt)+' · '+label)+'</small>'
+        +'<span>'+esc(cash(test.before)+' → '+cash(test.after))+'</span><small>'+esc(status)+'</small></div>';
+    }).join('');
+    const random=state.settings.kaspiDailyPriceRun?.random;
+    return '<details class="kaw-auto-settings" data-ka-test-history'+(testHistoryOpen?' open':'')+'>'
+      +'<summary>История тестов · сегодня '+current.length+'</summary>'
+      +(current.length?rows(current):'<div class="kaw-note">Сегодня запусков нет.</div>')
+      +(random?.day===today&&random.done&&!random.productId?'<div class="kaw-note">Случайный тест: подходящих товаров нет.</div>':'')
+      +'<details class="kaw-test-past" data-ka-test-past'+(testHistoryPastOpen?' open':'')+'>'
+      +'<summary>Предыдущие дни · '+older.length+'</summary>'
+      +(older.length?rows(older):'<div class="kaw-note">Нет записей за предыдущие 29 дней.</div>')+'</details></details>';
+  }
   function profitTableHtml(at){
     const periods=profitTablePeriods(at),from=periods[5].from,to=periods[0].to;
     const snapshot=data?.from===from&&data?.to===to?data.orders:null;
@@ -1351,15 +1393,18 @@
     const weeks=profitTableMemo.weeks;
     const heading='<div class="kaw-overview"><b>Таблица · текущая и 4 прошлые недели</b><span>'+esc(weekDate.formatRange(dayStart(periods[4].from),dayStart(to)))+'</span></div>';
     const control='<div class="kaw-profit-control">'+button('profit-full','1',profitTableFull?'Свернуть экран':'На весь экран','')
-      +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>';
-    const settings=autoSettingsHtml(at);
+      +'<input class="kaw-search" type="search" data-ka-profit-search aria-label="Поиск в таблице Kaspi" placeholder="Найти товар" value="'+esc(profitTableSearch)+'"></div>'+(profitCampaign?'<div class="kaw-controls">'+button('profit-campaign-clear','1',profitCampaignName+' ×','')+'</div>':'');
+    const settings=autoSettingsHtml(at)+testHistoryHtml(at);
     if(!snapshot&&pending)return heading+control+settings+'<div class="kaw-note">Загружаю таблицу…</div>';
     const needle=profitTableSearch.trim().toLocaleLowerCase('ru');
     const priceTests=new Map(Object.entries(state.settings.kaspiPriceTests||{}).flatMap(([id,test])=>{
       const status=prod(id)&&tablePriceTest(test,at);
       return status?[[id,status]]:[];
     }));
-    const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys()])];
+    const members=profitCampaign?new Set(reportFor(iso(at-days*DAY),iso(at-DAY)).rows
+      .filter(c=>c.latest&&c.key===profitCampaign).flatMap(c=>[...c.products.values()].filter(row=>row.productId).map(row=>String(row.productId)))):null;
+    const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys(),...(members||[])])]
+      .filter(id=>!members||members.has(id));
     const itemName=id=>prod(id)?.name||weeks.find(w=>w.has(id))?.get(id)?.name||id;
     const latestWeekly=Object.values(state.settings.kaspiWeeklyReports||{}).filter(x=>x?.week>0&&x.from>=periods[4].from&&x.to<=to)
       .sort((a,b)=>b.week-a.week)[0];
@@ -1608,8 +1653,23 @@
         }).sort((a,b)=>compareProducts(a,b,campaign));
         if (needle && !visible.length) return '';
         const open = !!needle || expanded.has(campaign.key);
-        const body = () => (campaign.manual?'<div class="kaw-panel kaw-note">Старый импорт</div>':'')
-          + (visible.length?visible.map(x=>renderRow(x,campaign)).join(''):'<div class="kaw-panel kaw-note">Нет разбивки по товарам за период.</div>');
+        const body = () => {
+          const legacy=campaign.manual?'<div class="kaw-panel kaw-note">Старый импорт</div>':'';
+          if(!visible.length)return legacy+'<div class="kaw-panel kaw-note">Нет разбивки по товарам за период.</div>';
+          if(history)return legacy+visible.map(x=>renderRow(x,campaign)).join('');
+          const selected=campaignProductSelection.get(campaign.key);
+          const item=visible.find(x=>campaignSelectionKey(x.row)===selected);
+          const options=visible.map(({row})=>{
+            const key=campaignSelectionKey(row);
+            const label=(row.productId?'':'Нужна привязка · ')+(row.productId?row.name:row.sourceName||row.sku||row.name);
+            return '<option value="'+esc(key)+'"'+(key===selected?' selected':'')+'>'+esc(label)+'</option>';
+          }).join('');
+          return legacy+'<div class="kaw-controls">'
+            +(campaign.manual?'':'<button type="button" data-ka-profit-campaign="'+esc(campaign.key)+'" data-ka-campaign-name="'+esc(campaign.name)+'">В таблицу</button>')
+            +'<select class="kaw-choice" data-ka-campaign-product="'+esc(campaign.key)+'" aria-label="Товар кампании">'
+            +'<option value="">Настроить товар</option>'+options+'</select></div>'
+            +(item?renderRow(item,campaign):'');
+        };
         detailBodies.set(campaign.key,body);
         return '<details class="kaw-campaign" data-ka-campaign="'+esc(campaign.key)+'"'+(open?' open':'')
           + '><summary class="kaw-row kaw-campaign-summary" title="'+esc(campaign.name)+'"><span class="kaw-name"><b>'+esc(campaign.name)+'</b>'
@@ -1656,6 +1716,8 @@
       const adsPanel=document.getElementById('adsKaspiPanel');
       if(adsPanel&&typeof ResizeObserver==='function')new ResizeObserver(fitKaspiTable).observe(adsPanel);
       panel.addEventListener('toggle', event => {
+        if(event.target.dataset?.kaTestHistory!==undefined&&panel.contains(event.target)){testHistoryOpen=event.target.open;return;}
+        if(event.target.dataset?.kaTestPast!==undefined&&panel.contains(event.target)){testHistoryPastOpen=event.target.open;return;}
         if(event.target.dataset?.kaAutoSettings!==undefined&&panel.contains(event.target)){
           const changed=autoSettingsOpen!==event.target.open;
           autoSettingsOpen=event.target.open;
@@ -1706,6 +1768,13 @@
       panel.addEventListener('change', event => {
         const kind=event.target.dataset?.kaChoice, value=event.target.value;
         let refresh=false;
+        const campaign=event.target.dataset?.kaCampaignProduct;
+        if(mode==='campaigns'&&!history&&campaign){
+          if(value)campaignProductSelection.set(campaign,value);
+          else campaignProductSelection.delete(campaign);
+          draw(false);
+          return;
+        }
         if (kind==='view' && Object.hasOwn(views,value)) refresh=selectView(value);
         else if (kind==='days' && ['7','14','30'].includes(value)) {days=Number(value); refresh=true;}
         else return;
@@ -1716,6 +1785,12 @@
         const b = event.target.closest('button');
         if (!b) return;
         const k = b.dataset;
+        if(k.kaProfitCampaign){
+          const campaign=k.kaProfitCampaign,name=k.kaCampaignName||'Кампания';
+          selectView('profit');profitCampaign=campaign;profitCampaignName=name;
+          profitTableSearch='';draw(true);return;
+        }
+        if(k.kaProfitCampaignClear){profitCampaign='';profitCampaignName='';draw(false);return;}
         if(k.kaProfitFull){profitTableFull=!profitTableFull;draw(false);return;}
         if(k.kaAutoKey){void toggleAutoCampaign(k.kaAutoKey,b);return;}
 

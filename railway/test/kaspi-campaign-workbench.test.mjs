@@ -16,6 +16,8 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, st
   const panel = Object.assign(viewNode||{},{innerHTML:'',closest:()=>hidden ? {} : null,contains:node=>!!node,querySelectorAll:()=>[],
     addEventListener(type,handler){handlers[type]=handler},
     input(target){handlers.input({target})},
+    pick(campaign,sku){handlers.change({target:{dataset:{kaCampaignProduct:campaign},value:'sku:'+sku}})},
+    inspect(campaign='42:19',sku='A'){this.pick(campaign,sku);return this.expand({kaCampaign:campaign})},
     change(kaChoice,value){handlers.change({target:{dataset:{kaChoice},value}})},
     querySelector(){return this.content ||= {innerHTML:''}},
     click(dataset){handlers.click({preventDefault(){},target:{closest:()=>({dataset})}})},
@@ -56,7 +58,7 @@ test('live campaign metrics fill orders and bid by SKU and the selected dates wh
     },
   });
   await new Promise(resolve=>setImmediate(resolve));
-  const html=panel.expand({kaCampaign:'42:19'});
+  const html=panel.inspect();
   assert.match(html,/<small>Заказы<\/small><b>0<\/b>/);
   assert.match(html,/<small>Ставка ✎<\/small><b>15<\/b>/);
   assert.match(html,/<small>Клики<\/small><b>3<\/b>/);
@@ -73,11 +75,11 @@ test('live order statistics refresh a recommendation without changing the bid', 
     },
   });
   const campaign={kaCampaign:'42:19'};
-  assert.match(panel.expand(campaign),/class="kaw-name"><b>Брелок/);
+  assert.match(panel.inspect(),/class="kaw-name"><b>Брелок/);
   supplyStats({accountId:'42',campaignId:'19',from:'2026-10-19',to:'2026-11-17',
     products:[{sku:'A',orders:0,clicks:30,bid:15}]});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.match(panel.expand(campaign),/class="kaw-name kaw-review"><b>Брелок/);
+  assert.match(panel.inspect(),/class="kaw-name kaw-review"><b>Брелок/);
   const details=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
   assert.match(details,/Снизить ставку/);
   assert.match(details,/Ставка <b>15 ₸/);
@@ -98,14 +100,15 @@ test('review and unlinked names have different styling, and a price edit opens a
     FormData:class {constructor(form){this.values=form.values}get(key){return this.values[key]}},
   });
   await new Promise(resolve=>setImmediate(resolve));
-  const html=panel.expand({kaCampaign:'42:19'});
+  const html=panel.inspect();
   assert.match(html,/class="kaw-name kaw-review"><b>Брелок/);
   assert.doesNotMatch(html,/Проверить карточку/);
-  assert.match(html,/class="kaw-name kaw-unlinked"><small>Нужна привязка<\/small><b>Long external marketplace title<\/b>/);
+  assert.match(panel.inspect('42:19','unmatched'),/class="kaw-name kaw-unlinked"><small>Нужна привязка<\/small><b>Long external marketplace title<\/b>/);
   const unlinked=panel.expand({kaProduct:JSON.stringify(['42:19','unmatched','','Нет привязки · unmatched'])});
   assert.match(unlinked,/Long external marketplace title/);
   assert.doesNotMatch(unlinked,/data-ka-price=/);
   const key=JSON.stringify(['42:19','A','p',item.name]);
+  panel.inspect();
   panel.click({kaPrice:key});
   assert.match(panel.innerHTML,/name="price".*value="1200"/);
   const status={textContent:''};
@@ -139,7 +142,7 @@ test('column buttons sort cached metrics both ways with unknown profit after sig
     }},
   });
   await new Promise(resolve=>setImmediate(resolve));
-  const names=()=>[...panel.expand({kaCampaign:'42:19'}).matchAll(/class="kaw-name"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
+  const names=()=>[...panel.expand({kaCampaign:'42:19'}).matchAll(/<option value="sku:[^"]+"(?: selected)?>([^<]*)<\/option>/g)].map(match=>match[1]);
   assert.deepEqual(names(),['Alpha','Beta','Gamma','Delta']);
   for (const key of ['spend','clicks','orders','bid','profit']) assert.match(panel.innerHTML,new RegExp('data-ka-sort="'+key+'"'));
   panel.click({kaSort:'clicks'});
@@ -154,7 +157,7 @@ test('column buttons sort cached metrics both ways with unknown profit after sig
   assert.deepEqual(names(),['Alpha','Delta','Beta','Gamma']);
   panel.click({kaSort:'profit'});
   assert.deepEqual(names(),['Beta','Delta','Alpha','Gamma']);
-  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прогноз ≈<\/small><b>—<\/b>/);
+  assert.match(panel.inspect('42:19','C'),/<small>Прогноз ≈<\/small><b>—<\/b>/);
   assert.equal(financeReads,1);
 });
 
@@ -177,7 +180,7 @@ test('past campaigns and Kaspi products without ads are reachable without prepar
   ]);
   assert.match(panel.innerHTML,/data-ka-campaign="42:19"/);
   assert.doesNotMatch(panel.innerHTML,/data-ka-campaign="42:18"|data-ka-product=/);
-  const closedProduct = panel.expand({kaCampaign:'42:19'});
+  const closedProduct = panel.inspect();
   assert.match(closedProduct, /data-ka-product=/);
   assert.match(closedProduct, /<small>Расход<\/small><b>40<\/b>/);
   assert.match(closedProduct, /<small>Клики<\/small><b>2<\/b>/);
@@ -238,8 +241,8 @@ test('total profit uses the selected report period without advertising order IDs
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls.length,1);
   assert.equal(calls[0].from,'2026-10-19');assert.equal(calls[0].to,'2026-11-17');
-  assert.match(panel.expand({kaCampaign:'42:19'}),/<small>Прогноз ≈<\/small><b>450<\/b>/);
-  assert.match(panel.expand({kaCampaign:'42:20'}),/<small>Прогноз ≈<\/small><b>450<\/b>/);
+  assert.match(panel.inspect(),/<small>Прогноз ≈<\/small><b>450<\/b>/);
+  assert.match(panel.inspect('42:20'),/<small>Прогноз ≈<\/small><b>450<\/b>/);
   assert.match(panel.innerHTML,/Прогноз по заказам ≈ 450/);
   assert.doesNotMatch(panel.innerHTML,/Прогноз по заказам ≈ 900|номера рекламных заказов/);
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
@@ -259,7 +262,7 @@ test('incomplete order history stays unknown and unallocated operations mark pro
     const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40,orders:0}])],{},[],{},
       {window:{kaspiAdOrderModel:async()=>snapshot}});
     await new Promise(resolve=>setImmediate(resolve));
-    const html=panel.expand({kaCampaign:'42:19'});
+    const html=panel.inspect();
     if(snapshot.incomplete){assert.match(html,/<small>Прогноз ≈<\/small><b>-40\*<\/b>/);assert.match(panel.innerHTML,/Прогноз предварительный/)}
     else assert.match(html,/<small>Прогноз ≈<\/small><b>—<\/b>/);
   }
@@ -272,7 +275,7 @@ test('starting a test records before and after but never changes the product pri
     window:{kaspiAdvertisingPrices:{load:async()=>({rows:[]}),save:async()=>{priceWrites++;}}},
     FormData:class{constructor(form){this.values=form.values}get(key){return this.values[key]}},
   });
-  panel.expand({kaCampaign:'42:19'});
+  panel.inspect();
   panel.click({kaOpenTest:'p'});
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
   assert.match(body,/Кнопка «Начать» не меняет цену/);
@@ -301,7 +304,7 @@ test('confirmed code evidence refreshes previously unlinked campaign rows withou
   save:()=>{saved++},
  });
  await new Promise(resolve=>setImmediate(resolve));
- const html=panel.expand({kaCampaign:'42:19'});
+ const html=panel.inspect('42:19','186427214');
  assert.match(html,/class="kaw-name"><b>Брелок/);assert.doesNotMatch(html,/Нет привязки/);
  const body=panel.expand({kaProduct:JSON.stringify(['42:19','186427214','p',product.name])});
  assert.match(body,/Код рекламы Kaspi · 186427214/);assert.match(body,/Артикул продавца · 897281226/);
@@ -320,7 +323,7 @@ test('an unlinked Kaspi ad can be assigned and removed from the campaign without
     },
   });
   const campaign={kaCampaign:'42:19'};
-  assert.match(panel.expand(campaign),/Нужна привязка<\/small><b>Цветочные кошки ЦКЧ<\/b>/);
+  assert.match(panel.inspect('42:19','186427214'),/Нужна привязка<\/small><b>Цветочные кошки ЦКЧ<\/b>/);
   const details=panel.expand({kaProduct:JSON.stringify(['42:19','186427214','','Нет привязки · 186427214'])});
   assert.match(details,/name="product"/);
   assert.match(details,/data-ka-link-search/);
@@ -346,7 +349,7 @@ test('campaign search matches article, and the inline picker filters warehouse n
     {date:'2026-11-17',sku:'186427214',name:'Кошки',amount:20,orders:0},
   ])]);
   panel.input({value:'186427214',matches:selector=>selector==='.kaw-search'});
-  assert.match(panel.content.innerHTML,/Нужна привязка<\/small><b>Кошки<\/b>/);
+  assert.match(panel.content.innerHTML,/>Нужна привязка · Кошки<\/option>/);
   assert.doesNotMatch(panel.content.innerHTML,/<b>Брелок<\/b>/);
   const results={},confirm={},form={elements:{product:{value:'p'}},
     querySelector:selector=>selector==='[data-ka-link-results]'?results:confirm};
@@ -366,7 +369,7 @@ test('expensive zero-order ads recommend a bid change before a price cut and sho
     ]})},
   });
   await new Promise(resolve=>setImmediate(resolve));
-  const rows=panel.expand({kaCampaign:'42:19'});
+  const rows=panel.inspect();
   assert.match(rows,/class="kaw-name kaw-review"><b>Брелок<\/b><\/span>/);
   assert.doesNotMatch(rows,/Снизить ставку|kaw-progress/);
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
@@ -385,7 +388,7 @@ test('positive submitted orders can show provisional profit while missing costs 
       ]})},
     });
     await new Promise(resolve=>setImmediate(resolve));
-    const rows=panel.expand({kaCampaign:'42:19'});
+    const rows=panel.inspect();
     const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
     if(unknownCost){
       assert.match(rows,/<small>Прогноз ≈<\/small><b>—<\/b>/);
@@ -405,7 +408,7 @@ test('a negative product without ad spend keeps its name visible and explains th
     window:{kaspiAdOrderModel:async()=>({returns:[],products:[{productId:'p',qty:1,profit:-20}]})},
   });
   await new Promise(resolve=>setImmediate(resolve));
-  const rows=panel.expand({kaCampaign:'42:19'});
+  const rows=panel.inspect();
   assert.match(rows,/class="kaw-name"><b>Брелок<\/b><\/span>/);
   assert.doesNotMatch(rows,/Мало данных|kaw-progress/);
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
@@ -494,7 +497,7 @@ test('bid history excludes a confirmed switch day and calculates daily views and
   }],date)),{},[],{
     confirmedDays:days,bidChanges:[{accountId:'42',campaignId:'19',sku:'A',bid:30,at:at-day}],
   });
-  panel.expand({kaCampaign:'42:19'});
+  panel.inspect();
   const body=panel.expand({kaProduct:JSON.stringify(['42:19','A','p',product.name])});
   assert.match(body,/24 ₸<\/b> · дней 1 · показы\/день 180 · клики\/день 5 · расход 45 ₸ · клик 9 ₸/);
   assert.match(body,/Дней вне сравнения[^:]*: 1/);
@@ -694,7 +697,7 @@ test('Kaspi flags zero free stock beside the product name and keeps positive and
  const lines=[{date:'2026-11-17',sku:'A',amount:12},{date:'2026-11-17',sku:'unmatched',amount:13}];
  for(const stock of [0,4]){
    const panel=mount([batch(1,1,lines)],{},[],{},{productAvailableStock:()=>stock});
-   const body=panel.expand({kaCampaign:'42:1'});
+   const body=panel.inspect('42:1');
    assert.equal((body.match(/>Нет в наличии</g)||[]).length,stock===0?1:0);
  }
 });
@@ -888,4 +891,46 @@ test('a week without a rate observation labels only the last known earlier value
  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}])],{},[],{accountId:'42',bidObservations:entries},{},null);
  await new Promise(setImmediate);
  assert.match(panel.innerHTML,/<small>Ставка<\/small><span[^>]+>33 ₸[^<]+<small[^>]+>Последняя известная/);
+});
+
+
+test('active campaigns open the existing weekly table and edit only one chosen item',async()=>{
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}]),
+  batch(20,1,[{date:'2026-11-17',sku:'B',amount:20}])],{},[],{},{
+  kaspiAdsMatchProduct:row=>row.sku==='A'?product:other,
+ });
+ const campaign=panel.expand({kaCampaign:'42:19'});
+ assert.match(campaign,/В таблицу/);
+ assert.match(campaign,/Настроить товар/);
+ assert.doesNotMatch(campaign,/data-ka-product=/);
+ assert.match(panel.inspect(),/data-ka-price=/);
+ panel.click({kaProfitCampaign:'42:19',kaCampaignName:'Брелоки'});
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/Брелоки ×/);
+ assert.match(panel.innerHTML,/data-ka-profit-item="p"/);
+ assert.doesNotMatch(panel.innerHTML,/data-ka-profit-item="q"|data-ka-product=/);
+ panel.click({kaProfitCampaignClear:'1'});
+ assert.match(panel.innerHTML,/data-ka-profit-item="q"/);
+});
+
+
+test('test history uses Almaty dates, merges duplicate runs and omits unstarted bids',()=>{
+ const price={productId:'p',accountId:'42',before:490,after:398,automatic:true,mandatory:true,startedAt:at-14*3600000};
+ const old={productId:'q',accountId:'42',before:690,after:759,automatic:true,priceTestKind:'random',startedAt:at-16*3600000};
+ const panel=mount([],{},[],{accountId:'42'},{
+  state:{products:[product,other],kaspiAdExpenses:[],settings:{
+   kaspiPriceTests:{p:price},kaspiWeeklyReports:{x:{priceTests:[price,old]}},
+   kaspiCapBidTests:{p:[{productId:'p',startedAt:0,before:3,after:30}]},
+   kaspiDailyPriceRun:{random:{day:'2026-11-18',done:true,productId:null}},
+  }},
+ },null);
+ const history=panel.innerHTML.split('data-ka-test-history')[1].split('data-ka-profit-rows')[0];
+ assert.match(history,/История тестов · сегодня 1/);
+ assert.equal((history.match(/490 ₸ → 398 ₸/g)||[]).length,1);
+ assert.match(history,/01:00 · Обязательный/);
+ assert.match(history,/Цена в прайсе «Склада»/);
+ assert.match(history,/Предыдущие дни · 1/);
+ assert.match(history,/690 ₸ → 759 ₸/);
+ assert.match(history,/Случайный тест: подходящих товаров нет/);
+ assert.doesNotMatch(history,/Ставка применена/);
 });
