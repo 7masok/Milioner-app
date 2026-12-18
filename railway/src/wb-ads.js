@@ -946,11 +946,21 @@ async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false){
  const snap=await storedSnapshot(m),row=snap?.campaigns?.find(r=>Number(r.id)===id),rule=(await rules(m)).get(id)||{};
  if(expectedNmId&&(!Array.isArray(row?.nmIds)||row.nmIds.length!==1||String(row.nmIds[0])!==String(expectedNmId)))return 'Состав кампании изменился. Остановите тест и проверьте артикул.';
  if(rule.manualPaused)return 'Ручная пауза: возобновите кампанию вручную и снова поставьте на паузу в WB перед тестом.';
- if(rule.stockPaused)return 'Автозапуск заблокирован защитой остатков.';
+ if(rule.stockPaused&&!autoPrepare)return 'Автозапуск заблокирован защитой остатков.';
  const capped=rule.enabled&&Number(rule.dailyLimit)>0;
  if(autoPrepare&&!capped){if(!(snap?.listAt||snap?.updatedAt)||Date.now()-Number(snap.listAt||snap.updatedAt)>70*60*1000)return 'Ожидаем актуального состава кампании WB.';}
- else if(!snap?.updatedAt||Date.now()-Number(snap.updatedAt)>20*60*1000||snap.lastError||snap.listDelay?.message||snap.statsDelay?.message||snap.day!==localDate()||((row?.statsStale||(snap?.listAt && Date.now()-Number(row?.statsUpdatedAt||0)>20*60*1000))&&Number(row?.status)!==4))return 'Для запуска нужны свежие полные данные рекламы за сегодня.';
+ else {
+  // WB fullstats can only refresh once an hour. A fresh per-campaign
+  // observation is authoritative even if an unrelated endpoint is cooling down.
+  const observed=Number(row?.statsUpdatedAt||0);
+  const maxAge=autoPrepare&&observed?70*60000:20*60000;
+  const fresh=observed&&Date.now()-observed<=maxAge&&localDate(observed)===localDate()&&!row.statsStale;
+  const fallback=!observed&&((!snap?.listAt&&!row?.statsStale)||Number(row?.status)===4)&&
+   !snap?.lastError&&!snap?.listDelay?.message&&!snap?.statsDelay?.message&&snap?.updatedAt&&Date.now()-snap.updatedAt<=20*60000;
+  if(snap?.day!==localDate()||!(fresh||fallback))return 'Для проверки лимита нужны свежие данные расхода WB за сегодня. Повтор автоматически.';
+ }
  const stock=(await inventoryFor(m,row?[row]:[])).get(id),reason=stockBlock(stock,rule);if(reason)return reason;
+ if(rule.stockPaused&&(!stock?.known||!(stock.available>0)||stock.allRisky))return 'Автозапуск заблокирован защитой остатков.';
  if(!autoPrepare&&(!rule.enabled||Number(rule.dailyLimit)<=0))return 'Задайте каждой кампании дневной лимит и включите остановку по лимиту.';
  if(rule.scheduleEnabled)return 'Отключите отдельный ежедневный запуск кампании: расписанием управляет тест.';
  if(rule.autoPausedDay===localDate()&&rule.autoPaused)return 'Дневной лимит уже достигнут.';

@@ -137,3 +137,28 @@ test('freshness separates a fresh campaign list from a real WB statistics block'
  assert.match(html,/Клики, заказы и расходы: WB ограничил запросы/);
  assert.doesNotMatch(html,/Список кампаний: WB ограничил/);
 });
+
+test('unconfirmed calendar day 12 returns to first slot until a WB confirmation, then rotates after 24 hours',async()=>{
+ const {advanceConfirmed}=await import('../src/wb-ad-experiments.js');
+ const f=ioFixture();let now=plan.startAt+11*DAY;
+ f.setGate('Нужны свежие данные');
+ let r=await advanceConfirmed(plan,{day:12,state:'blocked',campaignId:3},f.io,now);
+ assert.equal(r.day,1);assert.equal(r.nextAt,0);assert.equal(r.state,'blocked');
+ now+=2*DAY;f.setGate('');
+ r=await advanceConfirmed(plan,r,f.io,now);
+ assert.equal(r.day,1);assert.equal(r.nextAt,now+DAY);
+ r=await advanceConfirmed(plan,r,f.io,now+DAY-1);
+ assert.equal(r.nextAt,now+DAY);
+ r=await advanceConfirmed(plan,r,f.io,now+DAY);
+ assert.equal(r.day,2);assert.deepEqual(f.calls,[[1,'start'],[1,'pause'],[2,'start']]);
+});
+test('hourly campaign report under cap is valid at 43 min but cannot bypass budget or stale data',async()=>{
+ const source=fs.readFileSync(new URL('../src/wb-ads.js',import.meta.url),'utf8');
+ const row={id:1,status:11,nmIds:[777],todaySpend:5,statsUpdatedAt:Date.now()-43*60000};
+ const snap={updatedAt:row.statsUpdatedAt,day:'today',campaigns:[row]};
+ const ctx={storedSnapshot:async()=>snap,rules:async()=>new Map([[1,{enabled:true,dailyLimit:100}]]),inventoryFor:async()=>new Map([[1,{}]]),stockBlock:()=>'',localDate:()=> 'today'};
+ vm.runInNewContext(source.slice(source.indexOf('async function experimentStartBlock('),source.indexOf('\nconst wbCampaignGroups=')),ctx);
+ const gate=()=>ctx.experimentStartBlock('WB2',1,'777',true);
+ assert.equal(await gate(),'');row.maxTodaySpend=100;assert.match(await gate(),/лимит уже/);
+ row.maxTodaySpend=5;row.statsUpdatedAt=Date.now()-71*60000;assert.match(await gate(),/свежие/);
+});

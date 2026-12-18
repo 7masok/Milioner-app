@@ -31,7 +31,9 @@ export async function advanceExperiment(plan,previous,io,now,stopping=false){
   // Manual pause, stock, budget and stale statistics gate every automatic start.
   const reason=slot.campaignId&&!stopping?await io.gate(slot.campaignId):'';
   const wanted=!reason&&!stopping?slot.campaignId:null;
-  for(const id of ids)if(id!==wanted&&live.get(id)===9){if(protocol&&out.pendingPauses[id]&&statusAt<=out.pendingPauses[id])return pending('pausing',reason);await io.action(id,'pause');if(protocol)out.pendingPauses[id]=Math.max(now,statusAt)+1;}
+  for(const id of ids)if(id!==wanted&&live.get(id)===9){if(protocol&&out.pendingPauses[id]&&statusAt<=out.pendingPauses[id])return pending('pausing',reason);await io.action(id,'pause');
+   if(id===slot.campaignId&&reason.includes('свежие')&&!stopping)out.dataPauseDay=slot.day;
+   if(protocol)out.pendingPauses[id]=Math.max(now,statusAt)+1;}
   if(protocol&&Object.values(out.pendingPauses).some(at=>statusAt<=at))return pending('pausing',reason);
   out.pendingPauses={};
   live=await read();
@@ -42,15 +44,43 @@ export async function advanceExperiment(plan,previous,io,now,stopping=false){
   if(protocol&&previous.pendingStartAt&&statusAt<=previous.pendingStartAt)return pending('starting');
   if(protocol&&live.get(wanted)!==9&&statusAt<plan.startAt+(slot.day-1)*DAY)return pending('checking');
   // An unexpected pause in WB is an opt-out, never an instruction to restart it.
-  if(previous.startedCampaignId===wanted&&previous.startedDay===slot.day&&live.get(wanted)!==9)return {...out,state:'blocked',error:previous.pendingStartAt?'WB не подтвердил запуск кампании. Проверьте бюджет или ручную паузу в WB.':'Кампания поставлена на паузу вне теста. Повторного запуска сегодня не будет.'};
+  if(previous.startedCampaignId===wanted&&previous.startedDay===slot.day&&previous.dataPauseDay!==slot.day&&live.get(wanted)!==9)return {...out,state:'blocked',error:previous.pendingStartAt?'WB не подтвердил запуск кампании. Проверьте бюджет или ручную паузу в WB.':'Кампания поставлена на паузу вне теста. Повторного запуска сегодня не будет.'};
   if(![4,9,11].includes(live.get(wanted)))return {...out,state:'blocked',error:'Кампания завершена или недоступна для запуска.'};
-  if(live.get(wanted)!==9){const gate=await io.gate(wanted);if(gate)return {...out,state:'blocked',error:gate};await io.action(wanted,'start');if(protocol){out.startedCampaignId=wanted;out.startedDay=slot.day;out.pendingStartAt=Math.max(now,statusAt)+1;return pending('starting');}}
+  if(live.get(wanted)!==9){const gate=await io.gate(wanted);if(gate)return {...out,state:'blocked',error:gate};await io.action(wanted,'start');out.dataPauseDay=0;if(protocol){out.startedCampaignId=wanted;out.startedDay=slot.day;out.pendingStartAt=Math.max(now,statusAt)+1;return pending('starting');}}
   // Persist ownership before read-back so an ambiguous response cannot cause repeated starts.
   out.startedCampaignId=wanted;out.startedDay=slot.day;
   live=await read();
   if(live.get(wanted)!==9)throw fail('WB ещё не подтвердил запуск кампании. Проверьте статус и бюджет.');
-  return {...out,state:'running',pendingStartAt:0,confirmedAt:now};
+  return {...out,state:'running',dataPauseDay:0,pendingStartAt:0,confirmedAt:now};
  }catch(e){return {...out,state:'error',error:String(e.message||e).slice(0,500),retryAt:Math.max(now+60000,Number(e.retryAt)||0)};}
+}
+// Count a slot only once WB confirms it. Never race through missed slots
+// after downtime. Keep the original plan and the old event history intact.
+export async function advanceConfirmed(plan,previous,io,now,stopping){
+ if(stopping||now<plan.startAt)return advanceExperiment(plan,previous,io,now,stopping);
+ const history=previous.history||[];
+ const legacy=history.filter(e=>e.state==='running');
+ const last=legacy.at(-1);
+ let day=previous.rotationDay;
+ let since=previous.rotationSince||0;
+ if(!day){
+  // Migrate active plans without inventing runs for blocked calendar days.
+  const confirmed=previous.confirmedAt||last||previous.state==='running';
+  day=confirmed||previous.startedCampaignId?Math.max(1,previous.day||1):1;
+  if(previous.state==='running'||last?.day===day||(!last&&previous.confirmedAt&&previous.startedDay===day)){
+   since=last?.day===day?last.at:(previous.confirmedAt||previous.checkedAt||now);
+  }
+ }
+ if(since&&now>=since+DAY){day++;since=0;}
+ const base=since||(previous.rotationDay===day&&previous.slotRequestedAt)||now;
+ const virtual={...plan,startAt:base-(day-1)*DAY};
+ // Pin an unconfirmed slot even if its first retry takes more than a day.
+ if(!since)virtual.startAt=Math.max(base,now-DAY+1)-(day-1)*DAY;
+ const result=await advanceExperiment(virtual,previous,io,now,false);
+ if(result===previous)return previous;
+ if(!since&&result.state==='running')since=now;
+ return {...result,rotationDay:day,rotationSince:since,slotRequestedAt:base,
+  nextAt:since?since+DAY:0};
 }
 export function createAdExperiments({db,snapshot,clock=Date.now,io}){
  const view=r=>r?{version:r.version,plan:r.plan,runtime:r.runtime,enabled:r.enabled,stopping:r.stopping,updatedAt:Number(r.updated_at)}:null;
@@ -94,8 +124,11 @@ export function createAdExperiments({db,snapshot,clock=Date.now,io}){
    // Same lock order as plan edits/deletion. Skip a group already processed by another worker.
    if(!(await c.query('SELECT id FROM wb_ad_groups WHERE market=$1 AND id=$2 FOR UPDATE SKIP LOCKED',[m,row.group_id])).rows.length)return;
    const r=(await c.query('SELECT * FROM wb_ad_experiments WHERE market=$1 AND group_id=$2 FOR UPDATE',[m,row.group_id])).rows[0];if(!r||(!r.enabled&&!r.stopping))return;
-   const runtime=await advanceExperiment(r.plan,r.runtime,io.forMarket(m,r.plan),clock(),r.stopping);
+   const runtime=await advanceConfirmed(r.plan,r.runtime,io.forMarket(m,r.plan),clock(),r.stopping);
    const history=Array.isArray(r.runtime.history)?r.runtime.history:[];if(runtime.state!==r.runtime.state||runtime.campaignId!==r.runtime.campaignId||runtime.error!==r.runtime.error)history.push({at:clock(),state:runtime.state,day:runtime.day,campaignId:runtime.campaignId,error:runtime.error||''});runtime.history=history.slice(-200);
+   if(runtime.state!==r.runtime.state||runtime.day!==r.runtime.day||runtime.error!==r.runtime.error||!r.runtime.rotationDay&&runtime.rotationDay){
+    console.info('WB rotation',m,JSON.stringify({day:runtime.day,state:runtime.state,priorDay:r.runtime.day,confirmedDays:[...new Set(history.filter(e=>e.state==='running').map(e=>e.day))],reason:runtime.state==='blocked'?String(runtime.error).slice(0,130):undefined}));
+   }
    const finished=['finished','stopped'].includes(runtime.state);
    if(finished&&io.finish)await io.finish(m,r.plan.campaignIds);
    await c.query('UPDATE wb_ad_experiments SET runtime=$3,enabled=$4,stopping=$5,updated_at=$6 WHERE market=$1 AND group_id=$2',[m,r.group_id,JSON.stringify(runtime),finished?false:r.enabled,finished?false:r.stopping,clock()]);
