@@ -2,6 +2,25 @@
 'use strict';
 const style = document.createElement('style');
 style.textContent = `
+.wb-sections{display:flex;background:#e6ebee;padding:4px;border-radius:15px;margin:12px 0;gap:4px}
+.wb-sections button{flex:1;border:none;background:transparent;color:#50606a;font-family:inherit;font-size:14px;font-weight:600;border-radius:12px;min-height:42px}
+.wb-sections button[aria-pressed=true]{color:#07664b;background:white;box-shadow:0 1px 4px #1232}
+.wb-sections b{margin-left:4px;background:#1049380d;padding:2px 7px;border-radius:10px;font-size:12px}
+#adsWbPanel .ad-toolbar input{border:1px solid #dce3e4!important;border-radius:12px;background:white!important;color:#182521!important;box-shadow:none!important;padding:10px;min-height:44px}
+#adsWbPanel .ad-toolbar input:focus{outline:2px solid #138459}
+#adsWbPanel .ad-toolbar input::placeholder{color:#67727c!important}
+#adsWbPanel .ad-summary-details{margin:4px 0}
+#adsWbPanel .ad-filters{scrollbar-width:none}
+#adsWbPanel .ad-filters::-webkit-scrollbar{display:none}
+#adsWbPanel.wb-testing :is(.ad-toolbar,#adsFilters,.wb-ad-bulk-actions){display:none!important}
+#adsWbPanel.wb-testing .wb-ad-group{border-radius:18px;overflow:hidden;margin:12px 0;background:white}
+#adsGroups .wb-test-note{padding:12px;margin:12px!important;border-radius:12px;background:#eff8f4;color:#205844;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#adsGroups .wb-test-note.warn{background:#fff6e6;color:#874809}
+.wb-test-note progress{display:block;margin-top:10px;width:100%;height:7px;accent-color:#09865d}
+.wb-testing .wb-ad-group>.ad-actions{margin:10px 12px}
+.wb-testing .wb-ad-group>.ad-actions button{width:100%;color:#07664b;background:#eef8f4;border:none;min-height:42px}
+.wb-past{display:block;text-align:left;width:100%;padding:14px;background:white;border:1px solid var(--line);border-radius:14px;margin:8px 0;font:inherit;color:inherit}
+
 .wb-ad-bulk-options{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));margin-block:8px}
 .wb-ad-bulk-list{max-height:40dvh;overflow:auto;margin-block:6px}
 .wb-ad-bulk-list label{display:flex;align-items:center;gap:9px;padding:6px 4px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
@@ -12,7 +31,7 @@ style.textContent = `
 document.head.append(style);
 
 window.openWbAdsBulkSettings=function(){
- const selected=adsMarket, campaigns=adsDashboardData?.campaigns||[];
+ const selected=adsMarket, campaigns=splitAds(adsDashboardData||{}).regular;
  if(selected==='Kaspi'||!campaigns.length)return;
  const name=selected==='WB'?'WB1':selected;
  const choices=campaigns.map(row=>{
@@ -89,9 +108,98 @@ function openCampaignName(row) {
   finally{delete form.dataset.saving;button.disabled=false;}
  };
 }
+let testMarket='';
+function splitAds(data){
+ const active=[],ordinary=[],history=[],ids=new Set();
+ for(const group of data.groups||[]){
+  const test=group.test;
+  if(test?.enabled||test?.stopping){
+   const selected=new Set((test.plan?.campaignIds||[]).map(Number));
+   const participants=group.campaignIds.filter(id=>!selected.size||selected.has(Number(id)));
+   participants.forEach(id=>ids.add(Number(id)));
+   active.push({...group,campaignIds:participants});
+   const rest=group.campaignIds.filter(id=>!ids.has(Number(id)));
+   if(rest.length)ordinary.push({...group,campaignIds:rest,test:null});
+  }else{
+   ordinary.push({...group,test:null});
+   if(test?.plan)history.push(group);
+  }
+ }
+ const campaigns=data.campaigns||[];
+ return {active,ordinary,history,regular:campaigns.filter(c=>!ids.has(Number(c.id))),testing:campaigns.filter(c=>ids.has(Number(c.id)))};
+}
+function drawSections(panel,data,parts,tests){
+ const {active,regular,history}=parts;
+ let nav=panel.querySelector('.wb-sections');
+ if(!nav){
+  nav=document.createElement('div');
+  nav.className='wb-sections';
+  panel.prepend(nav);
+  nav.onclick=e=>{
+   const button=e.target.closest('button');
+   if(!button)return;
+   testMarket=button.value==='tests'?adsMarket:'';
+   adsDashboardFilter='all';
+   adsDashboardQuery='';
+   panel.querySelector('input[type=search]').value='';
+   drawAdsDashboard();
+  };
+ }
+ nav.innerHTML='<button type="button" aria-pressed="'+!tests+'">Кампании <b>'+regular.length+'</b></button><button type="button" value="tests" aria-pressed="'+tests+'">Тесты <b>'+active.length+'</b></button>';
+ panel.classList.toggle('wb-testing',tests);
+ panel.querySelector('.ad-summary-details summary').textContent=tests?'Сводка тестовых кампаний':'Сводка обычных кампаний';
+ const groups=panel.querySelector('#adsGroups'),list=panel.querySelector('#adsList');
+ if(!tests){
+  if(groups.children.length&&list.querySelector('.empty'))list.replaceChildren();
+  if(!groups.children.length&&!list.children.length)list.innerHTML='<div class="empty">'+(regular.length?'По этому фильтру кампаний нет':active.length?'Все кампании участвуют в тестах':'Нет кампаний')+'</div>';
+  return;
+ }
+ list.replaceChildren();
+ groups.querySelectorAll('.ad-card-body > .link-note').forEach(node=>node.remove());
+ groups.querySelectorAll('.wb-ad-group').forEach((card,i)=>{
+  const g=active[i],t=g.test,r=t.runtime||{};
+  const body=card.querySelector('.wb-ad-group-body');
+  const note=body.querySelector(':scope > .link-note');
+  const actions=body.querySelector(':scope > .ad-actions');
+  if(note){
+   note.classList.add('wb-test-note');
+   if(['blocked','error'].includes(r.state))note.classList.add('warn');
+   if(r.day&&t.plan?.days){
+    const bar=document.createElement('progress');
+    bar.max=t.plan.days;bar.value=r.day;note.append(bar);
+   }
+   body.before(note);
+  }
+  if(actions){
+   actions.querySelector('button').textContent='План и результаты';
+   body.before(actions);
+  }
+ });
+ if(!active.length)groups.innerHTML='<div class="empty">Нет активных тестов. В «Кампаниях» откройте группу и нажмите «Тест по дням».</div>';
+ if(history.length){
+  list.innerHTML='<h3>История тестов</h3>';
+  for(const group of history){
+   const button=document.createElement('button');
+   button.type='button';button.className='wb-past';
+   button.innerHTML='<b>'+esc(group.name)+' ›</b>'+wbAdTestStatus(group);
+   button.onclick=()=>openWbAdTest(group.id);
+   list.append(button);
+  }
+ }
+}
 const draw = drawAdsDashboard;
 drawAdsDashboard = function(...args) {
- draw(...args);
+ const data=adsDashboardData,panel=document.getElementById('adsWbPanel');
+ const tests=testMarket===adsMarket,parts=splitAds(data||{});
+ if(panel&&data&&adsMarket!=='Kaspi'){
+  const query=adsDashboardQuery,filter=adsDashboardFilter;
+  try{
+   if(tests){adsDashboardQuery='';adsDashboardFilter='all';}
+   adsDashboardData={...data,groups:tests?parts.active:parts.ordinary,campaigns:tests?parts.testing:parts.regular};
+   draw(...args);
+  }finally{adsDashboardData=data;adsDashboardQuery=query;adsDashboardFilter=filter;}
+  drawSections(panel,data,parts,tests);
+ }else draw(...args);
  const filters=document.getElementById('adsFilters');
  let controls=document.getElementById('wbAdBulkActions');
  if(!controls){
@@ -107,8 +215,8 @@ drawAdsDashboard = function(...args) {
   filters.before(controls);
  }
  const campaigns=adsDashboardData?.campaigns||[];
- controls.hidden=adsMarket==='Kaspi'||!campaigns.length;
- if(controls.hidden)return;
+ controls.hidden=adsMarket==='Kaspi'||tests||!parts.regular.length;
+ if(adsMarket==='Kaspi')return;
  for(const row of campaigns){
   const detail=document.getElementById('adsDetails_'+Number(row.id));
   const actions=detail?.querySelector('.ad-actions');
