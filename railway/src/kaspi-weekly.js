@@ -69,15 +69,27 @@ async function calculate(now, params) {
   });
 }
 
-async function finishTests(settings, connection, now) {
+export function raisedPriceTestDecision(outcome, extended) {
+  if (!Number.isFinite(outcome?.before) || !Number.isFinite(outcome?.after)) return null;
+  const before = Math.round(outcome.before * 100), after = Math.round(outcome.after * 100);
+  // No meaningful percentage at zero/negative baseline; do not keep a worse result.
+  if (before <= 0) return after >= before ? 'keep' : 'rollback';
+  if (after * 100 >= before * 70) return 'keep';
+  if (!extended && after * 100 >= before * 60) return 'extend';
+  return 'rollback';
+}
+
+export async function finishTests(settings, connection, now, {
+  edit = warehouseEdit, feed = kaspiStockFeedStatus, report = calculate, applyPrice = setTestPrice
+} = {}) {
   let feedStatus;
   for (const test of Object.values(settings.kaspiPriceTests || {})) {
     if (!test.automatic || test.retryAt>now || test.stoppedAt || test.decision) continue;
     if(test.exposureTracked&&!test.fetchedAt&&optedIn(settings,test)){
-      feedStatus ||= await kaspiStockFeedStatus();
+      feedStatus ||= await feed();
       if(feedStatus.lastFetchedAt>test.startedAt&&!feedStatus.missingOffers.some(offer=>String(offer.productId)===test.productId)){
         const fetchedAt=feedStatus.lastFetchedAt;
-        await warehouseEdit(latest=>{
+        await edit(latest=>{
           const current=latest.kaspiPriceTests?.[test.productId];
           if(!current||current.startedAt!==test.startedAt||current.decision||current.stoppedAt||!optedIn(latest,current))return false;
           current.fetchedAt=fetchedAt;
@@ -87,26 +99,51 @@ async function finishTests(settings, connection, now) {
       continue;
     }
     // Use only full days after exposure. Keep the baseline before the original warehouse write.
-    const exposureStart=test.fetchedAt?midnight(test.fetchedAt)+DAY:midnight(test.startedAt)+DAY;
+    const initialExposure=test.fetchedAt?midnight(test.fetchedAt)+DAY:midnight(test.startedAt)+DAY;
+    const raised=test.days===14&&test.after>test.before;
+    const exposureStart=raised&&test.extensionStartedAt ? test.extensionStartedAt : initialExposure;
     const end=exposureStart+test.days*DAY;
     if(optedIn(settings,test)&&now<end)continue;
     const from=iso(midnight(test.startedAt)-test.days*DAY), to=iso(end-DAY);
     const days=new Set(connection.confirmedDays);
     const baseline=midnight(test.startedAt)-test.days*DAY;
-    feedStatus ||= await kaspiStockFeedStatus();
+    feedStatus ||= await feed();
     const downloaded=feedStatus.lastFetchedAt>test.startedAt;
     const outcome=optedIn(settings,test)&&downloaded&&connection.accountId===test.accountId
       &&confirmed(days,baseline,baseline+test.days*DAY)&&confirmed(days,exposureStart,end)
-      ?await calculate(now,{from,to,...connection,test:{...test,exposureStartAt:exposureStart,baselineStartAt:baseline}}):null;
+      ?await report(now,{from,to,...connection,test:{...test,exposureStartAt:exposureStart,baselineStartAt:baseline}}):null;
 
-    await warehouseEdit(async (latest,client) => {
+    await edit(async (latest,client) => {
       const current = latest.kaspiPriceTests?.[test.productId];
-      if (!current || current.startedAt !== test.startedAt || current.decision || current.stoppedAt) return false;
+      if (!current || current.startedAt !== test.startedAt || current.extensionStartedAt !== test.extensionStartedAt || current.decision || current.stoppedAt) return false;
       if (!current.campaignId || !optedIn(latest,current)) {
         current.decision={at:now,winner:current.after,applied:false,inconclusive:true,reason:'automation-disabled'};
         const recorded=latest.kaspiWeeklyReports?.[kaspiReportWeek(current.startedAt).week]?.priceTests
           ?.find(entry=>entry.startedAt===current.startedAt&&entry.productId===current.productId);
         if(recorded)recorded.decision=current.decision;
+        return true;
+      }
+      if (raised) {
+        const decision=raisedPriceTestDecision(outcome,Boolean(current.extensionStartedAt));
+        const saved=latest.kaspiWeeklyReports?.[kaspiReportWeek(current.startedAt).week];
+        const entries=[saved?.priceTest,...(saved?.priceTests||[])].filter(entry=>
+          entry?.productId===current.productId&&entry.startedAt===current.startedAt);
+        if (!decision && now<end+7*DAY) {
+          current.retryAt=now+6*3600000;
+          return true;
+        }
+        if (decision==='extend' && await applyPrice(client,test.productId,test.after,test.after)) {
+          current.extensionStartedAt=end;
+          current.retryAt=0;
+          for (const entry of entries) entry.extensionStartedAt=end;
+          return true;
+        }
+        const winner=decision==='rollback'?test.before:test.after;
+        const applied=decision==='rollback'||decision==='keep'
+          ?await applyPrice(client,test.productId,test.after,winner):false;
+        current.decision={at:now,winner,applied,inconclusive:!decision,...outcome,
+          reason:!decision?'incomplete-data':!applied?'price-changed':decision==='rollback'?'profit-rollback':'profit-kept'};
+        for (const entry of entries) entry.decision=current.decision;
         return true;
       }
       if(!outcome&&current.restoredAt&&now<end+7*DAY){
@@ -117,7 +154,7 @@ async function finishTests(settings, connection, now) {
       // Mandatory tests stay at the baseline margin while the all-traffic
       // source is unavailable. No automatic raise or rollback on ad clicks.
       const winner = current.mandatory ? test.after : outcome?.after > outcome?.before ? test.after : test.before;
-      const applied = await setTestPrice(client,test.productId,previous,winner);
+      const applied = await applyPrice(client,test.productId,previous,winner);
       if (outcome || !applied || now >= end + 7 * DAY) {
         current.decision = {at:now, winner, applied, inconclusive:!outcome, ...outcome,
           ...(current.mandatory?{reason:'waiting-all-traffic-conversion'}:{})};

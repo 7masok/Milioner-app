@@ -175,3 +175,85 @@ test('mandatory and random use separate persisted slots in the same Almaty day',
  assert.equal(dailySlotTaken(old,at,'mandatory'),true);
  assert.equal(dailySlotTaken(old,at,'random'),false);
 });
+
+test('price raises keep the same profit, extend once at 30–40%, and roll back a second loss',async()=>{
+ const {raisedPriceTestDecision}=await import('../src/kaspi-weekly.js');
+ for(const [after,first,second] of [[1100,'keep','keep'],[1000,'keep','keep'],[700,'keep','keep'],
+  [699.99,'extend','rollback'],[650,'extend','rollback'],[600,'extend','rollback'],[599.99,'rollback','rollback']]){
+  assert.equal(raisedPriceTestDecision({before:1000,after},false),first, String(after));
+  assert.equal(raisedPriceTestDecision({before:1000,after},true),second, String(after));
+ }
+ assert.equal(raisedPriceTestDecision(null,false),null);
+ assert.equal(raisedPriceTestDecision({before:0,after:0},true),'keep');
+ assert.equal(raisedPriceTestDecision({before:0,after:-1},true),'rollback');
+});
+
+test('Kaspi worker retains the original 14-day baseline across one restart-safe extension',async()=>{
+ const {finishTests,kaspiReportWeek}=await import('../src/kaspi-weekly.js');
+ const day=86400000;
+ const at=Date.parse('2026-12-01T00:00:00+05:00');
+ const first=at+15*day, second=first+14*day;
+ const raised={productId:'a',accountId:'1',campaignId:'20',startedAt:at+1000,fetchedAt:at+2000,
+  before:900,after:990,automatic:true,days:14,exposureTracked:true,priceTestKind:'random'};
+ const week=kaspiReportWeek(raised.startedAt).week;
+ const connection={accountId:'1',confirmedDays:Array.from({length:55},(_,i)=>
+  new Date(at+(i-15)*day+5*3600000).toISOString().slice(0,10))};
+ for(const [finalProfit,expected,reason] of [[650,900,'profit-rollback'],[1000,990,'profit-kept']]){
+  let state={kaspiPriceTests:{a:{...raised}},kaspiAutomationCampaigns:{'1:20':true},
+   kaspiWeeklyReports:{[week]:{priceTests:[{...raised}]}}};
+  let price=990, evaluation=[], writes=[];
+  const deps={
+   edit:fn=>fn(state,{}), feed:async()=>({lastFetchedAt:at+2000}),
+   report:async(now,{test,from,to})=>{
+    evaluation.push({from,to,baseline:test.baselineStartAt,exposure:test.exposureStartAt,days:test.days});
+    return {before:1000,after:now===first?650:finalProfit};
+   },
+   applyPrice:async(_client,id,previous,target)=>{
+    assert.equal(id,'a');
+    if(price!==previous)return false;
+    if(price!==target)writes.push(target);
+    price=target;
+    return true;
+   }
+  };
+  await finishTests(structuredClone(state),connection,first,deps);
+  assert.equal(price,990);
+  assert.equal(state.kaspiPriceTests.a.extensionStartedAt,first);
+  assert.equal(state.kaspiWeeklyReports[week].priceTests[0].extensionStartedAt,first);
+  state=JSON.parse(JSON.stringify(state));
+  await finishTests(structuredClone(state),connection,second-1,deps);
+  assert.equal(evaluation.length,1);
+  await finishTests(structuredClone(state),connection,second,deps);
+  assert.equal(price,expected);
+  assert.equal(evaluation[0].baseline,at-14*day);
+  assert.equal(evaluation[1].baseline,evaluation[0].baseline);
+  assert.equal(evaluation[1].exposure,first);
+  assert.equal(evaluation[1].days,14);
+  assert.deepEqual(writes,expected===990?[]:[900]);
+  assert.equal(state.kaspiWeeklyReports[week].priceTests[0].decision.reason,reason);
+  await finishTests(structuredClone(state),connection,second+day,deps);
+  assert.equal(evaluation.length,2);
+ }
+});
+
+test('Kaspi price raise retries missing facts and never overwrites a manually set price',async()=>{
+ const {finishTests}=await import('../src/kaspi-weekly.js');
+ const day=86400000, at=Date.parse('2026-12-01T00:00:00+05:00');
+ const first=at+15*day;
+ let state={kaspiAutomationCampaigns:{'1:2':true},kaspiPriceTests:{a:{
+  productId:'a',accountId:'1',campaignId:'2',automatic:true,days:14,startedAt:at,before:900,after:990
+ }}};
+ let changes=0;
+ const deps={edit:fn=>fn(state,{}),feed:async()=>({lastFetchedAt:at+100}),report:async()=>null,
+  applyPrice:async()=>{changes++;return false;}};
+ const connection={accountId:'1',confirmedDays:Array.from({length:40},(_,i)=>
+  new Date(at+(i-15)*day+5*3600000).toISOString().slice(0,10))};
+ await finishTests(structuredClone(state),connection,first,deps);
+ const retry=state.kaspiPriceTests.a.retryAt;
+ assert.ok(retry>first);
+ assert.equal(changes,0);
+ await finishTests(structuredClone(state),connection,retry,{...deps,report:async()=>({before:1000,after:650})});
+ assert.equal(state.kaspiPriceTests.a.decision.reason,'price-changed');
+ assert.equal(state.kaspiPriceTests.a.extensionStartedAt,undefined);
+ assert.equal(changes,1);
+});

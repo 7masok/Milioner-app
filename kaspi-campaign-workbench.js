@@ -1074,7 +1074,7 @@
         const testStatus=result?.inconclusive?'данных для вывода мало'
           :result?.applied?'в прайсе '+cash(result.winner)
           :result?'цена изменена вручную'
-          :sameTest?.stoppedAt?'остановлен':sameTest?.restoredAt?'старая цена возвращена, итог ещё сверяется':'итог ещё не записан';
+          :sameTest?.stoppedAt?'остановлен':sameTest?.extensionStartedAt?'продлён на 14 дней':sameTest?.restoredAt?'старая цена возвращена, итог ещё сверяется':'итог ещё не записан';
         const price=test?'Тест цены в прайсе '+cash(test.before)+' → '+cash(test.after)+' · '+testStatus
           :report.prices?.[row.id]!=null?'Цена по снимку прайса '+cash(report.prices[row.id]):'';
         const bids=row.bids.map(bid=>'<p>'+esc(weeklyRateText(bid))
@@ -1333,7 +1333,7 @@
   }
   function tablePriceTest(test,at){
     if(!test||test.stoppedAt||test.decision||!(test.startedAt>0)||test.startedAt>at||!(test.days>0))return null;
-    const days=Math.trunc(test.days);
+    const days=Math.trunc(test.days)*(test.automatic&&test.extensionStartedAt?2:1);
     if(days<1||!test.automatic&&at>=testEnd(test))return null;
     if(test.exposureTracked&&!test.fetchedAt)return {fill:0,label:'Ждёт прайс',detail:'Kaspi ещё не забрал новый прайс'};
     const start=test.automatic?dayStart(iso(test.fetchedAt||test.startedAt))+DAY:
