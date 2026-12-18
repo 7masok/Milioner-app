@@ -37,7 +37,7 @@ function slot(row,slot){
 }
 function base(order,part){
  const w=part?.storage_warehouse||{},d=order.dropoff_warehouse||{};
- const row={orderId:id(order.order_id),orderNumber:String(order.order_number||order.order_id),orderState:order.state||'UNSPECIFIED',supplyId:part?id(part.supply_id):'',state:part?.state||order.state||'UNSPECIFIED',clusterId:part?.macrolocal_cluster_id?String(part.macrolocal_cluster_id):'',bundleId:part?.bundle_id?String(part.bundle_id):'',stateUpdatedDate:order.state_updated_date||'',warehouse:w.name||'',warehouseId:w.warehouse_id?String(w.warehouse_id):'',arrivalDate:day(w.arrival_date),arrivalSource:day(w.arrival_date)?'storage_warehouse.arrival_date':'',crossdock:!!part?.is_crossdock,dropoffId:d.warehouse_id?String(d.warehouse_id):'',dropoffName:d.name||'',items:[],contentKnown:!!part?.bundle_id,dateEvidence:[],dateWarning:'',cluster:''};slot(row,order.timeslot);return row;
+ const row={orderId:id(order.order_id),orderNumber:String(order.order_number||order.order_id),orderState:order.state||'UNSPECIFIED',supplyId:part?id(part.supply_id):'',state:part?.state||order.state||'UNSPECIFIED',clusterId:part?.macrolocal_cluster_id?String(part.macrolocal_cluster_id):'',bundleId:part?.bundle_id?String(part.bundle_id):'',stateUpdatedDate:order.state_updated_date||'',warehouse:w.name||'',warehouseId:w.warehouse_id?String(w.warehouse_id):'',arrivalDate:day(w.arrival_date),arrivalSource:day(w.arrival_date)?'storage_warehouse.arrival_date':'',crossdock:typeof part?.is_crossdock==='boolean'?part.is_crossdock:null,dropoffId:d.warehouse_id?String(d.warehouse_id):'',dropoffName:d.name||'',items:[],contentKnown:!!part?.bundle_id,dateEvidence:[],dateWarning:'',cluster:''};slot(row,order.timeslot);return row;
 }
 async function enrichDates(rows,api,today){
  const missing=rows.filter(r=>transit(r.state)&&!terminal(r.orderState)&&r.contentKnown&&(!day(r.arrivalDate)||r.arrivalDate<today)&&r.supplyId),overdue=new Set(missing.filter(r=>r.arrivalDate).map(r=>r.supplyId));
@@ -108,6 +108,7 @@ export async function collectSnapshot(api,{previous=null,cache=new Map(),saveBun
  for(const type of ['CLUSTER_TYPE_OZON','CLUSTER_TYPE_CIS']){try{
   const data=await api('/v1/cluster/list',{cluster_type:type});for(const c of array(data.clusters,'кластеров')){if(c.macrolocal_cluster_id)clusters.set(String(c.macrolocal_cluster_id),c.name);for(const lc of c.logistic_clusters||[])for(const w of lc.warehouses||[])warehouses.set(String(w.warehouse_id),c.name);}
  }catch(error){if(error.retryAt)throw error;mappingWarning='Не все кластеры определены';}}
+ const clusterIdsByName=new Map();for(const [id,name] of clusters)clusterIdsByName.set(name,clusterIdsByName.has(name)?'':id);
  const names=new Map();for(const r of [...(previous?.rows||[]),...extraSkus])if(/^[1-9][0-9]{0,18}$/.test(String(r.sku||'')))names.set(String(r.sku),r.name||String(r.sku));
  for(const p of parts){p.cluster=clusters.get(p.clusterId)||warehouses.get(p.warehouseId)||previous?.supplies?.find(old=>old.supplyId===p.supplyId&&old.clusterId===p.clusterId)?.cluster||'';for(const i of p.items)names.set(i.sku,i.name||i.sku);}
  cursor='';ended=false;const unresolved=[],catalogSkus=new Set();
@@ -121,11 +122,12 @@ export async function collectSnapshot(api,{previous=null,cache=new Map(),saveBun
  for(let start=0;start<skus.length;start+=100){
   const batch=skus.slice(start,start+100),data=await api('/v1/analytics/stocks',{skus:batch});
   for(const i of array(data.items||data.result?.items,'остатков')){
-   const sku=id(i.sku),cluster=String(i.cluster_name||'').trim(),stock=i.available_stock_count,daily=i.ads_cluster??null,clusterId=Number(i.macrolocal_cluster_id)>0?String(i.macrolocal_cluster_id):'';
+   const sku=id(i.sku),cluster=String(i.cluster_name||'').trim(),stock=i.available_stock_count,daily=i.ads_cluster??null,clusterId=Number(i.macrolocal_cluster_id)>0?String(i.macrolocal_cluster_id):(clusterIdsByName.get(cluster)||'');
+   const liquidity=['DEFICIT','WAS_DEFICIT','POPULAR','WAS_POPULAR','ACTUAL','WAS_ACTUAL','SURPLUS','WAS_SURPLUS','NO_SALES','WAS_NO_SALES','RESTRICTED_NO_SALES','COLLECTING_DATA','WAITING_FOR_SUPPLY'].includes(i.turnover_grade_cluster)?i.turnover_grade_cluster:null;
    if(!batch.includes(sku)||!cluster||!Number.isSafeInteger(stock)||stock<0||daily!==null&&(!Number.isFinite(daily)||daily<0))throw Error('Ozon: некорректный остаток или продажи');
    const key=sku+'\0'+(clusterId?'id:'+clusterId:cluster),old=stocks.get(key);
-   if(old){old.stock+=stock;if(daily!==null){if(old.daily!==null&&Math.abs(old.daily-daily)>.00001)throw Error('Ozon: разные продажи одного кластера');old.daily=daily;}}
-   else stocks.set(key,{sku,cluster,clusterId,name:i.name||names.get(sku),stock,daily});
+   if(old){old.stock+=stock;if(old.ozonLiquidity!==liquidity)delete old.ozonLiquidity;if(daily!==null){if(old.daily!==null&&Math.abs(old.daily-daily)>.00001)throw Error('Ozon: разные продажи одного кластера');old.daily=daily;}}
+   else stocks.set(key,{sku,cluster,clusterId,name:i.name||names.get(sku),stock,daily,...(liquidity?{ozonLiquidity:liquidity}:{})});
   }
  }
  return {asOf:today,catalog:[...catalogSkus].map(sku=>({sku,name:names.get(sku)||sku})),rows:[...stocks.values()],stockRequestedSkus:skus,supplies:parts,missingOrderIds:orderIds.filter(i=>!seen.has(i)),mappingWarning,compositionSync:{reused,downloaded,seconds:Math.round((now()-started)/1000)},updatedAt:new Date(now()).toISOString()};

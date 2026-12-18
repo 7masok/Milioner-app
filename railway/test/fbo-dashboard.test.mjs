@@ -20,7 +20,7 @@ test('shared APK plan uses incoming dates, cover and cluster-specific routes wit
 });
 test('defaults, manual scenario validation and missing durations remain explicit',()=>{
  assert.equal(dashboardConfiguration(null).settings.cover,14);assert.equal(dashboardConfiguration(null).settings.safety,5);
- const s=source();s.payload.supplies=[];const out=buildDashboard(s,null);assert.equal(out.plans[0].missing,'Укажи срок доставки');assert.equal(M.products(out)[0].need,null);assert.equal(M.products(out)[0].cover,10);
+ const s=source();s.payload.supplies=[];const out=buildDashboard(s,null);assert.equal(out.plans[0].missing,'Ozon не вернул срок кросс-докинга');assert.equal(M.products(out)[0].need,null);assert.equal(M.products(out)[0].cover,10);
  const c=config(),x=dashboardConfiguration(c,{cover:20,routes:[{cluster:'Уфа',prepare:2,travel:6,accept:1}],items:[{stock:999}],plans:[{qty:999}]});assert.equal(x.settings.cover,20);assert.equal(x.routes[0].travel,6);assert.equal(x.items,undefined);assert.equal(c.routes[0].travel,3);
  for(const bad of [{cover:0},{safety:91},{routes:'bad'},{routes:[{cluster:'Уфа',prepare:0,travel:-1,accept:0}]}])assert.throws(()=>dashboardConfiguration(c,bad));
 });

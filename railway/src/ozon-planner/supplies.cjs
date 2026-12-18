@@ -22,7 +22,7 @@
     const state=terminal.includes(part.orderState)?part.orderState:part.state;
     const moved=!!(old.clusterId&&part.clusterId&&old.clusterId!==part.clusterId||old.warehouseId&&part.warehouseId&&old.warehouseId!==part.warehouseId);
     const override=moved?'':old.clusterOverride||'';
-    next.push({id,sku:item.sku,name:item.name,qty:item.qty,cluster:override||part.cluster||'',clusterOverride:override,clusterId:part.clusterId||'',warehouseId:part.warehouseId||'',eta:moved?null:old.eta||null,source:'Ozon API',orderId:part.orderId,orderNumber:part.orderNumber,supplyId:part.supplyId,ozonState:state,status:statusFor(state),statusSource:part.statusSource||'supply-order/get',warehouse:part.warehouse||'',arrivalDate:part.arrivalDate||'',arrivalSource:part.arrivalSource||'',dateWarning:part.dateWarning||'',dateEvidence:Array.isArray(part.dateEvidence)?part.dateEvidence:[],timeslot:part.timeslot||'',timeslotLocal:part.timeslotLocal||part.timeslot||'',timeslotDay:part.timeslotDay||'',dropoffId:part.dropoffId||'',dropoffName:part.dropoffName||'',crossdock:!!part.crossdock,contentCached:!!part.contentCached,contentCheckedAt:part.contentCheckedAt||'',verifiedAt:stamp,unconfirmed:false});
+    next.push({id,sku:item.sku,name:item.name,qty:item.qty,cluster:override||part.cluster||'',clusterOverride:override,clusterId:part.clusterId||'',warehouseId:part.warehouseId||'',eta:moved?null:old.eta||null,source:'Ozon API',orderId:part.orderId,orderNumber:part.orderNumber,supplyId:part.supplyId,ozonState:state,status:statusFor(state),statusSource:part.statusSource||'supply-order/get',warehouse:part.warehouse||'',arrivalDate:part.arrivalDate||'',arrivalSource:part.arrivalSource||'',dateWarning:part.dateWarning||'',dateEvidence:Array.isArray(part.dateEvidence)?part.dateEvidence:[],timeslot:part.timeslot||'',timeslotLocal:part.timeslotLocal||part.timeslot||'',timeslotDay:part.timeslotDay||'',dropoffId:part.dropoffId||'',dropoffName:part.dropoffName||'',crossdock:part.crossdock??null,contentCached:!!part.contentCached,contentCheckedAt:part.contentCheckedAt||'',verifiedAt:stamp,unconfirmed:false});
    }
   }
   for(const old of previous.filter(s=>s.source==='Ozon API')){
@@ -52,7 +52,7 @@
  function routesForState(state){
   // The automatic duration is an observation of Ozon's latest planned route,
   // not a promised transport SLA. Never pool different drop-off points.
-  const manual=state.routes||[],all=state.shipments.filter(s=>s.source==='Ozon API'&&!s.unconfirmed&&(['in_transit','received'].includes(s.status)||['ACCEPTANCE_AT_STORAGE_WAREHOUSE','ACCEPTED_AT_STORAGE_WAREHOUSE','REPORTS_CONFIRMATION_AWAITING','REPORT_REJECTED'].includes(s.ozonState))&&s.cluster&&!s.clusterOverride&&validDate(s.timeslotDay||(s.timeslot||'').slice(0,10)));
+  const manual=state.routes||[],all=state.shipments.filter(s=>s.source==='Ozon API'&&s.crossdock!==false&&!s.unconfirmed&&(['in_transit','received'].includes(s.status)||['ACCEPTANCE_AT_STORAGE_WAREHOUSE','ACCEPTED_AT_STORAGE_WAREHOUSE','REPORTS_CONFIRMATION_AWAITING','REPORT_REJECTED'].includes(s.ozonState))&&s.cluster&&!s.clusterOverride&&validDate(s.timeslotDay||(s.timeslot||'').slice(0,10)));
   if(!all.length)return manual;
   const base=s=>s.timeslotDay||(s.timeslot||'').slice(0,10),key=s=>s.clusterId?'id:'+s.clusterId:'name:'+s.cluster,groups=new Map(),inferred=[];
   for(const s of all){const k=key(s);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);}
@@ -122,7 +122,7 @@
   const key=row.sku+'\u0000'+(resolved(row)?'id:'+resolved(row):'name:'+label(row));
   if(typeof row.sku!=='string'||!row.sku||typeof row.cluster!=='string'||!row.cluster||!Number.isInteger(row.stock)||row.stock<0||row.daily!==null&&(!Number.isFinite(row.daily)||row.daily<0)||seen.has(key)||requested!==undefined&&!checked.has(row.sku))throw Error('Неполные или повторные данные Ozon: остаток, продажи или кластер');seen.add(key);
   const matches=items.filter(i=>same(i,row)),old=matches.find(i=>i.source==='Ozon API')||matches[0]||{};
-  const item=Object.assign({},old,row,{id:old.id||makeId(),ozon:old.ozon??null,pack:old.pack||1,rateMode:'manual',asOf:snapshotDay,source:'Ozon API',stockCheckedAt:stamp,stockMissingReason:null});
+  const item=Object.assign({},old,row,{id:old.id||makeId(),ozon:old.ozon??null,ozonLiquidity:row.ozonLiquidity||null,pack:old.pack||1,rateMode:'manual',asOf:snapshotDay,source:'Ozon API',stockCheckedAt:stamp,stockMissingReason:null});
   const clusterId=resolved(row);if(clusterId)item.clusterId=clusterId;
   const ix=items.findIndex(i=>matches.includes(i));for(let j=items.length-1;j>=0;j--)if(matches.includes(items[j]))items.splice(j,1);
   if(ix>=0)items.splice(Math.min(ix,items.length),0,item);else items.push(item);
