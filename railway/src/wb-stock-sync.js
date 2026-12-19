@@ -195,7 +195,10 @@ export async function syncWbStockMarket(market,{write=true}={}){
   }
   const unresolved=[],candidates=[];
   for(const product of linked){
-    if(!wbStockPublishReady(product,id)){unresolved.push({sku:String(product[field]),name:String(product.name||''),reason:'size-stock-not-confirmed'});continue}
+    if(!wbStockPublishReady(product,id)){
+      unresolved.push({sku:String(product[field]),name:String(product.name||''),reason:'size-stock-not-confirmed'});
+      if(product.wbVariant?.market!==id||!product.wbVariant.chrtId)continue;
+    }
     const sku=String(product[field]).trim(),aliases=wbStockAliases(product,field);
     const validation=validateWbLink(product,field,cards);
     if(!validation?.valid){unresolved.push({sku,name:String(product.name||''),reason:validation?.reason||'relink-required'});continue}
@@ -206,7 +209,12 @@ export async function syncWbStockMarket(market,{write=true}={}){
       hit=single?{card:single,size:single.sizes[0]}:aliases.map(value=>byBarcode.get(value)).find(Boolean);
     }
     if(!hit){unresolved.push({sku,name:String(product?.name||''),reason:'article-or-barcode-not-found'});continue}
-    candidates.push({chrtId:Number(hit.size.chrtId),amount:availability.amount(product.id),sku,name:String(product?.name||''),productId:String(product.id),fingerprint:linkFingerprint(product,field)});
+    if(variant&&(!variant.chrtId||Number(hit.size.chrtId)!==Number(variant.chrtId)||
+       (variant.nmId&&String(hit.card.nmId)!==String(variant.nmId))||
+       (variant.barcode&&!(hit.size.barcodes||[]).map(String).includes(String(variant.barcode))))){
+      unresolved.push({sku,name:String(product.name||''),reason:'size-identity-mismatch'});continue;
+    }
+    candidates.push({observeOnly:!wbStockPublishReady(product,id),chrtId:Number(hit.size.chrtId),amount:availability.amount(product.id),sku,name:String(product?.name||''),productId:String(product.id),fingerprint:linkFingerprint(product,field)});
   }
   const duplicates=new Set(),seenChrt=new Set();
   for(const item of candidates){if(seenChrt.has(item.chrtId))duplicates.add(item.chrtId);seenChrt.add(item.chrtId)}
@@ -214,20 +222,24 @@ export async function syncWbStockMarket(market,{write=true}={}){
   for(const item of candidates)if(duplicates.has(item.chrtId))unresolved.push({sku:item.sku,name:item.name,reason:'duplicate-characteristic'});
   // Exact matches are safe to update even when unrelated legacy rows remain
   // unlinked. Unresolved rows are deliberately left untouched.
-  if(!items.length||!items.some(item=>item.amount>0))return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
+  if(!items.length)return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
   const warehouse=await warehouseId(token,id);
   if(!warehouse)return {ok:false,market:id,skipped:true,reason:'warehouse-not-unique',linked:linked.length};
   const initialUploads=config.storeProfile==='WB3'?new Set():undefined;
   const actual=await readStocks(token,warehouse,items.map(item=>item.chrtId),initialUploads);
   const observedAt=Date.now();
-  const changed=wbStockChanges(items,actual,initialUploads);
+  // Newly split sizes have placeholder zeroes until counted. Read WB but
+  // never include those rows in writes or the nonzero-payload safety check.
+  const writable=items.filter(item=>!item.observeOnly);
+  const safe=writable.some(item=>item.amount>0);
+  const changed=safe?wbStockChanges(writable,actual,initialUploads):[];
   const initial=changed.filter(item=>!actual.has(item.chrtId)).length;
   const pending=new Set();
   let verificationError;
   if(write&&changed.length){
     await writeStocks(token,warehouse,changed.map(item=>({chrtId:item.chrtId,amount:item.amount})));
     for(const item of changed)pending.add(item.chrtId);
-    if(initialUploads){
+    {
       try{
         const verified=await readStocks(token,warehouse,changed.map(item=>item.chrtId),new Set());
         for(const item of changed){
@@ -239,7 +251,11 @@ export async function syncWbStockMarket(market,{write=true}={}){
     }
   }
   await persistWbStockObservations(id,warehouse,items,actual,pending,observedAt);
+  const blocked=items.filter(item=>item.observeOnly&&actual.get(item.chrtId)>0).length;
+  const zeroPending=changed.filter(item=>item.amount===0&&pending.has(item.chrtId)).length;
+  if(blocked||zeroPending)console.warn('WB stock verification',id,{positiveUnconfirmedSizes:blocked,zeroPending});
+  if(!safe)return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
   return {ok:true,market:id,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),
-    changed:changed.length,initial,sent:write&&changed.length>0,confirmed:write&&initialUploads?changed.length-pending.size:undefined,
+    changed:changed.length,initial,sent:write&&changed.length>0,confirmed:write?changed.length-pending.size:undefined,
     verificationError,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
 }

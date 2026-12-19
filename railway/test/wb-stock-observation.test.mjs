@@ -70,3 +70,26 @@ test('Inferno can publish positive stock for an exact new size and skips unknown
  assert.deepEqual(Array.from(ctx.wbStockChanges(items,actual,new Set([3])),x=>x.chrtId),[1,4]);
  assert.deepEqual(Array.from(ctx.wbStockChanges(items,actual),x=>x.chrtId),[4]);
 });
+
+test('pending size is read only and a confirmed zero is verified on WB1 and WB2',async()=>{
+ for(const market of ['WB','WB2']){
+  const field=market==='WB'?'wb':'wb2';
+  const products=Array.from({length:20},(_,i)=>({id:String(i+1),[field]:String(i+1),stock:i<2?0:1,
+    wbVariant:{market,nmId:'1',chrtId:i+1,barcode:String(i+1)},wbSizeStockPending:{[market]:i===0}}));
+  let reads=0,saved;const writes=[];
+  const ctx={config:{},credentialFor:async()=>1,pool:{query:async()=>({rows:[{}]})},parse:()=>({products}),
+   hydrateWarehouseProducts:async(_,s)=>s,hydrateWarehouseReservations:async(_,s)=>s,sharedAvailable:()=>({products,amount:id=>products[Number(id)-1].stock}),
+   catalog:async()=>[{vendorCode:'a',nmId:'1',sizes:products.map(p=>({chrtId:+p.id,barcodes:[p.id]}))}],
+   normalizeWbText:String,wbStockAliases:()=>[],validateWbLink:()=>({valid:true}),linkFingerprint:()=>'',warehouseId:async()=>1,
+   readStocks:async(_,wh,ids)=>{reads++;return new Map(ids.map(id=>[id,id===2&&reads>1?0:1]))},
+   writeStocks:async(_,wh,rows)=>writes.push(...rows),persistWbStockObservations:async(m,w,i,actual,pending)=>{saved={actual,pending}}};
+  vm.runInNewContext(backend.slice(backend.indexOf('export function wbStockChanges(')).replace(/export /g,''),ctx);
+  const result=await ctx.syncWbStockMarket(market);
+  assert.deepEqual(structuredClone(writes),[{chrtId:2,amount:0}]);
+  assert.equal(result.confirmed,1);assert.equal(saved.actual.get(1),1);assert.equal(saved.actual.get(2),0);assert.equal(saved.pending.size,0);
+ }
+});
+test('size list explains a positive WB count when inventory is pending',()=>{
+ const row=product('1',0,4);row.wbSizeStockPending={WB:true};
+ assert.match(harness([row]).open(),/Подтверди размер инвентаризацией/);
+});
