@@ -26,5 +26,5 @@ test('cancelled WB orders are neither reserved nor sold', () => {
 });
 
 test('order synchronization immediately publishes recalculated WB stock', () => {
-  assert.match(syncSource, /stockSync = await syncWbStockMarket\(market, \{ write: true \}\)/);
+  assert.match(syncSource, /stockSync = await syncWbStockMarket\(market, \{ write: true, fresh: true \}\)/);
 });

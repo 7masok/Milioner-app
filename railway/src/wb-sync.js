@@ -623,12 +623,6 @@ export async function syncWbOrders(market, { force = false } = {}) {
       try { stickerCache = await cacheWbOrderStickers(market, token, rows); }
       catch (error) { console.warn(`WB sticker cache failed (${market})`, String(error?.message || error)); }
       await upsert(market, rows);
-      const finance = await syncFinanceReport(market, token);
-      // Live sales is the operational source for Today/Yesterday while the
-      // finance report is still incomplete. syncLiveSales persists its own
-      // cooldown, cursor and 429 retry deadline, so the 10-minute order loop
-      // does not turn into a 10-minute Statistics API loop.
-      const liveSales = await syncLiveSales(market, token);
       let reservationReconcile = null;
       try {
         reservationReconcile = await reconcileWbReservations(market, now);
@@ -638,7 +632,7 @@ export async function syncWbOrders(market, { force = false } = {}) {
       const saleReconcile = await reconcileMarketplaceSales(market);
       let stockSync = null;
       try {
-        stockSync = await syncWbStockMarket(market, { write: true });
+        stockSync = await syncWbStockMarket(market, { write: true, fresh: true });
         if(config.storeProfile==='WB3')console.info('WB3_FBS_SYNC',JSON.stringify({
           ok:stockSync.ok,reason:stockSync.reason,linked:stockSync.linked,mapped:stockSync.mapped,
           changed:stockSync.changed,initial:stockSync.initial,sent:stockSync.sent,confirmed:stockSync.confirmed,warehouseId:stockSync.warehouseId,verificationError:stockSync.verificationError,unresolved:stockSync.unresolved?.length
@@ -647,6 +641,12 @@ export async function syncWbOrders(market, { force = false } = {}) {
         stockSync = { ok: false, market, error: String(error?.message || error) };
         console.error(`WB stock synchronization failed (${market})`, error);
       }
+      const finance = await syncFinanceReport(market, token);
+      // Live sales is the operational source for Today/Yesterday while the
+      // finance report is still incomplete. syncLiveSales persists its own
+      // cooldown, cursor and 429 retry deadline, so the 10-minute order loop
+      // does not turn into a 10-minute Statistics API loop.
+      const liveSales = await syncLiveSales(market, token);
       const finishedAt = Date.now();
       await pool.query("UPDATE sync_runs SET finished_at=$1,ok=1,items=$2,error='' WHERE id=$3", [finishedAt, rows.length, runId]);
       return { ok: true, market, items: rows.length, stickerCache, staleStatusRefresh, ...finance, ...liveSales, reservationReconcile, saleReconcile, stockSync, finishedAt, nextSyncAt: finishedAt + SYNC_MS };

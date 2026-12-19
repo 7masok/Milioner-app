@@ -1,3 +1,4 @@
+import { changedWbMarkets, publishSavedWbStocks } from './wb-stock-sync.js';
 import {preserveReturnReceipts,returnReceiptViolation} from './warehouse-returns.js';
 import {preserveKaspiContents} from './kaspi-order-content.js';
 import {trackNewPurchaseLots} from './purchase-sale-lots.js';
@@ -237,6 +238,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
   if (Array.isArray(incomingProducts) && incomingProducts.some(hasKaspiPriceLink)) await ensureCache();
   const putStartedAt = Date.now();
   const timing = {};
+  let marketsToPublish = [];
   const result = await transaction(async client => {
     let stepStartedAt = Date.now();
     await client.query('SELECT pg_advisory_xact_lock($1)', [730021]);
@@ -282,6 +284,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
       if (productsChanged) kaspiPriceChanges = changedKaspiPrices(previousStored.products || [], state.products || []);
       preserveReturnReceipts(previous,state);
       preserveWbValidation(previous, state);
+      if(productsChanged) marketsToPublish = changedWbMarkets(previousStored.products || [],state.products || []);
       trackNewPurchaseLots(previousStored.purchases || [], (isPatch ? incomingState?.purchases : state.purchases) || []);
     } else {
       state.reservations = [];
@@ -348,6 +351,7 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
   if (totalMs >= 1000) console.info('[warehouse-put-timing]', JSON.stringify({ totalMs, productsChanged: timing.mirrorMs != null, movementsProvided, patch: isPatch, ...timing }));
   if (result.tooLarge) return res.status(413).json({ ok: false, error: 'Warehouse snapshot is too large' });
   if (result.conflict) return res.status(409).json({ ok: false, error: result.stockGuard?'stock-ledger-conflict':'revision-conflict', revision: result.revision, stockGuard: result.stockGuard || undefined });
+  publishSavedWbStocks(marketsToPublish);
   res.setHeader('ETag', `"${result.revision}"`);
   return res.json({ ok: true, ...result, products: state.products.length });
 }));

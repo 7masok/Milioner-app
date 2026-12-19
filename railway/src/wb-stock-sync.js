@@ -81,7 +81,7 @@ export async function validateWbStockLinks(market) {
   const observations=products.filter(p=>p[field]&&p.kind!=='variant-group').map(p=>({
     id:String(p.id), fingerprint:linkFingerprint(p,field), result:validateWbLink(p,field,cards)
   }));
-  const validation=await transaction(async client=>{
+  return transaction(async client=>{
     await client.query('SELECT pg_advisory_xact_lock($1)',[730021]);
     const current=await client.query('SELECT payload,revision FROM warehouse_state WHERE id=1 FOR UPDATE');
     if(!current.rowCount)return;
@@ -127,13 +127,6 @@ export async function validateWbStockLinks(market) {
     }
     return {market:id,detached};
   });
-  // This periodic check runs even if the order/finance pipeline failed.
-  // Keep it outside the warehouse transaction and reuse this cabinet's catalog.
-  if(config.storeProfile!=='WB3'&&market===id&&validation&&products.some(p=>p.wbVariant?.market===id)){
-    const result=await syncWbStockMarket(id,{zeroOnly:true,catalogSnapshot:{token,cards}});
-    console.info('WB zero guard',id,JSON.stringify({ok:result.ok,reason:result.reason,...result.zeroCheck}));
-  }
-  return validation;
 }
 async function warehouseId(token,market){
   const rows=await pool.query('SELECT raw_json FROM marketplace_order_lines WHERE market=$1 ORDER BY creation_date DESC LIMIT 500',[market]);
@@ -187,45 +180,66 @@ export function wbStockChanges(items,actual,initialUploads){
     initialUploads&&item.amount>0&&!initialUploads.has(item.chrtId));
 }
 export function wbStockPublishReady(product,market){return product?.wbSizeStockPending?.[market]!==true}
+export function changedWbMarkets(before,after){
+ const old=new Map(before.map(p=>[p.id,p])),markets=new Set();
+ let componentsChanged=false;
+ for(const p of after){
+   const prev=old.get(p.id);
+   const changed=Number(prev?.stock||0)!==Number(p.stock||0)||JSON.stringify(parts(prev))!==JSON.stringify(parts(p));
+   if(changed)componentsChanged=true;
+   for(const [market,field] of [['WB','wb'],['WB2','wb2']]){
+     if(p[field]&&p.kind!=='variant-group'&&wbStockPublishReady(p,market)&&
+        (changed||!wbStockPublishReady(prev,market)||prev?.[field]!==p[field]||prev?.wbVariant?.chrtId!==p.wbVariant?.chrtId))markets.add(market);
+   }
+ }
+ if(componentsChanged)for(const p of after)if(parts(p).length){if(p.wb)markets.add('WB');if(p.wb2)markets.add('WB2')}
+ return [...markets];
+}
+export function publishSavedWbStocks(markets){
+ for(const market of markets){
+   if(config.storeProfile==='WB3'&&market!=='WB')continue;
+   syncWbStockMarket(market,{fresh:true}).catch(error=>console.warn('WB stock save failed',market,error.status||'network'));
+ }
+}
 const stockJobs=new Map(),stockRetries=new Map();
-function scheduleStockRetry(market,attempt,after=0,zeroOnly=false){
+function scheduleStockRetry(market,attempt,after=0){
  if(attempt>=2||stockRetries.has(market))return;
  const delay=Math.max(attempt?180000:60000,after);
  const timer=setTimeout(()=>{
    stockRetries.delete(market);
    // Never replay a saved quantity. Re-read reservations, links and WB stock.
-   syncWbStockMarket(market,{attempt:attempt+1,zeroOnly}).catch(error=>console.warn('WB stock retry failed',market,error.status||'network'));
+   syncWbStockMarket(market,{attempt:attempt+1}).catch(error=>console.warn('WB stock retry failed',market,error.status||'network'));
  },delay);
  timer.unref?.();
  stockRetries.set(market,{timer,until:Date.now()+delay});
 }
-export async function syncWbStockMarket(market,{write=true,attempt=0,zeroOnly=false,catalogSnapshot=null}={}){
+export async function syncWbStockMarket(market,{write=true,attempt=0,fresh=false}={}){
  if(!write)return runStockSync(market,{write:false});
  const key=String(market).toUpperCase().replace(/^WB1$/,'WB');
  if(stockJobs.has(key)){
    const active=stockJobs.get(key);
-   if(zeroOnly||!active.zeroOnly)return active;
-   await active.catch(()=>{});
-   return syncWbStockMarket(key,{write,attempt});
+   if(!fresh)return active;
+   // Coalesce edits received while WB is processing the previous snapshot.
+   active.next??=active.catch(()=>{}).then(()=>syncWbStockMarket(key));
+   return active.next;
  }
  const retry=stockRetries.get(key);
  if(retry&&retry.until>Date.now())return {ok:false,market:key,skipped:true,reason:'retry-scheduled',retryAt:retry.until};
  if(retry){clearTimeout(retry.timer);stockRetries.delete(key);}
- const job=runStockSync(key,{write:true,zeroOnly,catalogSnapshot});
- job.zeroOnly=zeroOnly;
+ const job=Promise.resolve(runStockSync(key,{write:true}));
  stockJobs.set(key,job);
  try{
    const result=await job;
-   if(result.sent&&result.confirmed<result.changed)scheduleStockRetry(key,attempt,result.retryDelay,zeroOnly);
+   if(result.sent&&result.confirmed<result.changed)scheduleStockRetry(key,attempt,result.retryDelay);
    return result;
  }catch(error){
    if(error.status===429||error.status>=500||error.name==='AbortError'||error.message==='fetch failed'){
-    scheduleStockRetry(key,attempt,error.retryDelay,zeroOnly);
+    scheduleStockRetry(key,attempt,error.retryDelay);
    }
    throw error;
  }finally{stockJobs.delete(key);}
 }
-async function runStockSync(market,{write=true,zeroOnly=false,catalogSnapshot=null}={}){
+async function runStockSync(market,{write=true}={}){
 
   if(config.storeProfile==='WB3'&&write&&process.env.WB3_STOCK_PUBLISH_ENABLED!=='true')return {ok:true,market:'WB',skipped:true,reason:'initial-inventory-required'};
   const id=String(market||'').toUpperCase()==='WB1'?'WB':String(market||'').toUpperCase();
@@ -238,7 +252,7 @@ async function runStockSync(market,{write=true,zeroOnly=false,catalogSnapshot=nu
   // WB barcode and characteristic ID, so never send the parent as a stock item.
   const linked=[...availability.products.values()].filter(product=>String(product?.[field]||'').trim()&&String(product?.kind||'')!=='variant-group');
   if(linked.length<20)return {ok:false,market:id,skipped:true,reason:'warehouse-safety-gate',linked:linked.length};
-  const cards=catalogSnapshot?.token===token?catalogSnapshot.cards:await catalog(token),byCode=new Map(),byChrt=new Map(),byBarcode=new Map();
+  const cards=await catalog(token),byCode=new Map(),byChrt=new Map(),byBarcode=new Map();
   for(const card of cards){const key=normalizeWbText(card.vendorCode);if(key){const rows=byCode.get(key)||[];rows.push(card);byCode.set(key,rows)}}
   for(const card of cards)for(const size of card.sizes){
     byChrt.set(Number(size.chrtId),{card,size});
@@ -265,13 +279,11 @@ async function runStockSync(market,{write=true,zeroOnly=false,catalogSnapshot=nu
        (variant.barcode&&!(hit.size.barcodes||[]).map(String).includes(String(variant.barcode))))){
       unresolved.push({sku,name:String(product.name||''),reason:'size-identity-mismatch'});continue;
     }
-    candidates.push({sizeVerified:Boolean(variant?.barcode&&variant?.nmId&&variant?.chrtId),observeOnly:!wbStockPublishReady(product,id),chrtId:Number(hit.size.chrtId),amount:availability.amount(product.id),sku,name:String(product?.name||''),productId:String(product.id),fingerprint:linkFingerprint(product,field)});
+    candidates.push({observeOnly:!wbStockPublishReady(product,id),chrtId:Number(hit.size.chrtId),amount:availability.amount(product.id),sku,name:String(product?.name||''),productId:String(product.id),fingerprint:linkFingerprint(product,field)});
   }
   const duplicates=new Set(),seenChrt=new Set();
   for(const item of candidates){if(seenChrt.has(item.chrtId))duplicates.add(item.chrtId);seenChrt.add(item.chrtId)}
-  const unique=candidates.filter(item=>!duplicates.has(item.chrtId));
-  const items=zeroOnly?unique.filter(item=>item.sizeVerified&&item.amount===0):unique;
-  if(zeroOnly&&!items.length)return {ok:true,market:id,reason:'no-zero-sizes'};
+  const items=candidates.filter(item=>!duplicates.has(item.chrtId));
   for(const item of candidates)if(duplicates.has(item.chrtId))unresolved.push({sku:item.sku,name:item.name,reason:'duplicate-characteristic'});
   // Exact matches are safe to update even when unrelated legacy rows remain
   // unlinked. Unresolved rows are deliberately left untouched.
@@ -284,7 +296,7 @@ async function runStockSync(market,{write=true,zeroOnly=false,catalogSnapshot=nu
   // Newly split sizes have placeholder zeroes until counted. Read WB but
   // never include those rows in writes or the nonzero-payload safety check.
   const writable=items.filter(item=>!item.observeOnly);
-  const safe=unique.some(item=>!item.observeOnly&&item.amount>0);
+  const safe=writable.some(item=>item.amount>0);
   const changed=safe?wbStockChanges(writable,actual,initialUploads):[];
   const initial=changed.filter(item=>!actual.has(item.chrtId)).length;
   const pending=new Set();
@@ -307,11 +319,8 @@ async function runStockSync(market,{write=true,zeroOnly=false,catalogSnapshot=nu
   const blocked=items.filter(item=>item.observeOnly&&actual.get(item.chrtId)>0).length;
   const zeroPending=changed.filter(item=>item.amount===0&&pending.has(item.chrtId)).length;
   if(blocked||zeroPending)console.warn('WB stock verification',id,{positiveUnconfirmedSizes:blocked,zeroPending});
-  const zeroCheck={checked:items.filter(i=>i.sizeVerified&&i.amount===0&&actual.has(i.chrtId)).length,
-    positiveUnconfirmedSizes:blocked,zeroPending,corrected:write?changed.filter(i=>i.amount===0&&!pending.has(i.chrtId)).length:0,
-    stillPositive:items.filter(i=>i.amount===0&&actual.get(i.chrtId)>0).length};
-  if(!safe)return {ok:false,market:id,zeroCheck,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
-  return {ok:true,market:id,zeroCheck,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),
+  if(!safe)return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
+  return {ok:true,market:id,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),
     changed:changed.length,initial,sent:write&&changed.length>0,confirmed:write?changed.length-pending.size:undefined,
     verificationError,retryDelay,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
 }

@@ -72,7 +72,7 @@ test('Inferno can publish positive stock for an exact new size and skips unknown
 });
 
 test('pending size is read only and a confirmed zero is verified on WB1 and WB2',async()=>{
- for(const zeroOnly of [false,true])for(const market of ['WB','WB2']){
+ for(const market of ['WB','WB2']){
   const field=market==='WB'?'wb':'wb2';
   const products=Array.from({length:20},(_,i)=>({id:String(i+1),[field]:String(i+1),stock:i<2?0:1,
     wbVariant:{market,nmId:'1',chrtId:i+1,barcode:String(i+1)},wbSizeStockPending:{[market]:i===0}}));
@@ -84,7 +84,7 @@ test('pending size is read only and a confirmed zero is verified on WB1 and WB2'
    readStocks:async(_,wh,ids)=>{reads++;return new Map(ids.map(id=>[id,id===2&&reads>1?0:1]))},
    writeStocks:async(_,wh,rows)=>writes.push(...rows),persistWbStockObservations:async(m,w,i,actual,pending)=>{saved={actual,pending}}};
   vm.runInNewContext(backend.slice(backend.indexOf('export function wbStockChanges(')).replace(/export /g,''),ctx);
-  const result=await ctx.syncWbStockMarket(market,{zeroOnly});if(zeroOnly)assert.equal(saved.actual.size,2);
+  const result=await ctx.syncWbStockMarket(market);
   assert.deepEqual(structuredClone(writes),[{chrtId:2,amount:0}]);
   assert.equal(result.confirmed,1);assert.equal(saved.actual.get(1),1);assert.equal(saved.actual.get(2),0);assert.equal(saved.pending.size,0);
  }
@@ -113,4 +113,21 @@ test('missing size label uses explicit barcode only for the matching WB characte
  const rows=[5,6].map(chrtId=>({sku:'group',productName:'ring',raw:{identity:{...variant,size:'',chrtId}}}));
  await ctx.resolveWbSizeOrders({query:async()=>({rows:[{sku:'123',variant}]})},'WB',rows);
  assert.deepEqual(rows.map(r=>r.sku),['123','group']);
+});
+test('one stock path for a size and a regular product, no special zero timer',()=>{
+ const ctx={};
+ vm.runInNewContext(backend.slice(backend.indexOf('function parts('),backend.indexOf('function sharedAvailable'))+backend.slice(backend.indexOf('export function wbStockPublishReady'),backend.indexOf('export function publishSaved')).replaceAll('export ',''),ctx);
+ for(const p of [{id:'s',wb:'sku',stock:1},{...product('4',1,1),stock:1}]){
+   assert.deepEqual([...ctx.changedWbMarkets([p],[{...p,stock:0}])],['WB']);
+   assert.equal(ctx.changedWbMarkets([p],[{...p,name:'edit'}]).length,0);
+ }
+ assert.ok(!backend.includes('zeroOnly'));
+});
+test('edits during an upload run once more with latest quantity',async()=>{
+ let release,stock=3;const sent=[];
+ const ctx={runStockSync:async()=>{sent.push(stock);if(sent.length===1)await new Promise(r=>release=r);return {ok:true}}};
+ vm.runInNewContext(backend.slice(backend.indexOf('const stockJobs='),backend.indexOf('async function runStockSync(')).replace('export ',''),ctx);
+ const send=()=>ctx.syncWbStockMarket('WB',{fresh:true});
+ const a=send();stock=1;const b=send();stock=0;const c=send();release();
+ await Promise.all([a,b,c]);assert.deepEqual(sent,[3,0]);
 });
