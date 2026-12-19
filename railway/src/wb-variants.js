@@ -131,3 +131,22 @@ wbVariantsRouter.get('/wb-variants', requireTrustedOrigin, asyncRoute(async (req
   const result = cards.map(card => ({ ...card, sizes: card.sizes.map(size => ({ ...size, amount: stocks.has(size.chrtId) ? stocks.get(size.chrtId) : null })) }));
   res.json({ ok: true, market, warehouseId: warehouse.id || null, warehouseSource: warehouse.source || '', warnings, cards: result, fetchedAt: Date.now() });
 }));
+
+// Only the signed-in warehouse UI can read this route. Return no buyer fields.
+wbVariantsRouter.get('/wb-movement-order',requireTrustedOrigin,asyncRoute(async(req,res)=>{
+  const [market,order,entry,...rest]=String(req.query.key||'').split(':');
+  if(!['WB','WB2'].includes(market)||!order||!entry||rest.length)return res.sendStatus(400);
+  const {rows}=await pool.query(`SELECT o.creation_date,o.state,o.status,o.qty,o.raw_json,l.product_id
+    FROM marketplace_order_lines o LEFT JOIN product_links l ON l.market=o.market AND l.sku=o.sku
+    WHERE o.market=$1 AND o.order_id=$2 AND o.entry_id=$3`,[market,order,entry]);
+  const row=rows[0];
+  if(!row)return res.sendStatus(404);
+  let raw;
+  try{raw=JSON.parse(row.raw_json)}catch{}
+  const identity=raw?.identity||{},item=raw?.order||{};
+  res.set('Cache-Control','private, no-store').json({
+    ordered:Number(row.creation_date),state:row.state,status:row.status,qty:row.qty,linkedId:row.product_id,
+    size:identity.size||item.techSize||'',barcode:identity.barcode||item.skus?.[0]||'',
+    chrtId:Number(identity.chrtId||item.chrtId)||null
+  });
+}));

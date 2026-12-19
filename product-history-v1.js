@@ -48,3 +48,42 @@ async function load(more){if(!view)return;const current=view,request=++seq,rows=
 window.openProductHistory=productId=>shell(productId);
 document.addEventListener('click',event=>{const button=event.target?.closest?.('[data-product-history]');if(button){event.preventDefault();shell(button.dataset.productHistory)}});
 })();
+
+(()=>{
+ if(typeof movementLabel!=='function'||typeof movementReturnDetails!=='function')return;
+ const label=movementLabel,details=movementReturnDetails;
+ const wb=m=>m.type==='продажа'&&/^WB2?:/.test(m.externalKey||'')&&String(m.extra||'').includes('собрано на маркетплейсе');
+ const shortage=m=>/нехватка [\d.,]+ шт/.test(m.extra||'');
+ const date=t=>t?new Date(Number(t)).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',dateStyle:'short',timeStyle:'short'}):'—';
+ movementLabel=m=>!wb(m)?label(m):m.stockRestoredAt?'Списание отменено':!Number(m.qty)?'Не списано':shortage(m)?'Частично списано':'Отгрузка WB';
+ movementReturnDetails=m=>{
+  if(!wb(m))return details(m);
+  const id=String(m.id),text=String(m.extra).replace(' · собрано на маркетплейсе','');
+  return '<div class="muted" style="overflow-wrap:anywhere">'+esc(text)+'</div><button type="button" class="btn" style="padding:5px;font-size:12px" data-movement-order="'+esc(id)+'">Сверить заказ</button>';
+ };
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-movement-order]');
+  if(!button)return;
+  const m=state.movements.find(x=>String(x.id)===button.dataset.movementOrder);
+  if(!m||!wb(m))return;
+  const market=m.externalKey.split(':')[0];
+  const product=prod(m.productId);
+  const line=(name,value)=>'<div class="item"><small class="muted">'+esc(name)+'</small><div>'+esc(String(value??'—'))+'</div></div>';
+  const header='<h3>'+esc(product?.name||'Заказ WB')+'</h3>'+line('Движение · Алматы',date(m.date))+line('Списано со склада',Math.abs(Number(m.qty))+' шт.')+line('Операция',m.extra);
+  showSheet(header+'<div id="wbMovementCheck">Сверяю с заказом…</div>');
+  const target=document.getElementById('wbMovementCheck');
+  if(!target)return;
+  try{
+   const response=await fetch(MILLIONER_API+'/api/wb-movement-order?key='+encodeURIComponent(m.externalKey),{cache:'no-store'});
+   if(!response.ok)throw Error();
+   const row=await response.json();
+   const statuses={sold:'Выкуплен',sorted:'Отсортирован WB',accepted_by_carrier:'Принят перевозчиком',sent_to_carrier:'Передан перевозчику',ready_for_pickup:'В пункте выдачи',waiting:'Ожидает передачи',canceled:'Отменён',cancelled:'Отменён',declined_by_client:'Отказ покупателя'};
+   const v=product?.wbVariant?.market===market?product.wbVariant:null;
+   const match=v&&row.chrtId&&v.chrtId?Number(v.chrtId)===Number(row.chrtId):v&&row.barcode&&v.barcode?String(v.barcode)===String(row.barcode):null;
+   const warning=!row.linkedId?'Сейчас нет привязки':String(row.linkedId)!==String(m.productId)?'Сейчас привязан другой товар':match===false?'Размер WB не совпадает с привязкой':match===true?'Размер совпадает':'Размер не подтверждён';
+   target.innerHTML=line('Заказ · Алматы',date(row.ordered))+line('Последний статус WB',statuses[String(row.state).toLowerCase()]||row.state||row.status||'—')+line('В заказе',row.qty+' шт.')+line('Размер WB',row.size||(match===true?v.size:null)||'—')+line('Штрихкод',row.barcode||'—')+line('Размер на складе',v?.size||product?.variantLabel||'—')+line('Проверка привязки',warning);
+   if(product?.wbSizeStockPending?.[market])target.innerHTML+=line('Остаток размера','Не подтверждён. Синхронизация этого размера приостановлена.');
+   if(v?.stockObservation?.amount!=null)target.innerHTML+=line('Последняя проверка остатка WB',v.stockObservation.amount+' шт. · '+date(v.stockObservation.at));
+  }catch{target.textContent='Не удалось получить строку заказа. Статус и размер не подтверждены.';}
+ });
+})();
