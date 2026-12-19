@@ -39,7 +39,7 @@ body:has(#fbo.active) .app>.fab{display:none}
 #fbo .fbo-product-group>.fbo-figures div:first-child b{color:#087453}
 #fbo .fbo-product-group>.fbo-note,#fbo .fbo-ozon-title{margin:5px 0;color:var(--fbo-muted);font-size:11px;line-height:1.35}
 #fbo .fbo-product-targets{margin-top:8px;padding-top:3px}
-#fbo .fbo-directions-line{display:grid;grid-template-columns:minmax(0,1fr) 23% 16% 16% 12px;align-items:center;text-align:center;gap:2px;padding:0 4px}
+#fbo .fbo-directions-line{display:grid;grid-template-columns:minmax(0,1fr) 16% 16% 13% 13% 10px;align-items:center;text-align:center;gap:2px;padding:0 4px}
 #fbo .fbo-columns{background:#f1f5f5;color:#526462;font-size:11px;min-height:30px;border-radius:8px}
 #fbo .fbo-directions-line>:first-child{text-align:left;overflow-wrap:anywhere}
 #fbo .fbo-direction{border-bottom:1px solid var(--line);margin:0;padding:0}
@@ -53,3 +53,7 @@ body:has(#fbo.active) .app>.fab{display:none}
 #fbo .fbo-direction[open]>summary i{transform:rotate(90deg)}
 #fbo .fbo-direction>.fbo-card{background:#f6f9fa;border:none;box-shadow:none;padding:9px;margin:0 0 6px;border-radius:10px;overflow-wrap:anywhere}
 @media(max-width:370px){#fbo .fbo-columns{font-size:10px}#fbo .fbo-card.fbo-product-group{padding:8px}}
+#fbo .fbo-directions-line small.excess{color:#365fac}
+#fbo .fbo-directions-line>*{min-width:0;overflow-wrap:anywhere}
+#fbo .fbo-directions-line>span:nth-child(2){font-variant-numeric:tabular-nums}
+@media(max-width:370px){#fbo summary.fbo-directions-line{font-size:12px}#fbo .fbo-directions-line{padding-inline:1px;gap:1px}}

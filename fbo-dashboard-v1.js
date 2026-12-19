@@ -40,17 +40,42 @@ function render(){shell();if(!document.getElementById('fboRoot'))return;const cl
  document.getElementById('fboNeedLabel').hidden=['supplies'].includes(ui.mode);window.renderFboWarehousePanel?.(data);
  const pages=Math.max(1,Math.ceil(list.length/24));page=Math.min(page,pages);document.getElementById('fboList').innerHTML=list.slice((page-1)*24,page*24).join('')||'<div class="fbo-empty">'+e(data?.message||(!data?.plans?'Ожидаю данные Ozon…':'По выбранным условиям ничего нет.'))+'</div>';document.getElementById('fboPager').innerHTML=pages>1?`<button type="button" class="btn" ${page<=1?'disabled':''} onclick="fboPage(-1)">←</button><span>${page} / ${pages}</span><button type="button" class="btn" ${page>=pages?'disabled':''} onclick="fboPage(1)">→</button>`:'';
 }
+const ozonGrades={
+ DEFICIT:'Дефицит',WAS_DEFICIT:'Был дефицит',SURPLUS:'Избыток',WAS_SURPLUS:'Был избыток',
+ POPULAR:'Популярный',WAS_POPULAR:'Был популярным',ACTUAL:'Актуальный',WAS_ACTUAL:'Был актуальным',
+ NO_SALES:'Нет продаж',WAS_NO_SALES:'Ранее без продаж',RESTRICTED_NO_SALES:'Нет продаж · ограничения',
+ COLLECTING_DATA:'Сбор данных',WAITING_FOR_SUPPLY:'Ждёт поставки'
+};
+function directionStatus(p){
+ const grade=ozonGrades[p.item.ozonLiquidity];
+ if(grade)return grade;
+ if(!M.known(p.stock))return '';
+ if(!p.stock)return 'Нет запаса';
+ if(p.daily===0)return 'Спрос 0';
+ if(p.daily>0)return 'Запас '+days(p.cover);
+ return '';
+}
+function missingDirection(p){
+ if(p.catalogOnly)return 'Нет аналитики';
+ const reasons=[];
+ if(!M.known(p.stock))reasons.push('нет остатка в данных');
+ if(!M.known(p.daily))reasons.push('спрос неизвестен');
+ if(p.issues?.some(i=>i.key==='route')||p.missing?.includes('кросс-докинга'))reasons.push('нет срока доставки');
+ return reasons.join(' · ')||p.missing||'Нет данных';
+}
 function directionTable(rows,today,tomorrow){
- const header='<div class="fbo-directions-line fbo-columns"><span>Кластер</span><span>Отправить</span><span>Ozon</span><span>Едет</span><span></span></div>';
+ const header='<div class="fbo-directions-line fbo-columns"><span>Кластер</span><span title="Средний спрос, шт. в сутки">Шт/сут</span><span>Отпр.</span><span>Ozon</span><span>Едет</span><span></span></div>';
  return '<div class="fbo-directions">'+header+rows.map(p=>{
   const due=p.need>0&&p.deadline;
   const urgent=due&&p.deadline<=tomorrow;
-  const hint=!M.known(p.need)?'Нет расчёта':urgent?(p.deadline<=today?'Сегодня':'До завтра'):
+  const hint=!M.known(p.need)?missingDirection(p):urgent?(p.deadline<=today?'Сегодня':'До завтра'):
    p.state==='urgent'?'Дефицит':due?'До '+date(p.deadline).slice(0,5):p.routePending?'Срок уточняется':'';
-  const label=p.state==='urgent'&&urgent?'Дефицит · '+hint.toLowerCase():hint;
+  const status=directionStatus(p);
+  const label=[...new Set([status,hint].filter(Boolean))].join(' · ');
+  const rate=p.daily>0&&p.daily<0.01?'&lt;0,01':n(p.daily,2);
   return `<details class="fbo-direction"><summary class="fbo-directions-line">
-   <span>${e(p.item.cluster)}${label?'<small class="'+(urgent||p.state==='urgent'?'hot':'')+'">'+e(label)+'</small>':''}</span>
-   <b class="${p.need>0?'send':''}">${n(p.need)}</b><span>${n(p.stock)}</span><span>${stockText(p.transit,p.transitUnknown)}</span><i aria-hidden="true">›</i>
+   <span>${e(p.item.cluster)}${label?'<small class="'+(urgent||p.state==='urgent'||p.item.ozonLiquidity==='DEFICIT'?'hot':p.item.ozonLiquidity==='SURPLUS'?'excess':'')+'">'+e(label)+'</small>':''}</span>
+   <span>${rate}</span><b class="${p.need>0?'send':''}">${n(p.need)}</b><span>${n(p.stock)}</span><span>${stockText(p.transit,p.transitUnknown)}</span><i aria-hidden="true">›</i>
   </summary>${productCard(p,true)}</details>`;
  }).join('')+'</div>';
 }
