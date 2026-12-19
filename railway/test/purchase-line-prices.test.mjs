@@ -139,3 +139,30 @@ test('even standalone warehouses require a manual choice',()=>{
  vm.runInContext(fn('openPurchaseDestinationPicker'),f.ctx);f.ctx.openPurchaseDestinationPicker();
  assert.match(sheet,/Инферно/);assert.doesNotMatch(sheet,/Основной склад|Сохранить закупку/);
 });
+
+test('the edit picker searches without changing a line, then replaces its model explicitly without repricing it',()=>{
+ const f=fixture(true);const a=f.line('a',10,909.74,'total'),b=f.line('b',5,20,'unit');
+ const next={id:'c',name:'Новая модель',wb3:'MOD-123',stock:0};
+ f.state.products.push(next,{id:'bundle',name:'Комплект',wb3:'MOD-123',kind:'bundle'});
+ f.state.purchases=[{id:'old-a',productId:'a',qty:10,shipmentId:'s',status:'to_forwarder'},{id:'old-b',productId:'b',qty:5,shipmentId:'s',status:'to_forwarder'}];
+ const results={replaceChildren(items){this.items=items?.children||[]}};
+ const summary={focus(){}},picker={open:true,querySelector:()=>summary};
+ const input=a.nodes.get('.edit-purchase-q');
+ input.closest=()=>a.row;
+ for(const [key,node] of Object.entries({'.edit-purchase-picker':picker,'.edit-purchase-current':{},'.edit-purchase-results':results}))a.nodes.set(key,node);
+ Object.assign(f.ctx.document,{createDocumentFragment:()=>({children:[],appendChild(x){this.children.push(x)}}),createElement:()=>({style:{},setAttribute(){},addEventListener(_,select){this.click=select}})});
+ f.ctx.stockProducts=()=>f.state.products.filter(p=>p.kind!=='bundle');
+ for(const name of ['filterEditPurchaseProducts','chooseEditPurchaseProduct'])vm.runInContext(fn(name),f.ctx);
+ input.value='нет совпадений';f.ctx.filterEditPurchaseProducts(input);
+ assert.deepEqual(results.items.map(x=>x.textContent),['Ничего не найдено']);
+ assert.equal(f.ctx.editPurchaseDraftRows()[0].productId,'a');assert.equal(f.saves,0);
+ input.value='mod-123';f.ctx.filterEditPurchaseProducts(input);
+ assert.deepEqual(results.items.map(x=>x.textContent),['Новая модель']);
+ assert.equal(f.ctx.editPurchaseDraftRows()[0].productId,'a');
+ results.items[0].click();
+ assert.equal(picker.open,false);assert.equal(input.value,'');assert.equal(f.saves,0);
+ assert.deepEqual(Array.from(f.ctx.editPurchaseDraftRows(),x=>[x.productId,x.qty,x.buy]),[['c',10,909.74],['b',5,100]]);
+ f.ctx.savePurchaseShipmentEdit('s');
+ assert.equal(f.saves,1);
+ assert.deepEqual(f.state.purchases.map(x=>[x.productId,x.qty,x.buyTotal]).sort(),[['b',5,100],['c',10,909.74]]);
+});
