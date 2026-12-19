@@ -93,3 +93,15 @@ test('size list explains a positive WB count when inventory is pending',()=>{
  const row=product('1',0,4);row.wbSizeStockPending={WB:true};
  assert.match(harness([row]).open(),/Подтверди размер инвентаризацией/);
 });
+
+test('WB 429 backs off per cabinet and retries with a fresh synchronization',async()=>{
+ const timers=[],calls=[];
+ const ctx={setTimeout:(fn,delay)=>{timers.push({fn,delay});return {}},clearTimeout(){},
+  runStockSync:async key=>{calls.push(key);if(calls.length===1)throw Object.assign(Error('limit'),{status:429,retryDelay:95000});return {ok:true}}};
+ vm.runInNewContext(backend.slice(backend.indexOf('const stockJobs='),backend.indexOf('async function runStockSync(')).replace('export ',''),ctx);
+ await assert.rejects(ctx.syncWbStockMarket('WB'),/limit/);
+ assert.equal(timers[0].delay,95000);
+ assert.equal((await ctx.syncWbStockMarket('WB1')).reason,'retry-scheduled');
+ await ctx.syncWbStockMarket('WB2');timers[0].fn();
+ assert.deepEqual(calls,['WB','WB2','WB']);
+});

@@ -19,7 +19,12 @@ async function requestJson(url,options,label){
   try{
     const response=await fetch(url,{...options,signal:controller.signal});
     const text=await response.text();let data={};try{data=text?JSON.parse(text):{}}catch{data={message:text.slice(0,500)}}
-    if(!response.ok)throw new Error(label+' HTTP '+response.status+(data?.message?': '+data.message:''));
+    if(!response.ok){
+      const hint=response.headers?.get?.('Retry-After')||response.headers?.get?.('X-Ratelimit-Retry');
+      const retryDelay=Number.isFinite(Number(hint))?Number(hint)*1000:Date.parse(hint)-Date.now();
+      throw Object.assign(new Error(label+' HTTP '+response.status+(data?.message?': '+data.message:'')),
+        {status:response.status,retryDelay:Math.max(0,retryDelay||0)+1000});
+    }
     return data||{};
   }finally{clearTimeout(timer)}
 }
@@ -175,7 +180,40 @@ export function wbStockChanges(items,actual,initialUploads){
     initialUploads&&item.amount>0&&!initialUploads.has(item.chrtId));
 }
 export function wbStockPublishReady(product,market){return product?.wbSizeStockPending?.[market]!==true}
-export async function syncWbStockMarket(market,{write=true}={}){
+const stockJobs=new Map(),stockRetries=new Map();
+function scheduleStockRetry(market,attempt,after=0){
+ if(attempt>=2||stockRetries.has(market))return;
+ const delay=Math.max(attempt?180000:60000,after);
+ const timer=setTimeout(()=>{
+   stockRetries.delete(market);
+   // Never replay a saved quantity. Re-read reservations, links and WB stock.
+   syncWbStockMarket(market,{attempt:attempt+1}).catch(error=>console.warn('WB stock retry failed',market,error.status||'network'));
+ },delay);
+ timer.unref?.();
+ stockRetries.set(market,{timer,until:Date.now()+delay});
+}
+export async function syncWbStockMarket(market,{write=true,attempt=0}={}){
+ if(!write)return runStockSync(market,{write:false});
+ const key=String(market).toUpperCase().replace(/^WB1$/,'WB');
+ if(stockJobs.has(key))return stockJobs.get(key);
+ const retry=stockRetries.get(key);
+ if(retry&&retry.until>Date.now())return {ok:false,market:key,skipped:true,reason:'retry-scheduled',retryAt:retry.until};
+ if(retry){clearTimeout(retry.timer);stockRetries.delete(key);}
+ const job=runStockSync(key,{write:true});
+ stockJobs.set(key,job);
+ try{
+   const result=await job;
+   if(result.sent&&result.confirmed<result.changed)scheduleStockRetry(key,attempt,result.retryDelay);
+   return result;
+ }catch(error){
+   if(error.status===429||error.status>=500||error.name==='AbortError'||error.message==='fetch failed'){
+    scheduleStockRetry(key,attempt,error.retryDelay);
+   }
+   throw error;
+ }finally{stockJobs.delete(key);}
+}
+async function runStockSync(market,{write=true}={}){
+
   if(config.storeProfile==='WB3'&&write&&process.env.WB3_STOCK_PUBLISH_ENABLED!=='true')return {ok:true,market:'WB',skipped:true,reason:'initial-inventory-required'};
   const id=String(market||'').toUpperCase()==='WB1'?'WB':String(market||'').toUpperCase();
   if(!/^WB(?:[2-9]\d*|1\d+)?$/.test(id))throw new Error('Unsupported WB market');
@@ -235,7 +273,7 @@ export async function syncWbStockMarket(market,{write=true}={}){
   const changed=safe?wbStockChanges(writable,actual,initialUploads):[];
   const initial=changed.filter(item=>!actual.has(item.chrtId)).length;
   const pending=new Set();
-  let verificationError;
+  let verificationError,retryDelay;
   if(write&&changed.length){
     await writeStocks(token,warehouse,changed.map(item=>({chrtId:item.chrtId,amount:item.amount})));
     for(const item of changed)pending.add(item.chrtId);
@@ -247,7 +285,7 @@ export async function syncWbStockMarket(market,{write=true}={}){
           if(amount!==undefined)actual.set(item.chrtId,amount);
           if(amount===item.amount)pending.delete(item.chrtId);
         }
-      }catch(error){verificationError=String(error?.message||error)}
+      }catch(error){retryDelay=error.retryDelay;verificationError=String(error?.message||error)}
     }
   }
   await persistWbStockObservations(id,warehouse,items,actual,pending,observedAt);
@@ -257,5 +295,5 @@ export async function syncWbStockMarket(market,{write=true}={}){
   if(!safe)return {ok:false,market:id,skipped:true,reason:'zero-payload-safety',linked:linked.length,unresolved:unresolved.slice(0,50)};
   return {ok:true,market:id,warehouseId:warehouse,linked:linked.length,mapped:items.length,unresolved:unresolved.slice(0,50),
     changed:changed.length,initial,sent:write&&changed.length>0,confirmed:write?changed.length-pending.size:undefined,
-    verificationError,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
+    verificationError,retryDelay,items:items.slice(0,100).map(({fingerprint,productId,...item})=>item)};
 }
