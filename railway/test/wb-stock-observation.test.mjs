@@ -72,7 +72,7 @@ test('Inferno can publish positive stock for an exact new size and skips unknown
 });
 
 test('pending size is read only and a confirmed zero is verified on WB1 and WB2',async()=>{
- for(const market of ['WB','WB2']){
+ for(const zeroOnly of [false,true])for(const market of ['WB','WB2']){
   const field=market==='WB'?'wb':'wb2';
   const products=Array.from({length:20},(_,i)=>({id:String(i+1),[field]:String(i+1),stock:i<2?0:1,
     wbVariant:{market,nmId:'1',chrtId:i+1,barcode:String(i+1)},wbSizeStockPending:{[market]:i===0}}));
@@ -84,7 +84,7 @@ test('pending size is read only and a confirmed zero is verified on WB1 and WB2'
    readStocks:async(_,wh,ids)=>{reads++;return new Map(ids.map(id=>[id,id===2&&reads>1?0:1]))},
    writeStocks:async(_,wh,rows)=>writes.push(...rows),persistWbStockObservations:async(m,w,i,actual,pending)=>{saved={actual,pending}}};
   vm.runInNewContext(backend.slice(backend.indexOf('export function wbStockChanges(')).replace(/export /g,''),ctx);
-  const result=await ctx.syncWbStockMarket(market);
+  const result=await ctx.syncWbStockMarket(market,{zeroOnly});if(zeroOnly)assert.equal(saved.actual.size,2);
   assert.deepEqual(structuredClone(writes),[{chrtId:2,amount:0}]);
   assert.equal(result.confirmed,1);assert.equal(saved.actual.get(1),1);assert.equal(saved.actual.get(2),0);assert.equal(saved.pending.size,0);
  }
@@ -104,4 +104,13 @@ test('WB 429 backs off per cabinet and retries with a fresh synchronization',asy
  assert.equal((await ctx.syncWbStockMarket('WB1')).reason,'retry-scheduled');
  await ctx.syncWbStockMarket('WB2');timers[0].fn();
  assert.deepEqual(calls,['WB','WB2','WB']);
+});
+test('missing size label uses explicit barcode only for the matching WB characteristic',async()=>{
+ const src=readFileSync(new URL('../src/wb-sync.js',import.meta.url),'utf8');
+ const ctx={};
+ vm.runInNewContext(src.slice(src.indexOf('export async function resolveWbSizeOrders'),src.indexOf('async function upsert(market, rows)')).replace('export ',''),ctx);
+ const variant={market:'WB',barcode:'123',nmId:'4',chrtId:5,size:'18'};
+ const rows=[5,6].map(chrtId=>({sku:'group',productName:'ring',raw:{identity:{...variant,size:'',chrtId}}}));
+ await ctx.resolveWbSizeOrders({query:async()=>({rows:[{sku:'123',variant}]})},'WB',rows);
+ assert.deepEqual(rows.map(r=>r.sku),['123','group']);
 });

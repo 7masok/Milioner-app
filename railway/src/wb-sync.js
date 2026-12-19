@@ -547,12 +547,31 @@ async function syncFinanceReport(market, token) {
   }
 }
 
+// WB can omit techSize on FBS orders. Only prefer a size barcode when
+// both its explicit warehouse link and the WB characteristic agree.
+export async function resolveWbSizeOrders(client,market,rows){
+ if(!['WB','WB2'].includes(market))return;
+ const candidates=rows.filter(r=>r.raw?.identity?.barcode&&r.raw.identity.chrtId>0&&r.raw.identity.nmId&&r.raw.identity.barcode!==r.sku);
+ if(!candidates.length)return;
+ const links=await client.query(`SELECT l.sku,p.payload->'wbVariant' AS variant
+   FROM product_links l JOIN warehouse_products p ON p.id=l.product_id
+   WHERE l.market=$1 AND l.sku=ANY($2::text[]) AND p.payload->'wbVariant'->>'market'=$1`,
+   [market,[...new Set(candidates.map(r=>r.raw.identity.barcode))]]);
+ const byCode=new Map(links.rows.map(l=>[l.sku,l.variant]));
+ for(const row of candidates){
+  const i=row.raw.identity,v=byCode.get(i.barcode);
+  if(!v||v.market!==market||String(v.nmId)!==String(i.nmId)||Number(v.chrtId)!==i.chrtId||String(v.barcode)!==i.barcode)continue;
+  row.sku=i.barcode;
+  if(!i.size&&v.size)row.productName+=' · размер '+v.size;
+ }
+}
 async function upsert(market, rows) {
   if (!rows.length) return;
   const now = Date.now();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await resolveWbSizeOrders(client,market,rows);
     for (const row of rows) await client.query(`INSERT INTO marketplace_order_lines
       (market,order_id,code,entry_id,status,state,creation_date,sku,product_name,qty,unit_price,total_price,seller_delivery_cost,marketplace_fee,fee_source,raw_json,first_seen_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,0,'',$13,$14,$14)
