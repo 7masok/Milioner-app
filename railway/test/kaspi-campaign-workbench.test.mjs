@@ -914,6 +914,27 @@ test('active campaigns open the existing weekly table and edit only one chosen i
 });
 
 
+test('past campaign expansion and search never render the obsolete table; the shared table filters by that campaign',async()=>{
+ const panel=mount([
+  batch(18,1,[{date:'2026-11-16',sku:'A',amount:100,views:25,clicks:4}],'2026-11-16'),
+  batch(19,2,[{date:'2026-11-17',sku:'B',amount:20}]),
+ ],{},[],{},{kaspiAdsMatchProduct:row=>row.sku==='A'?product:other});
+ panel.change('view','history');
+ const campaign=panel.expand({kaCampaign:'42:18'});
+ assert.match(campaign,/data-ka-profit-campaign="42:18"/);
+ assert.doesNotMatch(campaign,/data-ka-product=|<small>Клики<\/small>/);
+ panel.input({matches:selector=>selector==='.kaw-search',value:'Брелок'});
+ assert.match(panel.content.innerHTML,/data-ka-profit-campaign="42:18"/);
+ assert.doesNotMatch(panel.content.innerHTML,/data-ka-product=|<small>Клики<\/small>/);
+ panel.click({kaProfitCampaign:'42:18',kaCampaignName:'Прошлая кампания'});
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/Прошлая кампания ×/);
+ assert.match(panel.innerHTML,/data-ka-profit-item="p"/);
+ assert.doesNotMatch(panel.innerHTML,/data-ka-profit-item="q"|data-ka-product=/);
+ panel.click({kaProfitCampaignClear:'1'});
+ assert.match(panel.innerHTML,/data-ka-profit-item="q"/);
+});
+
 test('test history uses Almaty dates, merges duplicate runs and omits unstarted bids',()=>{
  const price={productId:'p',accountId:'42',before:490,after:398,automatic:true,mandatory:true,startedAt:at-14*3600000};
  const old={productId:'q',accountId:'42',before:690,after:759,automatic:true,priceTestKind:'random',startedAt:at-16*3600000};

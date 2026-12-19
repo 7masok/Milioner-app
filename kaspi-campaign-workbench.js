@@ -1402,7 +1402,7 @@
       return status?[[id,status]]:[];
     }));
     const members=profitCampaign?new Set(reportFor(iso(at-days*DAY),iso(at-DAY)).rows
-      .filter(c=>c.latest&&c.key===profitCampaign).flatMap(c=>[...c.products.values()].filter(row=>row.productId).map(row=>String(row.productId)))):null;
+      .filter(c=>c.key===profitCampaign).flatMap(c=>[...c.products.values()].filter(row=>row.productId).map(row=>String(row.productId)))):null;
     const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys(),...(members||[])])]
       .filter(id=>!members||members.has(id));
     const itemName=id=>prod(id)?.name||weeks.find(w=>w.has(id))?.get(id)?.name||id;
@@ -1656,7 +1656,10 @@
         const body = () => {
           const legacy=campaign.manual?'<div class="kaw-panel kaw-note">Старый импорт</div>':'';
           if(!visible.length)return legacy+'<div class="kaw-panel kaw-note">Нет разбивки по товарам за период.</div>';
-          if(history)return legacy+visible.map(x=>renderRow(x,campaign)).join('');
+          const tableLink='<button type="button" data-ka-profit-campaign="'+esc(campaign.key)+'" data-ka-campaign-name="'+esc(campaign.name)+'">В таблицу</button>';
+          if(history)return legacy+(visible.some(({row})=>row.productId)
+            ?'<div class="kaw-controls">'+tableLink+'</div>'
+            :'<div class="kaw-panel kaw-note">Нет привязанных товаров для таблицы.</div>');
           const selected=campaignProductSelection.get(campaign.key);
           const item=visible.find(x=>campaignSelectionKey(x.row)===selected);
           const options=visible.map(({row})=>{
@@ -1665,7 +1668,7 @@
             return '<option value="'+esc(key)+'"'+(key===selected?' selected':'')+'>'+esc(label)+'</option>';
           }).join('');
           return legacy+'<div class="kaw-controls">'
-            +(campaign.manual?'':'<button type="button" data-ka-profit-campaign="'+esc(campaign.key)+'" data-ka-campaign-name="'+esc(campaign.name)+'">В таблицу</button>')
+            +(campaign.manual?'':tableLink)
             +'<select class="kaw-choice" data-ka-campaign-product="'+esc(campaign.key)+'" aria-label="Товар кампании">'
             +'<option value="">Настроить товар</option>'+options+'</select></div>'
             +(item?renderRow(item,campaign):'');
