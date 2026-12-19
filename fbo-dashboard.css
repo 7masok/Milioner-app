@@ -30,3 +30,26 @@ body:has(#fbo.active) .app>.fab{display:none}
 #fbo .fbo-product-toggle{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:4px 0;border:0;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
 #fbo .fbo-product-toggle strong,#fbo .fbo-product-toggle small{display:block}#fbo .fbo-product-toggle small{margin-top:3px;color:var(--fbo-muted);font-size:11px}
 #fbo .fbo-product-due{margin:8px 0 0;font-size:12px;font-weight:700;color:#875600}#fbo .fbo-product-targets{margin-top:12px;border-top:1px solid var(--line)}#fbo .fbo-product-targets>.fbo-card{padding:12px;background:#f8fafc}
+
+#fbo .fbo-card.fbo-product-group{padding:10px 12px;margin:7px 0;border-radius:15px;font-variant-numeric:tabular-nums}
+#fbo .fbo-product-toggle{min-height:40px;padding:0}
+#fbo .fbo-product-toggle strong{font-size:15px;overflow-wrap:anywhere}
+#fbo .fbo-product-group>.fbo-figures{margin:8px 0 4px}
+#fbo .fbo-product-group>.fbo-figures b{margin-top:2px;font-size:15px}
+#fbo .fbo-product-group>.fbo-figures div:first-child b{color:#087453}
+#fbo .fbo-product-group>.fbo-note,#fbo .fbo-ozon-title{margin:5px 0;color:var(--fbo-muted);font-size:11px;line-height:1.35}
+#fbo .fbo-product-targets{margin-top:8px;padding-top:3px}
+#fbo .fbo-directions-line{display:grid;grid-template-columns:minmax(0,1fr) 23% 16% 16% 12px;align-items:center;text-align:center;gap:2px;padding:0 4px}
+#fbo .fbo-columns{background:#f1f5f5;color:#526462;font-size:11px;min-height:30px;border-radius:8px}
+#fbo .fbo-directions-line>:first-child{text-align:left;overflow-wrap:anywhere}
+#fbo .fbo-direction{border-bottom:1px solid var(--line);margin:0;padding:0}
+#fbo .fbo-direction:last-child{border:0}
+#fbo summary.fbo-directions-line{list-style:none;min-height:46px;font-size:13px;font-weight:500;line-height:1.25;padding-block:4px;box-sizing:border-box}
+#fbo summary.fbo-directions-line::-webkit-details-marker{display:none}
+#fbo .fbo-directions-line small{display:block;font-size:10px;color:var(--fbo-muted);margin-top:2px}
+#fbo .fbo-directions-line .hot{color:#a3441a}
+#fbo .fbo-directions-line .send{background:#e6f6ee;color:#066744;padding:5px 1px;border-radius:7px;font-size:14px}
+#fbo .fbo-directions-line i{color:#778582;font:18px sans-serif}
+#fbo .fbo-direction[open]>summary i{transform:rotate(90deg)}
+#fbo .fbo-direction>.fbo-card{background:#f6f9fa;border:none;box-shadow:none;padding:9px;margin:0 0 6px;border-radius:10px;overflow-wrap:anywhere}
+@media(max-width:370px){#fbo .fbo-columns{font-size:10px}#fbo .fbo-card.fbo-product-group{padding:8px}}
