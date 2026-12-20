@@ -18,8 +18,12 @@ function businessMarketLabel(m=businessMarket){return m==='all'?'Kaspi + WB1 + W
 function businessMarketQuery(){return businessMarket==='all'?'':'&market='+encodeURIComponent(businessMarket)}
 function businessSnapshotKey(model){return model.period+':'+model.bounds.start+(businessMarket==='all'?'':':'+businessMarket)}
 function businessOpeningKey(value,market=businessMarket){try{const starts=typeof value==='string'?JSON.parse(value):value||{},markets=market==='all'?(window.unifiedWarehouseEnabled?selectedStoreIds('reports'):[...BUSINESS_SUPPORTED_MARKETS]):[market];return JSON.stringify(Object.fromEntries(markets.filter(m=>starts[m]).map(m=>[m,starts[m]])))}catch(_){return null}}
-function businessSyncMarket(){const market=businessSelectedMarket(),signature=businessOpeningKey(state?.settings?.reportStoreStarts,market);const selection=window.unifiedWarehouseEnabled?businessStoreSet(selectedStoreIds('reports').join(',')):'';if(market===businessMarket&&signature===businessOpeningSignature&&selection===businessSelection)return;businessSelection=selection;businessOpeningSignature=signature;businessMarket=market;businessScope++;businessDayChain=Promise.resolve();businessYearChain=Promise.resolve();businessRenderSeq++;businessLastModel=null;for(const cache of [businessModels,businessModelMeta,businessSummaryCache,businessBuildJobs,businessDays,businessDayJobs,businessMonthBases,businessWeekOrderCache,businessComparisonAttempts])cache.clear();businessCacheHydrated=false;businessDaysHydrated=false;businessMonthsHydrated=false;const suffix=(market==='all'?'':':'+market)+(businessSelection?':'+businessSelection:'');BUSINESS_CACHE_KEY='milioner_business_snapshots_calendar_v2'+suffix;BUSINESS_DAYS_KEY='milioner_business_days_v2'+suffix;BUSINESS_MONTHS_KEY='milioner_business_month_bases_v1'+suffix;}
-function businessStoreStart(m=businessMarket){const date=state?.settings?.reportStoreStarts?.[m];if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return 0;const t=Date.parse(date+'T00:00:00+05:00');return Number.isFinite(t)&&businessIsoDate(t)===date?t:0}
+function businessStoreDates(){
+ const settings=state?.settings||{},starts=settings.reportStoreStarts||{};
+ return window.unifiedWarehouseEnabled&&settings.infernoSettings?{...starts,WB3:settings.infernoSettings.reportStoreStarts?.WB||''}:starts;
+}
+function businessSyncMarket(){const market=businessSelectedMarket(),signature=businessOpeningKey(businessStoreDates(),market);const selection=window.unifiedWarehouseEnabled?businessStoreSet(selectedStoreIds('reports').join(',')):'';if(market===businessMarket&&signature===businessOpeningSignature&&selection===businessSelection)return;businessSelection=selection;businessOpeningSignature=signature;businessMarket=market;businessScope++;businessDayChain=Promise.resolve();businessYearChain=Promise.resolve();businessRenderSeq++;businessLastModel=null;for(const cache of [businessModels,businessModelMeta,businessSummaryCache,businessBuildJobs,businessDays,businessDayJobs,businessMonthBases,businessWeekOrderCache,businessComparisonAttempts])cache.clear();businessCacheHydrated=false;businessDaysHydrated=false;businessMonthsHydrated=false;const suffix=(market==='all'?'':':'+market)+(businessSelection?':'+businessSelection:'');BUSINESS_CACHE_KEY='milioner_business_snapshots_calendar_v2'+suffix;BUSINESS_DAYS_KEY='milioner_business_days_v2'+suffix;BUSINESS_MONTHS_KEY='milioner_business_month_bases_v1'+suffix;}
+function businessStoreStart(m=businessMarket){const date=businessStoreDates()[m];if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return 0;const t=Date.parse(date+'T00:00:00+05:00');return Number.isFinite(t)&&businessIsoDate(t)===date?t:0}
 function businessBeforeOpening(bounds){const markets=businessMarket==='all'?[...BUSINESS_SUPPORTED_MARKETS]:[businessMarket];return markets.every(m=>businessStoreStart(m)>0&&bounds.end<=businessStoreStart(m))}
 function businessScopeMatches(model){if(!model)return false;if(window.unifiedWarehouseEnabled){const selected=selectedStoreIds('reports');if(model.storeSelection!==undefined){if(businessStoreSet(model.storeSelection)!==businessStoreSet(selected.join(',')))return false}else{const nativeAll=selected.length===4&&['Kaspi','WB','WB2','Ozon'].every(m=>selected.includes(m)),nativeSingle=selected.length===1&&selected[0]!=='WB3'&&model.market===selected[0];if(!nativeAll&&!nativeSingle)return false;}}if(model.market&&model.market!==businessMarket)return false;if(model.storeStarts&&businessOpeningKey(model.storeStarts)!==businessOpeningSignature)return false;return businessMarket==='all'||[...(model.ordersPartialMarkets||[]),...(model.summary?.missingMarkets||[]),...Object.keys(model.summary?.sources||{})].every(m=>m===businessMarket)}
 function businessStamp(model){return {...model,...(window.unifiedWarehouseEnabled?{storeSelection:selectedStoreIds('reports').join(',')}:{}),market:businessMarket,storeStarts:businessOpeningSignature}}
@@ -40,7 +44,10 @@ function businessOrdersClosedReady(data,at,now=Date.now()){return Boolean(data&&
 function businessClosedReady(data,at,now=Date.now()){return Boolean(data&&Number(at)>=businessOrderRepairAt(data.bounds)&&data.bounds.end+2*86400000<=now&&at>=data.bounds.end+2*86400000&&!businessKaspiGap(data.bounds)&&!data.pending&&!data.ordersPartialMarkets?.length&&!data.summary?.missingMarkets?.length&&!data.summary?.partialOzonHistory)}
 function businessAnnualFloor(){return businessDayBounds(0).start-364*86400000}
 function businessOpeningModel(period,offset){const bounds=businessBounds(period,offset),empty=businessMissingComparison(period,offset);return businessStamp({...empty,unavailable:false,beforeOpening:true,yearOffset:period==='year'?offset:undefined,monthOffset:period==='month'?offset:undefined,weekOffset:period==='week'?offset:undefined,dayOffset:period==='day'?offset:undefined,summary:{revenue:0,qty:0,profit:0},netProfit:0,ordersReady:true,knownMonths:period==='year'?12:undefined,expectedMonths:period==='year'?12:undefined})}
-window.setBusinessStoreStart=function(value){if(businessMarket==='all')return;const date=String(value||''),t=Date.parse(date+'T00:00:00+05:00');if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(t)||businessIsoDate(t)!==date||t>businessDayBounds(0).start))return;state.settings.reportStoreStarts={...(state.settings.reportStoreStarts||{}),[businessMarket]:date};if(typeof save==='function')save();businessSyncMarket();return window.renderReports()};
+window.setBusinessStoreStart=function(value){if(businessMarket==='all')return;const date=String(value||''),t=Date.parse(date+'T00:00:00+05:00');if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(t)||businessIsoDate(t)!==date||t>businessDayBounds(0).start))return;if(businessMarket==='WB3'&&state.settings.infernoSettings){
+ const child=state.settings.infernoSettings;
+ child.reportStoreStarts={...(child.reportStoreStarts||{}),WB:date};
+}else state.settings.reportStoreStarts={...(state.settings.reportStoreStarts||{}),[businessMarket]:date};if(typeof save==='function')save();businessSyncMarket();return window.renderReports()};
 function businessPaintOpening(){const box=document.getElementById('businessStoreOpening');if(!box)return;box.hidden=businessMarket==='all';if(!box.hidden)box.innerHTML='<label class="business-sub">Начало работы '+businessMarketLabel()+' <input type="date" aria-label="Дата начала работы магазина" max="'+businessIsoDate(Date.now())+'" value="'+(businessStoreStart()?businessIsoDate(businessStoreStart()):'')+'" onchange="setBusinessStoreStart(this.value)"></label>'}
 const businessModelMeta=new Map(),businessBuildJobs=new Map();let businessCacheHydrated=false;
 let businessYearChain=Promise.resolve();
@@ -771,7 +778,9 @@ async function businessReadOnlineMonths(offset){
 }
 const businessOverviewJobs=new Map();
 function businessStoreSet(value){return String(value).split(',').sort().join(',')}
-function businessPinnedKey(period){return BUSINESS_CACHE_KEY+':ready:'+period}
+function businessPinnedKey(period,market=businessMarket){
+ return (market==='WB3'?'milioner_business_snapshots_calendar_v2:WB3:WB3':BUSINESS_CACHE_KEY)+':ready:'+period;
+}
 function businessRestorePinned(period,key){
  if(!businessUsesPreparedOverview(period)||businessModels.has(key))return;
  try{
@@ -815,6 +824,18 @@ async function businessPreloadCalendars(){
   try{
    const model=await businessFetchOverview(period,offset);
    if(scope===businessScope&&period===businessPeriod)businessPaintCompleted(key,model);
+  }catch{}
+ }
+ if(!window.unifiedWarehouseEnabled||businessMarket==='WB3'||!window.warehouseScope?.enabled)return;
+ for(const period of ['year','month']){
+  if(scope!==businessScope)return;
+  const start=businessBounds(period,businessSelectedOffset(period)).start;
+  try{
+   const res=await fetch(MILLIONER_API+'/api/unified/business-dashboard-overview?market=WB3&period='+period+'&start='+start,{cache:'no-store'});
+   if(!res.ok)continue;
+   const data=await res.json(),model=data.snapshot;
+   if(scope!==businessScope||data.version!==BUSINESS_CACHE_VERSION||model?.market!=='WB3'||model.storeSelection!=='WB3'||model.period!==period||model.bounds?.start!==start)continue;
+   localStorage.setItem(businessPinnedKey(period,'WB3'),JSON.stringify({version:data.version,at:Number(data.generatedAt)||Date.now(),model}));
   }catch{}
  }
 }

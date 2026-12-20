@@ -74,6 +74,14 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
   const markets=String(req.query.markets||req.query.market||'').split(',').filter(Boolean),allowed=['Kaspi','WB','WB2','WB3','Ozon'];
   const period=req.query.period,start=Number(req.query.start),range=preparedOverviewRange(period,start);
   if(!range||!markets.length||markets.some(m=>!allowed.includes(m))||new Set(markets).size!==markets.length)return res.status(400).json({ok:false,error:'Некорректный период или магазины'});
+  // Inferno already projects its own calendar. Do not transfer two years
+  // of daily events or build the same year again on the main server.
+  if(markets.length===1&&markets[0]==='WB3'){
+   const url='/api/business-dashboard-overview?market=WB&period='+period+'&start='+start+(req.query.refresh==='1'?'&refresh=1':'');
+   const data=scopeApiValue(await call(req,true,url));
+   if(data.snapshot)data.snapshot.storeSelection='WB3';
+   return res.json(data);
+  }
   const parts=await Promise.all(markets.map(async m=>{
    if(m!=='WB3')return readPreparedOverviewPart(m,range.from,range.to);
    try{

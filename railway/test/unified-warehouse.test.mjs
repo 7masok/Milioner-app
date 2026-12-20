@@ -32,6 +32,10 @@ async function fixture(t,numberShipments){
    }
    return Response.json({ok:true,exists:true,...current});
   }
+  if(path==='/api/business-dashboard-overview'){
+   assert.equal(key,'inferno');assert.equal(new URL(url).searchParams.get('market'),'WB');
+   return Response.json({ok:true,snapshot:{market:'WB',storeSelection:'WB',storeStarts:'{"WB":"2026-03-01"}',summary:{sources:{WB:{qty:32}}},ordersPartialMarkets:['WB'],yesterday:{market:'WB'}}});
+  }
   if(path==='/api/orders')return Response.json({ok:true,orders:[{orderId:'123',productId:'same',market:'WB',creationDate:key==='main'?1:2}]});
   if(path==='/api/wb-prices'){assert.equal(new URL(url).searchParams.get('market'),'WB');return Response.json({ok:true,market:'WB',products:[{productId:'same',nmId:'123'}]});}
   throw Error('unexpected '+url);
@@ -94,4 +98,15 @@ test('shipment numbers travel outside stored purchase rows and cover both wareho
  assert.deepEqual(f.writes,['main']);
  assert.equal(f.db.main.state.purchaseShipmentNumbers,undefined);
  assert.equal(f.db.inferno.state.purchaseShipmentNumbers,undefined);
+});
+test('WB3 alone returns the prepared Inferno calendar without daily payloads',async t=>{
+ const f=await fixture(t);
+ for(const period of ['month','year']){
+  const data=await f.read('/business-dashboard-overview?market=WB3&period='+period+'&start='+Date.parse('2025-01-01T00:00:00+05:00'));
+  assert.equal(data.snapshot.market,'WB3');assert.equal(data.snapshot.storeSelection,'WB3');
+  assert.equal(data.snapshot.yesterday.market,'WB3');
+  assert.deepEqual(data.snapshot.ordersPartialMarkets,['WB3']);
+  assert.equal(data.snapshot.summary.sources.WB3.qty,32);
+  assert.equal(JSON.parse(data.snapshot.storeStarts).WB3,'2026-03-01');
+ }
 });

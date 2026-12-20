@@ -5,13 +5,13 @@ import {readFileSync} from 'node:fs';
 import {businessCacheKey,validBusinessSnapshot} from '../src/business-dashboard-cache.js';
 const source=readFileSync(new URL('../../business-dashboard-v1.js',import.meta.url),'utf8');
 const DAY=86400000,NOW=Date.parse('2026-10-17T13:13:00+05:00');
-function fixture(saved={period:'year'}){
+function fixture(saved={period:'year'},unified=false){
  let now=NOW;
  class Clock extends Date{constructor(...args){super(...(args.length?args:[now]))}static now(){return now}}
  const elements=new Map(),storage=new Map([['milioner_business_dashboard_v1',JSON.stringify(saved)]]);
  const el=id=>{if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',dataset:{},classList:{contains:()=>true,toggle(){}},setAttribute(k,v){this[k]=v},addEventListener(){}});return elements.get(id)};
  for(const id of ['reports','businessDashboard','businessChart','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])el(id);
- const window={setTimeout:(cb,delay=0)=>delay?setTimeout(cb,delay).unref():cb(),clearTimeout};const ctx={window,Date:Clock,Intl,Map,Set,console:{warn(){}},state:{},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{readyState:'loading',getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[],addEventListener(){}},fmt:n=>String(n)+' ₸'};
+ const window={WAREHOUSE_SCOPE_CONFIG:{enabled:unified},setTimeout:(cb,delay=0)=>delay?setTimeout(cb,delay).unref():cb(),clearTimeout};const ctx={window,Date:Clock,Intl,Map,Set,console:{warn(){}},state:{},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{readyState:'loading',getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[],addEventListener(){}},fmt:n=>String(n)+' ₸'};
  vm.createContext(ctx);vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'window.testApi={businessPreloadCalendars,businessYearBounds,businessSelectedYearOffset,businessBuckets,businessBuildYearModel,businessYearFromMonths,businessPaint,businessPaintTabs,businessModelKey,businessLoadYearMonth,businessDays,businessMakeDay,businessRememberMonth,businessSaveDays,businessModelFromDays,businessServerRevisions,setServerManaged:()=>{businessServerManaged=true}};})();'),ctx);
  return{ctx,window,api:window.testApi,el,storage,setNow:t=>{now=t}};
 }
@@ -254,4 +254,25 @@ test('preload before opening Reports, restore with shuffled stores and isolate o
   assert.equal(reload.el('businessValue').textContent.includes('100'),ids===stores);
   await pending;
  }
+});
+
+test('WB3 is ready before switching from four stores and uses Inferno opening date',async()=>{
+ const f=fixture({period:'year'},true),selected=['Kaspi','WB','WB2','Ozon'];
+ f.window.BUSINESS_PREPARED_OVERVIEW=true;f.window.unifiedWarehouseEnabled=true;f.window.warehouseScope={enabled:true};
+ f.ctx.selectedStoreIds=()=>selected;f.window.getReportMarket=()=>selected.length===1?selected[0]:'all';
+ f.ctx.state.settings={infernoSettings:{reportStoreStarts:{WB:'2026-01-05'}}};
+ f.ctx.MILLIONER_API='https://example.invalid';
+ f.ctx.fetch=async url=>{
+  const q=new URL(url).searchParams,start=Number(q.get('start')),period=q.get('period');
+  const wb3=q.get('market')==='WB3',previous=monthData({start:start-31*DAY,end:start});
+  return {ok:true,json:async()=>({version:'calendar-v2',generatedAt:NOW,snapshot:{
+   ...monthData({start,end:start+28*DAY},wb3?317:111),market:wb3?'WB3':'all',period,storeSelection:wb3?'WB3':selected.join(','),
+   storeStarts:wb3?'{"WB3":"2026-01-05"}':'{}',yesterday:previous,yesterdayCompare:previous
+  }})};
+ };
+ await f.api.businessPreloadCalendars();
+ selected.splice(0,4,'WB3');f.ctx.fetch=async()=>{throw Error('offline')};
+ const rendering=f.window.renderBusinessDashboard(false);
+ assert.match(f.el('businessValue').textContent,/317/);
+ await rendering;
 });
