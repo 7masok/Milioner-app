@@ -358,22 +358,7 @@
     .kaw-weekly-body { padding:0 10px 10px; }
     #adsKaspiPanel,#kaspiAdsCanvas { min-inline-size:0;max-inline-size:100%; }
     #kaspiAdsCanvas { width:100%; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-header,#kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week {
-      grid-template-columns:minmax(0,1.25fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.8fr) minmax(0,.85fr) minmax(0,.9fr) minmax(0,.78fr) minmax(0,.87fr) minmax(0,.7fr) minmax(0,.86fr) minmax(0,.94fr) minmax(0,1fr);
-      gap:2px;padding:4px 2px;font-size:clamp(7px,2vw,11px);line-height:1.2;
-    }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-grid { padding:0 2px 3px; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week small,#kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week .kaw-profit-provisional { font-size:.9em; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary { gap:4px;font-size:11px;padding:8px 5px; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary span { white-space:normal; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary>span:last-child { max-inline-size:5em;overflow-wrap:anywhere; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-note { font-size:10px; }
     .kaw-week-now { display:block;color:#62558d;font-weight:700; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-controls .kaw-choice:only-child { width:100%; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-scroll { overflow:visible; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-swipe { display:none; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-header>:first-child,
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-week>:first-child { position:static;background:transparent;box-shadow:none; }
     .kaw-profit-header>b { min-width:0;overflow-wrap:anywhere; }
     #adsKaspiPanel.kaw-profit-full { position:fixed!important;margin:0;inset:0;z-index:1500;overflow:auto;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));background:var(--ka-bg,#fff); }
     .kaw-profit-item { border:1px solid var(--ka-border);border-radius:12px;margin:8px 0;overflow:hidden; }
@@ -392,7 +377,6 @@
 
     .kaw-profit-item.kaw-profit-out { border-color:#e3b867; }
     .kaw-profit-item.kaw-profit-out>summary { background:#fff4d9; }
-    #kaspiAdsCanvas.kaw-fit-tab .kaw-profit-item>summary { grid-template-columns:minmax(22px,auto) minmax(0,1fr) auto auto auto; }
     .kaw-auto-settings { margin:8px 0;padding:9px;border:1px solid var(--ka-border);border-radius:9px; }
     .kaw-auto-settings summary { font-weight:650;font-size:13px; }
     .kaw-test-daily { padding:6px 0;border-bottom:1px solid var(--ka-border); }
@@ -410,9 +394,12 @@
     .kaw-change.down { color:#ac2934;font-weight:700; }
     .kaw-profit-scroll { max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin; }
     .kaw-profit-scroll:focus-visible { outline:2px solid var(--ka-violet);outline-offset:-2px; }
-    .kaw-profit-swipe { padding:0 8px;margin:5px 0;color:var(--ka-muted);font-size:11px; }
-    .kaw-profit-swipe { display:none; }
-    .kaw-profit-grid { padding:0 6px 6px;min-width:0; }
+    .kaw-profit-grid { padding:0 6px 6px;min-width:920px; }
+    @media (max-width:819px) {
+      .kaw-profit-item>summary { grid-template-columns:minmax(22px,auto) minmax(0,1fr) auto auto auto;gap:4px;font-size:11px;padding:8px 5px; }
+      .kaw-profit-item>summary span { white-space:normal; }
+      .kaw-profit-item>summary>span:last-child { max-inline-size:5em;overflow-wrap:anywhere; }
+    }
     .kaw-profit-header,.kaw-profit-week { display:grid;grid-template-columns:76px minmax(68px,1.2fr) repeat(8,minmax(43px,1fr)) repeat(2,minmax(65px,1.2fr));gap:5px; }
     .kaw-profit-header { padding:6px 7px 6px 10px;color:var(--ka-muted);font-size:11px; }
     .kaw-profit-week { --ka-week-bg:#fff;padding:7px;margin:4px 0;border-inline-start:3px solid var(--ka-border);background:var(--ka-week-bg);font-size:12px; }
@@ -1416,16 +1403,18 @@
     }
     const sortedByProfit=(items,week)=>items.sort((a,b)=>(week.get(b)?.profit??-Infinity)-(week.get(a)?.profit??-Infinity)
       ||itemName(a).localeCompare(itemName(b),'ru',{numeric:true})||a.localeCompare(b));
-    const ranked=sortedByProfit([...ids],weeks[0]);
+    const hasCurrentProfit=ids.some(id=>weeks[0].get(id)?.profit!=null);
+    const useLastWeek=!hasCurrentProfit&&ids.some(id=>weeks[1].get(id)?.profit!=null);
+    const ranked=sortedByProfit([...ids],weeks[useLastWeek?1:0]);
     const currentPlaces=new Map(ranked.map((id,i)=>[id,i+1]));
     const placesByWeek=weeks.map(week=>new Map(sortedByProfit([...week.keys()].filter(id=>week.get(id)?.profit!=null),week)
       .map((id,i)=>[id,i+1])));
-    const rankMarkup=(place,prior,weekly=false,estimated=false)=>{
+    const rankMarkup=(place,prior,weekly=false,estimated=false,previousWeek=false)=>{
       const move=place!=null&&prior!=null?prior-place:null;
-      const help=(move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
+      const help=previousWeek?'За прошлую неделю':(move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
         (move>0?'Поднялся':'Опустился')+' на '+Math.abs(move)+' · было '+prior)
         +(estimated?' · расчёт предварительный':'');
-      if(weekly&&place==null)return '';
+      if(place==null)return weekly?'':'<span class="kaw-profit-rank" aria-label="Место пока не рассчитано">—</span>';
       const tag=weekly?'span':'small';
       return '<span class="'+(weekly?'kaw-week-rank':'kaw-profit-rank')+'" aria-label="'+esc('Место '+place+'. '+help)+'" title="'+esc(help)+'">'
         +'<b>'+(weekly?'№':'')+place+'</b>'+(move?'<'+tag+' class="kaw-change '+(move>0?'up':'down')+'">'+(move>0?'↑':'↓')+Math.abs(move)+'</'+tag+'>':
@@ -1460,7 +1449,8 @@
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
-      const rank=rankMarkup(currentPlaces.get(id),current?.profit!=null?placesByWeek[6].get(id):null);
+      const rank=useLastWeek?rankMarkup(placesByWeek[1].get(id),null,false,false,true)
+        :rankMarkup(hasCurrentProfit?currentPlaces.get(id):null,current?.profit!=null?placesByWeek[6].get(id):null);
       const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
       const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
       const testBadge=priceTest?'<small class="kaw-test-badge kaw-test-meter"'+meter+'>Тест · '+esc(priceTest.label)+'</small>':'';
@@ -1501,25 +1491,18 @@
     }).join('');
     return heading+control+settings
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
+      +(useLastWeek?'<div class="kaw-note">Порядок по прибыли за прошлую неделю</div>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
 
-  function fitKaspiTable(){
-    const outer=document.getElementById('adsKaspiPanel'), canvas=document.getElementById('kaspiAdsCanvas');
-    if(!outer||!canvas)return;
-    const full=mode==='profit'&&profitTableFull;
-    outer.classList.toggle('kaw-profit-full',full);
-    const style=typeof getComputedStyle==='function'?getComputedStyle(outer):null;
-    const padding=(parseFloat(style?.paddingLeft)||0)+(parseFloat(style?.paddingRight)||0);
-    const width=outer.clientWidth-padding;
-    const fit=mode==='profit'&&width>0&&width<820;
-    canvas.classList.toggle('kaw-fit-tab',fit);
+  function applyKaspiFullscreen(){
+    document.getElementById('adsKaspiPanel')?.classList.toggle('kaw-profit-full',mode==='profit'&&profitTableFull);
   }
 
   function draw(refresh = true) {
     const panel = root();
     if (!panel || panel.closest('[hidden]')) return;
-    fitKaspiTable();
+    applyKaspiFullscreen();
     if(mode==='profit'){
       const at=Date.now(),weeks=profitTablePeriods(at);
       if(refresh||data?.from!==weeks[5].from||data?.to!==weeks[0].to)readAnalytics(weeks[5].from,weeks[0].to,{},at);
@@ -1716,8 +1699,6 @@
     }
     if (!rendered) {
       rendered = true;
-      const adsPanel=document.getElementById('adsKaspiPanel');
-      if(adsPanel&&typeof ResizeObserver==='function')new ResizeObserver(fitKaspiTable).observe(adsPanel);
       panel.addEventListener('toggle', event => {
         if(event.target.dataset?.kaTestHistory!==undefined&&panel.contains(event.target)){testHistoryOpen=event.target.open;return;}
         if(event.target.dataset?.kaTestPast!==undefined&&panel.contains(event.target)){testHistoryPastOpen=event.target.open;return;}
