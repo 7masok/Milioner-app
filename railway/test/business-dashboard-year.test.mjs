@@ -276,3 +276,46 @@ test('WB3 is ready before switching from four stores and uses Inferno opening da
  assert.match(f.el('businessValue').textContent,/317/);
  await rendering;
 });
+
+test('all 31 nonempty selections from five cached stores add locally, including previous periods and weighted coverage',async()=>{
+ const ids=['Kaspi','WB','WB2','WB3','Ozon'];
+ for(const period of ['year','month']){
+  const selected=[...ids],f=fixture({period},true);
+  f.window.BUSINESS_PREPARED_OVERVIEW=true;f.window.unifiedWarehouseEnabled=true;f.window.warehouseScope={enabled:true};
+  f.ctx.selectedStoreIds=()=>selected;f.window.getReportMarket=()=>selected.length===1?selected[0]:'all';
+  f.ctx.MILLIONER_API='https://example.invalid';
+  const calls=[];
+  f.ctx.fetch=async url=>{
+   calls.push(url);
+   const q=new URL(url).searchParams,start=Number(q.get('start')),period=q.get('period');
+   function entry(id){
+    const n=2**ids.indexOf(id);
+    function part(at,amount){
+     const model=monthData({start:at,end:at+28*DAY},amount);
+     model.orders.coverage=id==='Kaspi'?0:1;
+     return {...model,period,market:id,storeSelection:id};
+    }
+    return {version:'calendar-v2',generatedAt:NOW,snapshot:{...part(start,n),yesterday:part(start-31*DAY,3*n),yesterdayCompare:part(start-31*DAY,2*n)}};
+   }
+   const data=q.get('market')==='WB3'?entry('WB3'):{stores:Object.fromEntries(ids.filter(x=>x!=='WB3').map(x=>[x,entry(x)]))};
+   return {ok:true,json:async()=>data};
+  };
+  await f.api.businessPreloadCalendars();
+  assert.equal(calls.length,4);
+  for(let mask=1;mask<=31;mask++){
+   selected.splice(0,5,...ids.filter((_,i)=>mask&(1<<i)));
+   const result=await f.window.renderBusinessDashboard(false);
+   assert.equal(result.orders.amount,mask);
+   assert.equal(result.orders.coverage,(mask-(mask&1))/mask);
+   assert.equal(result.orders.qty,selected.length*2);
+   assert.equal(result.orders.orderCount,selected.length);
+   assert.equal(result.summary.revenue,mask/2);
+   assert.equal(result.summary.profit,10*selected.length);
+   assert.equal(result.buckets[0].orders,mask);
+   assert.equal(result.buckets[0].orderProfit,20*selected.length);
+   assert.equal(result.yesterday.orders.amount,mask*3);
+   assert.equal(result.yesterdayCompare.orders.amount,mask*2);
+  }
+  assert.equal(calls.length,4);
+ }
+});

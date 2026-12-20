@@ -14,7 +14,9 @@ const BUSINESS_CACHE_VERSION='calendar-v2';let BUSINESS_CACHE_KEY='milioner_busi
 let businessSelection='',businessMarket='all',businessScope=0,businessOpeningSignature='{}';
 function businessSelectedMarket(){const m=typeof window.getReportMarket==='function'?window.getReportMarket():state?.settings?.reportMarket;return BUSINESS_SUPPORTED_MARKETS.has(m)?m:'all'}
 function businessIncludesMarket(m){return window.unifiedWarehouseEnabled?selectedStoreIds('reports').includes(m):businessMarket==='all'||businessMarket===m}
-function businessMarketLabel(m=businessMarket){return m==='all'?'Kaspi + WB1 + WB2 + Ozon':m==='WB'?'WB 1':m==='WB2'?'WB 2':m}
+function businessMarketLabel(m=businessMarket){
+ if(m==='all'&&window.unifiedWarehouseEnabled)return selectedStoreIds('reports').map(id=>id==='WB'?'WB1':id).join(' + ');
+ return m==='all'?'Kaspi + WB1 + WB2 + Ozon':m==='WB'?'WB 1':m==='WB2'?'WB 2':m}
 function businessMarketQuery(){return businessMarket==='all'?'':'&market='+encodeURIComponent(businessMarket)}
 function businessSnapshotKey(model){return model.period+':'+model.bounds.start+(businessMarket==='all'?'':':'+businessMarket)}
 function businessOpeningKey(value,market=businessMarket){try{const starts=typeof value==='string'?JSON.parse(value):value||{},markets=market==='all'?(window.unifiedWarehouseEnabled?selectedStoreIds('reports'):[...BUSINESS_SUPPORTED_MARKETS]):[market];return JSON.stringify(Object.fromEntries(markets.filter(m=>starts[m]).map(m=>[m,starts[m]])))}catch(_){return null}}
@@ -776,13 +778,109 @@ function businessStoreOnline(model,revision){
 async function businessReadOnlineMonths(offset){
  if(typeof fetch!=='function')return;const scope=businessScope,from=businessYearBounds(offset-1).start,to=businessYearBounds(offset).end,response=await fetch(MILLIONER_API+'/api/business-dashboard-months?from='+from+'&to='+to+businessMarketQuery(),{cache:'no-store'});if(!response.ok)return;const data=await response.json();if(scope!==businessScope||data?.version!==BUSINESS_CACHE_VERSION)return;businessHydrateMonths();for(const row of data.months||[]){businessRememberMonth(row.month,row.generatedAt,row.fresh?data.sourceRevision:null);const cached=businessMonthBases.get(row.month?.bounds?.start);if(cached)cached.stale=!row.fresh&&cached.at<=row.generatedAt||cached.revision!==data.sourceRevision}businessSaveMonths();
 }
+// Keep source calendars separate from selection-specific models (cleared on every toggle).
+const storeCalendars=new Map(),calendarDownloads=new Map();
+function useStoreCalendars(period){
+ return businessUsesPreparedOverview(period)&&window.unifiedWarehouseEnabled&&window.warehouseScope?.enabled&&selectedStoreIds('reports').length>0;
+}
+function combineCalendarPeriod(rows){
+ const first=rows[0],sum=(items,k)=>items.reduce((n,x)=>n+(Number(x[k])||0),0);
+ if(rows.length===1)return first;
+ const orders={};
+ for(const k of ['amount','qty','profit','orderCount','coveredQty'])orders[k]=sum(rows.map(r=>r.orders),k);
+ orders.coveredAmount=rows.reduce((n,r)=>n+(r.orders.coveredAmount??r.orders.amount*(r.orders.coverage||0)),0);
+ orders.coverage=orders.amount>0?orders.coveredAmount/orders.amount:1;
+ const summary=businessCombineSummary(rows.map(r=>r.summary));
+ const buckets=first.buckets.map((b,i)=>{
+  const parts=rows.map(r=>r.buckets[i]).filter(x=>x&&x.start===b.start);
+  const valid=parts.filter(x=>!x.unavailable&&!x.future);
+  const out=businessEmptyBucket(b.start,b.end,b.label);
+  for(const k of ['orders','orderQty','orderProfit'])out[k]=sum(valid,k);
+  businessCopyBuyouts(out,valid);
+  out.future=parts.every(x=>x.future);
+  out.unavailable=!out.future&&!valid.length;
+  for(const k of ['finance','profit','orderProfit']){
+   out[k+'Unavailable']=valid.length>0&&valid.every(x=>x[k+'Unavailable']);
+   out[k+'Partial']=valid.length!==rows.length||valid.some(x=>x[k+'Partial']||x[k+'Unavailable']);
+  }
+  return out;
+ });
+ const partial=rows.some(r=>r.pending||r.missingDays||r.yearPartial||r.unavailable&&!r.beforeOpening);
+ const knownMonths=buckets.filter(b=>!b.future&&!b.unavailable).length;
+ const result={...first,buckets,summary,orders,netProfit:summary.profit,
+  beforeOpening:rows.every(r=>r.beforeOpening),unavailable:rows.some(r=>r.unavailable&&!r.beforeOpening),
+  pending:partial,ordersReady:rows.every(r=>!r.pending||r.ordersReady),
+  ordersPartialMarkets:[...new Set(rows.flatMap(r=>r.ordersPartialMarkets||[]))],
+  hourly:{ozonHourlyComplete:rows.every(r=>r.hourly?.ozonHourlyComplete!==false)}};
+ if(first.period==='year')Object.assign(result,{knownMonths,yearPartial:rows.some(r=>r.yearPartial),partialMonths:Math.max(...rows.map(r=>r.partialMonths||0))});
+ else result.missingDays=Math.max(...rows.map(r=>r.missingDays||0));
+ return businessStamp(result);
+}
+function calendarStoreKey(period,start,id){return 'calendar-stores-v1:'+period+':'+start+':'+id}
+function readStoreCalendar(period,start,id){
+ const key=calendarStoreKey(period,start,id);
+ let row=storeCalendars.get(key);
+ if(!row)try{row=JSON.parse(localStorage.getItem('calendar-stores-v1:'+period+':'+id))}catch{}
+ const m=row?.snapshot;
+ if(row?.version!==BUSINESS_CACHE_VERSION||m?.period!==period||m.bounds?.start!==start||m.market!==id||m.storeSelection!==id||
+    !Array.isArray(m.buckets)||!m.yesterday||!m.yesterdayCompare||businessOpeningKey(m.storeStarts,id)!==businessOpeningKey(businessStoreDates(),id))return null;
+ return row;
+}
+function cachedSelection(period,start){
+ const ids=selectedStoreIds('reports'),parts=ids.map(id=>readStoreCalendar(period,start,id));
+ if(!ids.length||parts.some(p=>!p))return null;
+ const models=parts.map(p=>p.snapshot);
+ const model=businessStamp({...combineCalendarPeriod(models),
+   yesterday:combineCalendarPeriod(models.map(m=>m.yesterday)),
+   yesterdayCompare:combineCalendarPeriod(models.map(m=>m.yesterdayCompare))});
+ return {snapshot:model,version:BUSINESS_CACHE_VERSION,generatedAt:Math.min(...parts.map(p=>p.generatedAt)),
+  loaded:Math.min(...parts.map(p=>p.loaded||0))};
+}
+function downloadStoreCalendars(period,start,child,force=false){
+ const key=[period,start,child].join(':');
+ if(calendarDownloads.has(key))return calendarDownloads.get(key);
+ const job=(async()=>{
+  const route=child?'/api/unified/business-dashboard-overview?market=WB3&':'/api/business-calendar-stores?';
+  const res=await fetch(MILLIONER_API+route+'period='+period+'&start='+start+(force?'&refresh=1':''),{cache:'no-store'});
+  if(!res.ok)throw Error('Не удалось обновить сводки');
+  const data=await res.json(),stores=child?{WB3:data}:data.stores;
+  for(const id of child?['WB3']:['Kaspi','WB','WB2','Ozon']){
+   const row=stores?.[id],m=row?.snapshot;
+   if(row?.version!==BUSINESS_CACHE_VERSION||m?.market!==id||m.storeSelection!==id||m.period!==period||m.bounds?.start!==start)continue;
+   row.loaded=Date.now();
+   const k=calendarStoreKey(period,start,id);
+   storeCalendars.delete(k);storeCalendars.set(k,row);
+   while(storeCalendars.size>40)storeCalendars.delete(storeCalendars.keys().next().value);
+   if(start===businessBounds(period,businessSelectedOffset(period)).start)
+    try{localStorage.setItem('calendar-stores-v1:'+period+':'+id,JSON.stringify(row))}catch{}
+  }
+ })().finally(()=>calendarDownloads.delete(key));
+ calendarDownloads.set(key,job);
+ return job;
+}
+async function loadSelection(period,start,force){
+ const ids=selectedStoreIds('reports'),cached=cachedSelection(period,start);
+ if(!force&&cached&&Date.now()-cached.loaded<300000)return cached;
+ await Promise.all([...(ids.some(id=>id!=='WB3')?[downloadStoreCalendars(period,start,false,force)]:[]),
+    ...(ids.includes('WB3')?[downloadStoreCalendars(period,start,true,force)]:[])]);
+ return cachedSelection(period,start);
+}
 const businessOverviewJobs=new Map();
 function businessStoreSet(value){return String(value).split(',').sort().join(',')}
 function businessPinnedKey(period,market=businessMarket){
  return (market==='WB3'?'milioner_business_snapshots_calendar_v2:WB3:WB3':BUSINESS_CACHE_KEY)+':ready:'+period;
 }
 function businessRestorePinned(period,key){
- if(!businessUsesPreparedOverview(period)||businessModels.has(key))return;
+ if(!businessUsesPreparedOverview(period))return;
+ if(useStoreCalendars(period)){
+  const ready=cachedSelection(period,Number(key.split(':')[1]));
+  if(ready){
+   businessServerManaged=true;
+   businessModels.set(key,ready.snapshot);businessModelMeta.set(key,{at:ready.generatedAt});
+   return;
+  }
+ }
+ if(businessModels.has(key))return;
  try{
   const row=JSON.parse(localStorage.getItem(businessPinnedKey(period)));
   if(row?.version!==BUSINESS_CACHE_VERSION||!businessScopeMatches(row.model)||businessSnapshotKey(row.model)!==key||!Array.isArray(row.model.buckets))return;
@@ -794,17 +892,27 @@ function businessFetchOverview(period,offset,force=false){
  if(businessOverviewJobs.has(jobKey))return businessOverviewJobs.get(jobKey);
  const start=businessBounds(period,offset).start;
  const job=(async()=>{
-  const url=MILLIONER_API+'/api/business-dashboard-overview?period='+period+'&start='+start+businessMarketQuery();
-  const res=await fetch(url+(force?'&refresh=1':''),{cache:'no-store'});
-  if(!res.ok)throw Error('Сохранённая сводка недоступна');
-  const data=await res.json(),model=data.snapshot;
+  let data;
+  if(useStoreCalendars(period))data=await loadSelection(period,start,force);
+  else{
+   const url=MILLIONER_API+'/api/business-dashboard-overview?period='+period+'&start='+start+businessMarketQuery();
+   const res=await fetch(url+(force?'&refresh=1':''),{cache:'no-store'});
+   if(!res.ok)throw Error('Сохранённая сводка недоступна');
+   data=await res.json();
+  }
+  const model=data?.snapshot;
   if(scope!==businessScope)throw Object.assign(Error('Другой магазин'),{businessCancelled:true});
   businessServerManaged=true;
-  if(data.version!==BUSINESS_CACHE_VERSION||!model||!businessScopeMatches(model)||businessSnapshotKey(model)!==key)
+  if(data?.version!==BUSINESS_CACHE_VERSION||!model||!businessScopeMatches(model)||businessSnapshotKey(model)!==key)
    throw Object.assign(Error('Сводка ещё не готова'),{businessHistoryPending:true});
   const at=Number(data.generatedAt)||Date.now();
   const saved=businessModels.get(key);
   if(!force&&saved&&Number(saved.knownMonths)>Number(model.knownMonths))return saved;
+  if(useStoreCalendars(period)){
+   businessModels.set(key,model);businessModelMeta.set(key,{at});
+   while(businessModels.size>16){const old=businessModels.keys().next().value;businessModels.delete(old);businessModelMeta.delete(old)}
+   return model;
+  }
   businessRememberModel(key,model,at);
   if(offset===businessSelectedOffset(period)){
    try{localStorage.setItem(businessPinnedKey(period),JSON.stringify({version:BUSINESS_CACHE_VERSION,at,model:businessModels.get(key)}))}catch{}
@@ -818,24 +926,22 @@ async function businessPreloadCalendars(){
  businessSyncMarket();businessHydrateModels();
  const scope=businessScope;
  for(const period of businessPeriod==='month'?['month','year']:['year','month']){
-  if(scope!==businessScope)return;
   const offset=businessSelectedOffset(period),key=businessModelKey(period,offset);
+  if(useStoreCalendars(period)){
+   const start=businessBounds(period,offset).start;
+   await Promise.allSettled([false,true].map(async child=>{
+    await downloadStoreCalendars(period,start,child);
+    if(period!==businessPeriod||key!==businessModelKey())return;
+    const ready=cachedSelection(period,start);
+    if(ready){businessRestorePinned(period,key);businessPaintCompleted(key,ready.snapshot)}
+   }));
+   continue;
+  }
+  if(scope!==businessScope)return;
   businessRestorePinned(period,key);
   try{
    const model=await businessFetchOverview(period,offset);
    if(scope===businessScope&&period===businessPeriod)businessPaintCompleted(key,model);
-  }catch{}
- }
- if(!window.unifiedWarehouseEnabled||businessMarket==='WB3'||!window.warehouseScope?.enabled)return;
- for(const period of ['year','month']){
-  if(scope!==businessScope)return;
-  const start=businessBounds(period,businessSelectedOffset(period)).start;
-  try{
-   const res=await fetch(MILLIONER_API+'/api/unified/business-dashboard-overview?market=WB3&period='+period+'&start='+start,{cache:'no-store'});
-   if(!res.ok)continue;
-   const data=await res.json(),model=data.snapshot;
-   if(scope!==businessScope||data.version!==BUSINESS_CACHE_VERSION||model?.market!=='WB3'||model.storeSelection!=='WB3'||model.period!==period||model.bounds?.start!==start)continue;
-   localStorage.setItem(businessPinnedKey(period,'WB3'),JSON.stringify({version:data.version,at:Number(data.generatedAt)||Date.now(),model}));
   }catch{}
  }
 }
@@ -922,6 +1028,12 @@ function businessProgressStats(){
  return{ready,total,from,end,kind,unsaved,saveError,...bounds};
 }
 function businessProgressInfo(){
+ if(useStoreCalendars(businessPeriod)){
+  const model=businessLastModel;
+  const orders=businessMetric==='orders'||businessMetric==='orderProfit';
+  const incomplete=model&&(model.yearPartial||model.missingDays||(orders?model.ordersPartialMarkets?.length||model.pending&&!model.ordersReady:model.pending||model.summary?.missingMarkets?.length||model.summary?.partialOzonHistory));
+  return {state:incomplete?'waiting':'ready',title:'Неполные данные',label:'Показана сумма по доступным данным',detail:'Сводка обновится автоматически',total:0,ready:0};
+ }
  let stats=businessProgressStats();const stored=businessProgressSnapshots.get(businessMarket),snapshot=stored?.rangeKey&&stored.rangeKey!==businessProgressKey()?null:stored,preparation=businessPreparation.get(businessScope),run=preparation&&(!preparation.key||preparation.key===businessWarmKey())&&(!preparation.from||preparation.from<stats.end&&preparation.to>stats.from)?preparation:null,sources=(snapshot?.sources||[]).filter(s=>s.kind===stats.kind),fresh=snapshot&&Date.now()-snapshot.checkedAt<60000,issue=sources.find(s=>s.error),waiting=sources.filter(s=>s.nextAt>Date.now()&&['paused','waiting'].includes(s.status)).sort((a,b)=>a.nextAt-b.nextAt)[0],loading=fresh&&sources.some(s=>s.status==='loading'),label=(stats.kind==='orders'?'Заказы':'Финансы')+' · подготовлено '+stats.ready+' из '+stats.total+' дней';
  if(snapshot?.serverManaged&&snapshot.preparation){
   const p=snapshot.preparation,confirmed=stats.kind==='orders'?p.orders:p.finance,saved=p.saved??confirmed,waiting=saved>=p.total&&confirmed<p.total;
@@ -959,9 +1071,13 @@ function businessPaintLoadProgress(){
  return info;
 }
 function businessPollLoadProgress(){
+ if(useStoreCalendars(businessPeriod)){
+  if(businessProgressTimer)window.clearTimeout?.(businessProgressTimer);
+  return;
+ }
  if(document.hidden||!document.getElementById('reports')?.classList.contains('active')||typeof fetch!=='function')return;
  if(businessProgressTimer)window.clearTimeout?.(businessProgressTimer);const scope=businessScope,market=businessMarket,range=businessProgressBounds(),rangeKey=businessProgressKey();if(range.beforeOpening){businessPaintLoadProgress();return}if(businessProgressRequest?.scope===scope&&businessProgressRequest.rangeKey===rangeKey)return businessProgressRequest.promise;
- const promise=(async()=>{try{const response=await fetch(MILLIONER_API+'/api/business-dashboard-progress?market='+encodeURIComponent(market)+'&from='+range.start+'&to='+range.end,{cache:'no-store',...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(10000)}:{})});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(scope!==businessScope||rangeKey!==businessProgressKey())return;if(data?.ok!==true||data.market!==market||!Array.isArray(data.sources))throw Error('Статус загрузки недоступен');businessProgressSnapshots.set(market,{...data,rangeKey,checkedAt:Date.now()});if(data.serverManaged){businessServerManaged=true;const next=data.preparation?.revisions||[],changed=JSON.stringify(businessServerRevisions)!==JSON.stringify(next);businessServerRevisions.splice(0,businessServerRevisions.length,...next);if((changed||!businessLastModel)&&!businessBuildJobs.has(businessModelKey()))void window.renderBusinessDashboard(true,(window.BUSINESS_PREPARED_OVERVIEW&&['year','month'].includes(businessPeriod))||businessPeriod==='year'&&data.preparation?.saved>=data.preparation?.total)}if(data.historyRepairs?.market==='Kaspi'){const changed=JSON.stringify([businessKaspiHistory?.gaps,businessKaspiHistory?.repairRevisions])!==JSON.stringify([data.historyRepairs.gaps,data.historyRepairs.repairRevisions]);businessKaspiHistory=data.historyRepairs;if(changed&&businessLastModel){businessPaint(businessLastModel);void window.renderBusinessDashboard(false)}}}catch(_){if(scope===businessScope&&rangeKey===businessProgressKey())businessProgressSnapshots.set(market,{rangeKey,readError:true,checkedAt:Date.now()})}finally{if(scope===businessScope&&rangeKey===businessProgressKey()){businessPaintLoadProgress();businessProgressRequest=null;if(!document.hidden&&document.getElementById('reports')?.classList.contains('active')&&typeof window.setTimeout==='function'){
+ const promise=(async()=>{try{const response=await fetch(MILLIONER_API+'/api/business-dashboard-progress?market='+encodeURIComponent(market)+'&from='+range.start+'&to='+range.end,{cache:'no-store',...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(10000)}:{})});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(scope!==businessScope||rangeKey!==businessProgressKey())return;if(data?.ok!==true||data.market!==market||!Array.isArray(data.sources))throw Error('Статус загрузки недоступен');businessProgressSnapshots.set(market,{...data,rangeKey,checkedAt:Date.now()});if(data.serverManaged){businessServerManaged=true;const next=data.preparation?.revisions||[],changed=JSON.stringify(businessServerRevisions)!==JSON.stringify(next);businessServerRevisions.splice(0,businessServerRevisions.length,...next);if(!useStoreCalendars(businessPeriod)&&(changed||!businessLastModel)&&!businessBuildJobs.has(businessModelKey()))void window.renderBusinessDashboard(true,(window.BUSINESS_PREPARED_OVERVIEW&&['year','month'].includes(businessPeriod))||businessPeriod==='year'&&data.preparation?.saved>=data.preparation?.total)}if(data.historyRepairs?.market==='Kaspi'){const changed=JSON.stringify([businessKaspiHistory?.gaps,businessKaspiHistory?.repairRevisions])!==JSON.stringify([data.historyRepairs.gaps,data.historyRepairs.repairRevisions]);businessKaspiHistory=data.historyRepairs;if(changed&&businessLastModel){businessPaint(businessLastModel);void window.renderBusinessDashboard(false)}}}catch(_){if(scope===businessScope&&rangeKey===businessProgressKey())businessProgressSnapshots.set(market,{rangeKey,readError:true,checkedAt:Date.now()})}finally{if(scope===businessScope&&rangeKey===businessProgressKey()){businessPaintLoadProgress();businessProgressRequest=null;if(!document.hidden&&document.getElementById('reports')?.classList.contains('active')&&typeof window.setTimeout==='function'){
  const snapshot=businessProgressSnapshots.get(market);
  const delay=snapshot?.preparation?.status==='loading'?15000:60000;
  businessProgressTimer=window.setTimeout(()=>businessPollLoadProgress(),delay);
