@@ -545,31 +545,24 @@ test('Kaspi opens the wide profit table and still lets users switch to campaigns
   assert.match(panel.innerHTML, /Таблица · текущая и 4 прошлые недели/);
 });
 
-test('Kaspi fits at narrow widths in both regular and full-screen mode',()=>{
- let fitted=false,onResize,full=false;
+test('narrow screens retain the wide scrollable grid in both page and full-screen modes',()=>{
+ let full=false;
  const outer={clientWidth:390,classList:{toggle(key,value){assert.equal(key,'kaw-profit-full');full=value;}}};
- const canvas={classList:{toggle(key,value){assert.equal(key,'kaw-fit-tab');fitted=value;}}};
  const node={innerHTML:'',closest:()=>null,contains:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
  const panel=mount([],{},[],{},{
-   document:{head:{append(){}},createElement:()=>({}),getElementById:id=>({kaspiCampaignWorkbench:node,adsKaspiPanel:outer,kaspiAdsCanvas:canvas})[id]},
-   ResizeObserver:class{constructor(cb){onResize=cb;}observe(target){assert.equal(target,outer);}},
+  document:{head:{append(){}},createElement:()=>({}),getElementById:id=>({kaspiCampaignWorkbench:node,adsKaspiPanel:outer})[id]},
  },null,node);
- assert.equal(fitted,true);
+ assert.doesNotMatch(source,/kaw-fit-tab/);
+ assert.match(source,/\.kaw-profit-grid \{[^}]*min-width:920px/);
+ assert.match(source,/\.kaw-profit-scroll \{[^}]*overflow-x:auto/);
  assert.equal(full,false);
- outer.clientWidth=340;onResize();
- assert.equal(fitted,true);
  panel.click({kaProfitFull:'1'});
  assert.equal(full,true);
- assert.equal(fitted,true);
  panel.click({kaProfitFull:'1'});
  assert.equal(full,false);
- assert.equal(fitted,true);
+ panel.click({kaProfitFull:'1'});
  panel.change('view','campaigns');
- assert.equal(fitted,false);
- panel.change('view','profit');
- assert.equal(fitted,true);
- outer.clientWidth=850;onResize();
- assert.equal(fitted,false);
+ assert.equal(full,false);
 });
 
 test('compact Kaspi controls switch sections and dates without recommendation filters without changing ads',()=>{
@@ -747,6 +740,28 @@ test('Kaspi product rows show relative places and an independent out-of-stock co
  assert.doesNotMatch(up[3],/Нет в наличии/);
  assert.doesNotMatch(unknown[3],/[↑↓]|Нет в наличии/);
  assert.match(unknown[3],/Место 3\. Нет данных для сравнения мест/);
+});
+
+test('Monday keeps last week’s profit order until current profit exists and never invents a place on Monday',async()=>{
+ let time=Date.parse('2026-12-21T02:26:00+05:00');
+ const products=[{...product,name:'Яркий'},{...other,name:'Альфа'},{id:'r',name:'?нож',kaspi:'C'}];
+ const byDate={'2026-12-20':[800,100,null],'2026-12-21':[10,50,null]};
+ const panel=mount([],{},[],{},{
+  Date:class extends Date {static now(){return time;}},
+  state:{settings:{},kaspiAdExpenses:[],products},prod:id=>products.find(item=>item.id===id),
+  window:{kaspiAdOrderModel:(_orders,{to})=>({products:products.map((p,i)=>({productId:p.id,profit:byDate[to]?.[i]})),incomplete:false})},
+ },null);
+ const summaries=()=>[...panel.innerHTML.matchAll(/<details class="kaw-profit-item([^"]*)" data-ka-profit-item="([^"]+)"[^>]*><summary>(.*?)<\/summary>/g)];
+ await new Promise(setImmediate);
+ assert.match(panel.innerHTML,/Порядок по прибыли за прошлую неделю/);
+ assert.match(panel.innerHTML,/Текущая<\/span>Нет полных дней/);
+ const monday=summaries();
+ assert.deepEqual(monday.map(m=>m[2]),['p','q','r']);
+ assert.match(monday[0][3],/Место 1\. За прошлую неделю/);
+ assert.match(monday[2][3],/Место пока не рассчитано/);
+ time+=day;panel.redraw();await new Promise(setImmediate);
+ assert.doesNotMatch(panel.innerHTML,/Порядок по прибыли за прошлую неделю/);
+ assert.deepEqual(summaries().map(m=>m[2]),['q','p','r']);
 });
 
 test('expanded Kaspi rows show the final place of each week and compare to the correct prior period',async()=>{
