@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {bounds,priceReason,setMinimum,priceAds} from '../src/wb-price-ads.js';
+const range=bounds({enabled:true,min:250,max:332.5});
+const p={remoteId:42,sku:'cat',currency:'RUB',finalPrice:332.5,price:350,clubFinalPrice:100};
+test('seller price, inclusive boundaries, every size, no stale start',()=>{
+ for(const price of [250,332.5])assert.equal(priceReason(range,{...p,finalPrice:price},Date.now()),'');
+ for(const v of [null,{...p,finalPrice:249.99},{...p,finalPriceMax:332.51},{...p,currency:'KZT'}])assert.ok(priceReason(range,v,Date.now()));
+ assert.ok(priceReason(range,p,1));
+ for(const min of [null,0,-1,400,1.555])assert.throws(()=>bounds({enabled:true,min,max:350}));
+});
+test('never substitute a search bid or a different article',async()=>{
+ await assert.rejects(setMinimum(async()=>({bids:[{nm_id:42,bids:[{type:'search',value:12}]},{nm_id:99,bids:[{type:'combined',value:17}]}]}),5,42));
+});
+test('create once, set combined CPM before start, pause outside and reuse',async()=>{
+ const r={market:'WB2',nm:42,...range,note:'',running:false},calls=[];
+ let product={...p};
+ const db={query:async(sql,a)=>{
+  if(sql.includes('FROM wb_price_snapshots'))return {rows:[{payload:{rows:[product]},fetched_at:Date.now()}]};
+  if(sql.startsWith('SELECT *')||sql.includes('RETURNING nm'))return {rows:[{...r}]};
+  if(sql.includes('SET cid='))r.cid=a[2];
+  if(sql.includes('SET running='))r.running=sql.includes('SET running=true');
+  return {rows:[]};
+ }};
+ const svc=priceAds({db,check:async()=>'',status:async()=>{},api:async(m,path,method,body)=>{
+  assert.equal(m,'WB2');calls.push(path);
+  if(path.endsWith('save-ad')){assert.deepEqual(body.nms,[42]);assert.equal(body.bid_type,'unified');assert.equal(body.payment_type,'cpm');return 7;}
+  if(path.endsWith('/min'))return {bids:[{nm_id:42,bids:[{type:'combined',value:12200}]}]};
+  if(method==='PATCH')assert.deepEqual(body.bids[0].nm_bids,[{nm_id:42,bid_kopecks:12200,placement:'combined'}]);
+ }});
+ const run=()=>svc.run('WB2');
+ await Promise.all([run(),run()]);product.finalPrice=350;await run();product.finalPrice=300;await run();r.enabled=false;await run();
+ assert.deepEqual(calls.map(x=>x.split('/').pop()),['save-ad','min','bids','start?id=7','pause?id=7','min','bids','start?id=7','pause?id=7']);
+});
+import {PGlite} from '@electric-sql/pglite';
+test('persist rule, create outside range without spending, block missing stock and disable',async()=>{
+ const db=new PGlite();
+ try{
+ await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint);create table wb_ad_limits(market text,campaign_id bigint,manual_paused boolean)');
+ await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[p]}),Date.now()]);
+ const calls=[],svc=priceAds({db,api:async(m,path)=>{calls.push(path);return 8},check:async()=> 'Нет остатка'});
+ let result;
+ const save=body=>svc.handle({method:'PUT',params:{market:'WB2',nm:'42'},body},{json:x=>result=x});
+ await save({enabled:true,min:100,max:300});
+ assert.equal(result.note,'Цена вне диапазона');assert.equal(Number(result.id),8);
+ await save({enabled:true,min:100,max:350});assert.equal(result.note,'Нет остатка');
+ await save({enabled:false});assert.equal(result.enabled,false);
+ assert.deepEqual(calls,['/adv/v2/seacat/save-ad']);
+ assert.equal((await svc.records('WB')).length,0);
+ }finally{await db.close()}
+});

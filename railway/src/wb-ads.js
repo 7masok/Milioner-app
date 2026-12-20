@@ -1,3 +1,4 @@
+import { priceAds } from './wb-price-ads.js';
 import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
 import express from 'express';
 import {createWbAdGroups} from './wb-ad-groups.js';
@@ -641,6 +642,26 @@ async function publicSnapshot(marketName) {
   };
 }
 
+const priceControl=priceAds({
+ db:pool,profile:config.storeProfile,status:setStoredCampaignStatus,
+ api:async(m,path,method,body)=>{
+   const token=await tokenFor(m);
+   if(!token)throw Object.assign(Error('Нет ключа рекламы WB'),{status:400});
+   return request(ADVERT_API+path,token,{method,body});
+ },
+ check:async(m,id,n,p)=>{
+   const snap=await storedSnapshot(m),row=snap?.campaigns?.find(c=>Number(c.id)===id);
+   if(row)return experimentStartBlock(m,id,n,true);
+   const rule=(await rules(m)).get(id)||{};
+   if(rule.manualPaused||rule.stockPaused||rule.enabled||rule.scheduleEnabled)return 'Проверьте защиту кампании в «Рекламе»';
+   const stock=await inventoryFor(m,[{id,nmIds:[n],vendorCodes:[p.sku]}]);
+   return stockBlock(stock.get(id),rule);
+ }
+});
+const pricePath='/promotion/price-rule/:market/:nm';
+wbAdsRouter.get(pricePath,asyncRoute(priceControl.handle));
+wbAdsRouter.put(pricePath,requireTrustedOrigin,requireWritesEnabled,asyncRoute(priceControl.handle));
+
 wbAdsRouter.get('/promotion/campaigns', asyncRoute(async (req, res) => {
   // Important: this browser-facing route never calls WB. It only reads Railway/Postgres.
   res.json({ ok: true, ...await publicSnapshot(market(req.query.market)) });
@@ -751,6 +772,10 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
     throw error;
   }
 
+  if(await priceControl.managed(marketName,id)){
+    if(action==='start')return res.status(409).json({error:'Запуск по диапазону доступен в разделе «Цены»'});
+    await pool.query('UPDATE wb_price_ads SET enabled=false WHERE market=$1 AND cid=$2',[marketName,id]);
+  }
   await wbCampaignGroups.experiments.manualAction(marketName,id,action);
   if (action === 'start') {
     const [inventory, configured] = await Promise.all([inventoryFor(marketName, [campaign]), rules(marketName)]);
@@ -797,6 +822,7 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
     [marketName, id, action === 'pause', now, action],
   );
   await setStoredCampaignStatus(marketName, id, status);
+  if(status!==9)await priceControl.paused(marketName,id);
   res.json({ ok: true, market: marketName, campaignId: id, action, status });
 }));
 
@@ -805,7 +831,9 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
   // Zero-stock protection also applies to campaigns without saved budget rules.
   for (const campaign of snapshot?.campaigns || []) if (!configured.has(Number(campaign.id)))
     configured.set(Number(campaign.id), { campaignId: Number(campaign.id), lowStockMode: 'warn' });
-  const testManaged = await wbCampaignGroups.experiments.managedIds(marketName);
+  const testManaged = new Set(await wbCampaignGroups.experiments.managedIds(marketName));
+  const priceIds=new Set((await priceControl.records(marketName)).filter(r=>r.cid).map(r=>Number(r.cid)));
+  for(const id of priceIds)testManaged.add(id);
   const enabled = [...configured.values()];
   if (!enabled.length) return;
   const byId = new Map((snapshot?.campaigns || []).map(row => [Number(row.id), row]));
@@ -844,7 +872,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
          DO UPDATE SET stock_paused=TRUE`, [marketName,row.id,Date.now()]);
       try {
         await request(ADVERT_API + '/adv/v0/pause?id=' + encodeURIComponent(row.id), token);
-        await setStoredCampaignStatus(marketName, row.id, 11);
+        await setStoredCampaignStatus(marketName, row.id, 11);if(priceIds.has(Number(row.id)))await priceControl.paused(marketName,row.id);
         await pool.query(`UPDATE wb_ad_limits SET last_action_type=$3,last_action_at=$4,last_action_error=''
           WHERE market=$1 AND campaign_id=$2`,[marketName,row.id,rule.manualPaused?'pause':'stock_pause',Date.now()]);
       } catch (error) {
@@ -860,7 +888,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
     // Rotation owns automatic starts; stock/manual/budget stops retain priority.
     if (testManaged.has(Number(row.id))) {
       if (active(row) && overLimit(rule)) {
-        try {await request(ADVERT_API+'/adv/v0/pause?id='+encodeURIComponent(row.id),token);await setStoredCampaignStatus(marketName,row.id,11);await pool.query("UPDATE wb_ad_limits SET auto_paused=TRUE,auto_paused_day=$3,last_action_type='auto_pause',last_action_at=$4 WHERE market=$1 AND campaign_id=$2",[marketName,row.id,day,Date.now()]);}
+        try {await request(ADVERT_API+'/adv/v0/pause?id='+encodeURIComponent(row.id),token);await setStoredCampaignStatus(marketName,row.id,11);if(priceIds.has(Number(row.id)))await priceControl.paused(marketName,row.id);await pool.query("UPDATE wb_ad_limits SET auto_paused=TRUE,auto_paused_day=$3,last_action_type='auto_pause',last_action_at=$4 WHERE market=$1 AND campaign_id=$2",[marketName,row.id,day,Date.now()]);}
         catch(error){await pool.query('UPDATE wb_ad_limits SET last_action_error=$3 WHERE market=$1 AND campaign_id=$2',[marketName,row.id,actionErrorText(error)]);}
       }
       continue;
@@ -931,7 +959,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
         "UPDATE wb_ad_limits SET last_checked_at=$3,last_action_at=$3,last_action_error='',auto_paused=TRUE,auto_paused_day=$4,last_action_type='auto_pause' WHERE market=$1 AND campaign_id=$2",
         [marketName, row.id, Date.now(), day],
       );
-      await setStoredCampaignStatus(marketName, row.id, 11);
+      await setStoredCampaignStatus(marketName, row.id, 11);if(priceIds.has(Number(row.id)))await priceControl.paused(marketName,row.id);
       console.info('WB ads auto-paused', marketName, row.id, enforcementSpend, Number(rule.dailyLimit));
     } catch (error) {
       await pool.query(
@@ -984,7 +1012,7 @@ async function experimentStatuses(m,ids){
  return {rows,observedAt:Number(cache.observed_at),nextAt:Number(cache.next_allowed_at)};
 }
 const wbCampaignGroups=createWbAdGroups({db:pool,snapshot:storedSnapshot,experimentIO:{
- validate:async(m,ids,plan)=>{const snap=await storedSnapshot(m),rows=ids.map(id=>snap?.campaigns?.find(r=>Number(r.id)===id)),nms=rows.map(r=>r?.nmIds);if(nms.some(n=>!Array.isArray(n)||n.length!==1)||new Set(nms.map(n=>String(n[0]))).size!==1){const e=new Error('Для теста выберите кампании одного и того же артикула WB, по одному товару в каждой.');e.status=409;throw e;}for(const id of plan?.autoPrepare?[]:ids){const reason=await experimentStartBlock(m,id);if(reason){const e=new Error(reason);e.status=409;throw e;}}return {nmId:nms[0][0]};},
+ validate:async(m,ids,plan)=>{if((await priceControl.records(m)).some(r=>r.cid&&ids.map(Number).includes(Number(r.cid))))throw Object.assign(Error('Кампанией управляет диапазон цены'),{status:409});const snap=await storedSnapshot(m),rows=ids.map(id=>snap?.campaigns?.find(r=>Number(r.id)===id)),nms=rows.map(r=>r?.nmIds);if(nms.some(n=>!Array.isArray(n)||n.length!==1)||new Set(nms.map(n=>String(n[0]))).size!==1){const e=new Error('Для теста выберите кампании одного и того же артикула WB, по одному товару в каждой.');e.status=409;throw e;}for(const id of plan?.autoPrepare?[]:ids){const reason=await experimentStartBlock(m,id);if(reason){const e=new Error(reason);e.status=409;throw e;}}return {nmId:nms[0][0]};},
  prepare:async(c,m,ids)=>{for(const id of ids)await c.query(`INSERT INTO wb_ad_limits(market,campaign_id,updated_at) VALUES($1,$2,$3) ON CONFLICT(market,campaign_id) DO UPDATE SET manual_paused=FALSE,schedule_enabled=FALSE,updated_at=$3`,[m,id,Date.now()]);},
  finish:async(m,ids)=>{for(const id of ids)await pool.query("UPDATE wb_ad_limits SET manual_paused=TRUE,auto_paused=FALSE,auto_paused_day='',updated_at=$3 WHERE market=$1 AND campaign_id=$2",[m,id,Date.now()]);},
  forMarket:(m,plan)=>({
@@ -1001,6 +1029,17 @@ wbAdsRouter.use('/promotion/queries',wbQueryHistory.router);
 
 export function startWbAdsLimitLoop() {
   wbQueryHistory.start();
+  let priceRunning=false;
+  const runPrices=async()=>{
+    if(priceRunning)return;
+    priceRunning=true;
+    try{
+      for(const m of config.storeProfile==='WB3'?['WB']:['WB','WB2'])
+        await priceControl.run(m).catch(e=>console.warn('WB price ads',m,e.message));
+    }finally{priceRunning=false}
+  };
+  setTimeout(runPrices,15000).unref();
+  setInterval(runPrices,60000).unref();
   const running = new Set();
   const scheduleRetry = (marketName, retryAt) => {
     const at = Number(retryAt || 0);

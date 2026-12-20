@@ -1,3 +1,4 @@
+import {priceAds} from '../src/wb-price-ads.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -16,7 +17,7 @@ function harness(configured = []) {
     Date, Intl, URL, AbortController, setTimeout, clearTimeout, setInterval,
     express: { Router: () => ({ get() {}, put() {}, post() {}, use() {} }) },
     pool: { query: async (sql, args) => { queries.push({ sql, args }); return { rows: configured }; } },
-    readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
+    priceAds, readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
   });
   vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/export /g, '') + '\nglobalThis.api = { enforce, fetchCampaigns, setStoredCampaignStatus, localDate, requestInterval, campaignName, campaignApiName, campaignPeriodMetrics, experimentStartBlock, saveBulkAdsLimits, saveWbCampaignName, storedSnapshot, saveSnapshot };', context);
   context.mockRequest = async url => { calls.push(url); return {}; };

@@ -241,6 +241,52 @@ function priceRenderError(message){
   const list=document.getElementById('priceList');if(!list)return;
   list.innerHTML='<div class="empty">'+pEsc(message)+'</div><button type="button" class="btn full" onclick="priceRefresh()">Повторить</button>';
 }
+if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))customElements.define('wb-price-ad',class extends HTMLElement{
+ connectedCallback(){
+   if(this.started)return;
+   this.started=true;
+   this.style.cssText='display:block;border-block:1px solid #e6e8eb;padding:12px 0;margin:10px 0';
+   this.url=MILLIONER_API+'/api/promotion/price-rule/'+this.dataset.market+'/'+this.dataset.nm;
+   this.load();
+ }
+ async load(body){
+   this.innerHTML='<small class="muted">'+(body?'Сохраняем настройки…':'Реклама · загрузка…')+'</small>';
+   try{
+     const res=await fetch(this.url,body?{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+     const r=await res.json();
+     if(!res.ok||!r.ok)throw Error(r.error||'Не удалось загрузить настройки рекламы');
+     this.innerHTML=`<label class="price-protection-toggle"><input type="checkbox" ${r.enabled?'checked':''}> Реклама по цене</label>
+       <div class="muted">Показы · единая минимальная ставка WB</div>
+       <div class="rule-fields" ${r.enabled?'':'hidden'}>
+       <div class="price-inline-fields" style="margin:10px 0">
+       <div class="field"><label for="adFrom">От, ₽</label><input id="adFrom" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.min||''}"></div>
+       <div class="field"><label for="adTo">До, ₽</label><input id="adTo" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.max||''}"></div>
+       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. Бюджет пополняется вручную в WB.</div></div>
+       <div class="muted" role="status" style="margin-top:5px"></div>
+       <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
+     const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
+     msg.textContent=[r.id?'№ '+r.id:null,r.note,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
+     const refresh=()=>{
+       this.querySelector('.rule-fields').hidden=!toggle.checked;
+       button.hidden=!toggle.checked&&!r.enabled;
+       button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
+     };
+     toggle.onchange=refresh;refresh();
+     button.onclick=()=>{
+       const min=Number(lo.value),max=Number(hi.value);
+       if(toggle.checked&&(!(min>0)||!(max>=min)||!lo.validity.valid||!hi.validity.valid)){
+         msg.textContent='Укажите обе цены. Верхняя граница должна быть не ниже нижней.';return;
+       }
+       this.load({enabled:toggle.checked,min,max});
+     };
+   }catch(e){
+     this.innerHTML='<span class="muted"></span> <button type="button" class="btn">Обновить</button>';
+     this.querySelector('span').textContent='Реклама · '+e.message;
+     this.querySelector('button').onclick=()=>this.load();
+   }
+ }
+});
+
 function priceInlineEditor(row,index){
   if(!priceExpanded||priceExpanded.market!==priceUi.market||priceExpanded.index!==Number(index))return '';
   if(row.market==='Kaspi'){
@@ -258,6 +304,7 @@ function priceInlineEditor(row,index){
       '<div id="priceInlineTotal" class="muted">После скидки: '+pMoney(ordinary*(1-pNum(row.discount)/100),row.currency)+'</div>'+
       '<div id="priceInlineProfit">'+priceProfitHtml(row,ordinary*(1-pNum(row.discount)/100))+'</div>'+
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
+      '<wb-price-ad data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span><b>Зафиксировать цену продавца</b><br><span class="muted">Блокирует наши автоматические изменения цены и скидки.</span></span></label>'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span><b>Не участвовать в акциях</b><br><span class="muted">Поддерживает скидку продавца 0%. Склад регулярно проверяет WB и убирает появившуюся скидку.</span></span></label>'+
