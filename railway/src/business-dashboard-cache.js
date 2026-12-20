@@ -172,13 +172,47 @@ export function preparedOverviewResponse(period,start,markets,parts,now=Date.now
  memoPut(overviewModels,key,{token,at:now,result},32);
  return result;
 }
+// Precompute the default dashboard without waiting for a browser to open Reports.
+const readyCalendars=new Map(),buildingCalendars=new Map();
+async function calendarResponse(period,start,markets,refresh=false){
+ const key=JSON.stringify([period,start,markets]),now=Date.now();
+ const ready=readyCalendars.get(key);
+ if(!refresh&&ready&&now-ready.at<300000&&ready.day===Math.floor((now+OFFSET)/DAY))return ready.result;
+ if(buildingCalendars.has(key))return buildingCalendars.get(key);
+ const job=(async()=>{
+  const range=preparedOverviewRange(period,start,now);
+  const parts=await Promise.all(markets.map(m=>readPreparedOverviewPart(m,range.from,range.to)));
+  const result=preparedOverviewResponse(period,start,markets,parts,now);
+  if(result.snapshot)memoPut(readyCalendars,key,{at:now,day:Math.floor((now+OFFSET)/DAY),result},16);
+  return result;
+ })().finally(()=>buildingCalendars.delete(key));
+ buildingCalendars.set(key,job);
+ return job;
+}
+export function startPreparedCalendars(){
+ const markets=config.storeProfile==='WB3'?['WB']:MARKETS;
+ const coverage=new Map();
+ const prepare=async()=>{
+  const d=new Date(Date.now()+OFFSET);
+  for(const period of ['year','month']){
+   const start=Date.UTC(d.getUTCFullYear(),period==='year'?0:d.getUTCMonth(),1)-OFFSET;
+   try{
+    const {snapshot}=await calendarResponse(period,start,markets,true);
+    const state=JSON.stringify({period,stores:markets.length,ready:!!snapshot,knownMonths:snapshot?.knownMonths,partial:snapshot?.yearPartial||!!snapshot?.missingDays});
+    if(coverage.get(period)!==state){coverage.set(period,state);console.info('Calendar prepared',state)}
+   }
+   catch(e){console.warn('Calendar preparation failed',period,e.message)}
+  }
+ };
+ setTimeout(prepare,20000).unref();
+ setInterval(prepare,300000).unref();
+}
 export function registerBusinessDashboardCache(router){
  router.get('/business-dashboard-overview',asyncRoute(async(req,res)=>{
   const market=cacheMarket(req.query.market),period=req.query.period,start=Number(req.query.start),range=preparedOverviewRange(period,start);
   if(!market||!range)return res.status(400).json({ok:false,error:'Некорректный период или магазин'});
   const markets=market==='all'?(config.storeProfile==='WB3'?['WB']:MARKETS):[market];
-  const parts=await Promise.all(markets.map(m=>readPreparedOverviewPart(m,range.from,range.to)));
-  res.json(preparedOverviewResponse(period,start,markets,parts));
+  res.json(await calendarResponse(period,start,markets,req.query.refresh==='1'));
  }));
  router.get('/business-dashboard-overview-part',asyncRoute(async(req,res)=>{
   const market=cacheMarket(req.query.market),period=req.query.period,range=preparedOverviewRange(period,Number(req.query.start));

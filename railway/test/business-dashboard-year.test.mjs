@@ -12,7 +12,7 @@ function fixture(saved={period:'year'}){
  const el=id=>{if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',dataset:{},classList:{contains:()=>true,toggle(){}},setAttribute(k,v){this[k]=v},addEventListener(){}});return elements.get(id)};
  for(const id of ['reports','businessDashboard','businessChart','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])el(id);
  const window={setTimeout:(cb,delay=0)=>delay?setTimeout(cb,delay).unref():cb(),clearTimeout};const ctx={window,Date:Clock,Intl,Map,Set,console:{warn(){}},state:{},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},document:{readyState:'loading',getElementById:id=>elements.get(id)||null,querySelectorAll:()=>[],addEventListener(){}},fmt:n=>String(n)+' ₸'};
- vm.createContext(ctx);vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'window.testApi={businessYearBounds,businessSelectedYearOffset,businessBuckets,businessBuildYearModel,businessYearFromMonths,businessPaint,businessPaintTabs,businessModelKey,businessLoadYearMonth,businessDays,businessMakeDay,businessRememberMonth,businessSaveDays,businessModelFromDays,businessServerRevisions,setServerManaged:()=>{businessServerManaged=true}};})();'),ctx);
+ vm.createContext(ctx);vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'window.testApi={businessPreloadCalendars,businessYearBounds,businessSelectedYearOffset,businessBuckets,businessBuildYearModel,businessYearFromMonths,businessPaint,businessPaintTabs,businessModelKey,businessLoadYearMonth,businessDays,businessMakeDay,businessRememberMonth,businessSaveDays,businessModelFromDays,businessServerRevisions,setServerManaged:()=>{businessServerManaged=true}};})();'),ctx);
  return{ctx,window,api:window.testApi,el,storage,setNow:t=>{now=t}};
 }
 function monthData(bucket,n=100){return{period:'month',bounds:{start:bucket.start,end:bucket.end},buckets:[{...bucket,orders:n,orderQty:2,orderProfit:20,buyouts:n/2,buyoutQty:1,buyoutProfit:10}],orders:{amount:n,qty:2,profit:20,orderCount:1,coverage:1},summary:{revenue:n/2,qty:1,profit:10}}}
@@ -219,5 +219,39 @@ test('prepared calendar requests a single compact model and uses it for all four
   assert.equal(model.orders.amount,100);
   for(const metric of ['buyouts','orderProfit','buyoutProfit','orders'])f.window.setBusinessDashboardMetric(metric);
   assert.equal(requests.length,1);
+ }
+});
+
+test('preload before opening Reports, restore with shuffled stores and isolate other selections',async()=>{
+ const stores=['Kaspi','WB','WB2','Ozon'];
+ function setup(ids){
+  const f=fixture();
+  f.window.BUSINESS_PREPARED_OVERVIEW=true;
+  f.window.unifiedWarehouseEnabled=true;
+  f.ctx.selectedStoreIds=()=>ids;
+  f.ctx.MILLIONER_API='https://example.invalid';
+  return f;
+ }
+ const f=setup([...stores].reverse()),calls=[];
+ f.el('reports').classList.contains=()=>false;
+ f.ctx.fetch=async url=>{
+  const q=new URL(url).searchParams,start=Number(q.get('start')),period=q.get('period');
+  calls.push(period);
+  const previous=monthData({start:start-31*DAY,end:start});
+  return {ok:true,json:async()=>({version:'calendar-v2',generatedAt:NOW,snapshot:{
+   ...monthData({start,end:start+28*DAY}),market:'all',period,storeSelection:stores.join(','),yesterday:previous,yesterdayCompare:previous
+  }})};
+ };
+ await f.api.businessPreloadCalendars();
+ assert.deepEqual(calls,['year','month']);
+ const pins=[...f.storage].filter(([k])=>k.includes(':ready:'));
+ assert.equal(pins.length,2);
+ for(const ids of [stores,['Kaspi','WB']]){
+  const reload=setup(ids);
+  for(const [key,data] of pins)reload.storage.set(key,data);
+  reload.ctx.fetch=async()=>{throw Error('offline')};
+  const pending=reload.window.renderBusinessDashboard(false);
+  assert.equal(reload.el('businessValue').textContent.includes('100'),ids===stores);
+  await pending;
  }
 });

@@ -1,3 +1,4 @@
+import {startPreparedCalendars} from './business-dashboard-cache.js';
 import {startKaspiWeeklyLoop} from './kaspi-weekly.js';
 import {startKaspiIdentityLoop} from './kaspi-product-identities.js';
 import {numberPurchaseShipments} from './warehouse-shipment-numbers.js';
@@ -468,6 +469,7 @@ const server = app.listen(config.port, '::', () => {
   setTimeout(()=>verifyBackupRestoreReadiness(),4000).unref();
   setTimeout(()=>logWbHourlyOrders(30),7000).unref();
   startBusinessReportProcess();
+  startPreparedCalendars();
   if(config.storeProfile!=='WB3') {
   startAmanLoop();
   startKaspiMarketingLoop();
