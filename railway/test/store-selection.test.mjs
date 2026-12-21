@@ -31,6 +31,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
  vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function refreshProductLinkControls(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function createProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function marketplaceSkuOwner('),html.indexOf('function applyEditedMarketplaceSku(')),ctx);
  vm.runInContext(code,ctx);
  return {ctx,elements,requests,calls,saved};
 }
@@ -218,7 +219,7 @@ test('one or both warehouses create only selected products with independent stoc
  }
 });
 test('nothing is created if no warehouse is selected or Inferno validation fails',()=>{
- for(const [selection,overrides,error] of [[[],{},/Выберите хотя бы один склад/],[['main','inferno'],{pwb3:'CHILD'},/артикул WB3 уже привязан/],[['main','inferno'],{pInfernoStock:'-1'},/Начальный остаток/]]){
+ for(const [selection,overrides,error] of [[[],{},/Выберите хотя бы один склад/],[['main','inferno'],{pwb3:'CHILD'},/артикул WB3 уже привязан/],[['main','inferno'],{pw:'MAIN'},/WB1 артикул .* уже привязан/],[['main','inferno'],{pInfernoStock:'-1'},/Начальный остаток/]]){
   const f=productCreation(selection,overrides);
   assert.throws(()=>f.ctx.createProduct(),error);
   assert.equal(f.ctx.state.products.length,2);
