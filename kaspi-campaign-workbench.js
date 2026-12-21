@@ -1279,8 +1279,13 @@
           .sort((a,b)=>a.at-b.at);
         const prices=languageChanges(priceById.get(id)||[],'price');
         const rates=languageChanges(recorded.get(id)||[],'bid');
-        const bids=[...new Set(lines.map(line=>number(line.bid)).filter(v=>v!=null&&v>=3))];
         const seen=languageChanges(observationsById.get(id)||[],'bid');
+        const bidLines=lines.filter(line=>number(line.bid)>=3);
+        const bids=[...new Set(bidLines.map(line=>number(line.bid)))];
+        const datedBids=[...bidLines.map(line=>({at:dayStart(line.day),bid:number(line.bid)})),...rates,...seen]
+          .filter(x=>number(x.bid)>=3&&x.at>0);
+        const latestAt=Math.max(0,...datedBids.map(x=>x.at));
+        const latestBids=[...new Set(datedBids.filter(x=>x.at===latestAt).map(x=>number(x.bid)))];
         const lastKnown=new Map();
         if(!bids.length&&!rates.length&&!seen.length){
           const prior=[...(observationsById.get(id)||[]),...(recorded.get(id)||[])]
@@ -1294,7 +1299,7 @@
           views:measured('views'),clicks:measured('clicks'),carts:measured('carts'),adOrders:measured('orders'),
           qty:orderModel&&!orderModel.historyIncomplete&&item?number(item.qty):null,
           spend,partialAd,confirmedDays,totalDays,pairedCarts:sameRows('carts'),pairedOrders:sameRows('orders'),
-          prices,rates,bids,seen,lastKnown:[...lastKnown.values()],price:number(earlierPrice?.price??priceSnapshot?.prices?.[id]),
+          prices,rates,bids,seen,latestBids,lastKnown:[...lastKnown.values()],price:number(earlierPrice?.price??priceSnapshot?.prices?.[id]),
           preliminary:!complete});
       }
       return output;
@@ -1449,6 +1454,20 @@
       return adValue(count,partial)+' <small title="Доля от рекламных кликов по тем же строкам отчёта">('+esc(percent)+')</small>';
     };
     const liveBids=liveTableBids(profitBidPeriod(at));
+    // Weekly actions are executed after the calculated period closes. Use the
+    // confirmed before value as a labelled fallback, never as an in-week check.
+    const previousPeriod=periods[1], previousClosedAt=dayStart(previousPeriod.to)+DAY;
+    const beforeByProduct=new Map();
+    for(const report of Object.values(state.settings.kaspiWeeklyReports||{})){
+      if(report.from!==previousPeriod.from||report.to!==previousPeriod.to)continue;
+      for(const action of report.actions||[]){
+        if(action.status!=='applied'||!action.productId||action.at<previousClosedAt||action.at>=previousClosedAt+DAY
+          ||!(action.at>0)||!(number(action.before)>=3)||!(number(action.bid)>=3))continue;
+        const id=String(action.productId),collected=beforeByProduct.get(id)||new Map();
+        collected.set(JSON.stringify([action.accountId,action.campaignId,action.sku,action.before,action.bid]),action);
+        beforeByProduct.set(id,collected);
+      }
+    }
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
       const rank=useLastWeek?rankMarkup(placesByWeek[1].get(id),placesByWeek[2].get(id),false,false,true)
@@ -1461,7 +1480,16 @@
       const live=liveBids.get(id);
       const bids=live?.size?[...live].sort((a,b)=>a-b).map(cash).join(' / '):
         current?.rates?.length?cash(current.rates.at(-1).bid):current?.bids?.map(cash).join(' / ')|| (current?.seen?.length?cash(current.seen.at(-1).bid):'—');
+      const candidates=beforeByProduct.get(id);
+      const applied=candidates?.size===1?[...candidates.values()][0]:null;
+      const previousBids=weeks[1].get(id)?.latestBids||[];
+      const priorBid=previousBids.length===1?previousBids[0]:!previousBids.length&&applied?number(applied.before):null;
+      const increased=live?.size===1&&priorBid!=null&&[...live][0]>priorBid;
+      const currentBid= increased?'<b class="kaw-change up">'+esc(bids)+'</b>':esc(bids);
       const currentBidLabel=live?.size?'<small class="kaw-profit-provisional">сейчас</small>':'';
+      const previousBidFallback=applied&&!previousBids.length
+        ?'<span class="kaw-profit-event">'+esc(cash(applied.before))+'<small class="kaw-profit-provisional">'
+          +esc('До изменения · '+weekDate.format(applied.at))+'</small></span>':'';
       const details=periods.slice(0,5).map((period,i)=>{
         const previousIndex=i===0?6:i+1;
         const row=weeks[i].get(id),prior=weeks[previousIndex].get(id),diff=profitComparison(row,prior);
@@ -1476,13 +1504,14 @@
           conversion(row?.carts,row?.clicks,row?.partialAd.carts,row?.pairedCarts),conversion(row?.adOrders,row?.clicks,row?.partialAd.orders,row?.pairedOrders),esc(value(row?.qty)),adValue(row?.spend,row?.partialAd.amount||row?.confirmedDays<row?.totalDays,cash),
           period.current&&priceTest?'<span class="kaw-test-price">'+esc(cash(priceTest.price??row?.price))+'</span>'
             +'<small class="kaw-test-label">'+esc(priceTest.label)+'</small>':dated(row?.prices,'price',cash(row?.price)),
-          period.current&&live?.size?esc(bids)+currentBidLabel+((row?.seen?.length||row?.rates?.length)?bidHistoryCell(row):''):bidHistoryCell(row)
+          period.current&&live?.size?currentBid+currentBidLabel+((row?.seen?.length||row?.rates?.length)?bidHistoryCell(row):'')
+            :i===1&&previousBidFallback?previousBidFallback:bidHistoryCell(row)
         ];
         return '<div class="kaw-profit-week '+tone(diff)+'" role="row">'+cells.map((v,k)=>'<div role="cell"'+(k===10&&period.current&&priceTest?' class="kaw-test-cell kaw-test-meter"'+meter:'')+'><small>'+profitTableLabels[k]+'</small>'+v+'</div>').join('')+'</div>';
       }).join('');
       return '<details class="kaw-profit-item'+(outOfStock?' kaw-profit-out':'')+'" data-ka-profit-item="'+esc(id)+'"'+(profitTableOpened.has(id)?' open':'')+'><summary>'
         +rank+'<div class="kaw-profit-name"'+(outOfStock?' aria-label="'+esc(itemName(id)+' · Нет в наличии')+'"':'')+'><b>'+esc(itemName(id))+'</b>'+testBadge+'</div><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
-        +'<span class="kaw-change '+tone(delta)+'">'+esc(profitComparisonText(delta))+'</span><span>'+esc(bids)+currentBidLabel+'</span></summary>'
+        +'<span class="kaw-change '+tone(delta)+'">'+esc(profitComparisonText(delta))+'</span><span>'+currentBid+currentBidLabel+'</span></summary>'
         +((decisions.get(id)||[]).map(plan=>{
           const known=number(plan.profitBefore)!=null&&number(plan.profitAfter)!=null&&number(plan.delta)!=null;
           return '<p class="kaw-note'+(plan.red?' kaw-negative':'')+'"><b>Решение по ставке:</b> '+esc(plan.reason)

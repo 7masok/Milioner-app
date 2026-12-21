@@ -903,6 +903,44 @@ test('weekly profit table shows recorded bid next to profit and never copies a l
  assert.match(cells[2],/Нет записи/);
 });
 
+test('Monday shows the confirmed old bid and highlights a higher live bid without changing report periods',async()=>{
+ const checkedAt=Date.parse('2026-12-21T09:01:00+05:00');
+ const Clock=class extends Date {static now(){return checkedAt+3600000;}};
+ const batches=[batch(19,checkedAt,[{date:'2026-12-20',sku:'A',amount:40}],'2026-12-20')];
+ const change={productId:'p',accountId:'42',campaignId:'19',sku:'A',before:36,bid:39,at:checkedAt,status:'applied'};
+ for(const [actions, priorBid, liveBid, expected] of [
+   [[change],null,39,'fallback'],
+   [[{...change,status:'pending'}],null,39,'none'],
+   [[{...change,at:checkedAt+day}],null,39,'none'],
+   [[change],38,39,'history'],
+   [[change],null,36,'unchanged'],
+ ]){
+   const state={kaspiAdExpenses:batches,products:[product],settings:{kaspiWeeklyReports:{report:{
+     from:'2026-12-14',to:'2026-12-20',actions,
+   }}}};
+   const bids=priorBid?[{...change,at:checkedAt-day,bid:priorBid}]:[];
+   const panel=mount(batches,{},[],{accountId:'42',bidObservations:bids},{
+     Date:Clock,state,
+     adsApi:async url=>url.endsWith('/identities')?{items:[]}:{accountId:'42',campaignId:'19',
+       from:'2026-12-14',to:'2026-12-20',products:[{sku:'A',bid:liveBid}]},
+     window:{kaspiAdOrderModel:()=>({products:[{productId:'p',profit:100}],incomplete:false})},
+   },null);
+   panel.expand({kaProfitItem:'p'});
+   await new Promise(setImmediate);
+   const cells=[...panel.innerHTML.matchAll(/<small>Ставка<\/small>([\s\S]*?)<\/div>/g)].map(x=>x[1]);
+   assert.match(cells[0],new RegExp(liveBid+' ₸'));
+   assert.match(panel.innerHTML,/Нет полных дней/);
+   if(expected==='fallback'||expected==='unchanged'){
+     assert.match(cells[1],/36 ₸.*До изменения · 21 дек/);
+   }else if(expected==='history'){
+     assert.match(cells[1],/38 ₸.*Зафиксировано/);
+     assert.doesNotMatch(cells[1],/36 ₸/);
+   }else assert.match(cells[1],/Нет записи/);
+   assert.equal(cells[0].includes('class="kaw-change up"'),['fallback','history'].includes(expected));
+   assert.match(cells[2],/Нет записи/);
+ }
+});
+
 test('a week without a rate observation labels only the last known earlier value',async()=>{
  const entries=[{accountId:'42',campaignId:'19',sku:'A',bid:33,at:Date.parse('2026-11-09T10:00:00+05:00')}];
  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}])],{},[],{accountId:'42',bidObservations:entries},{},null);
