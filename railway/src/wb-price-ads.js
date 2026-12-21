@@ -18,6 +18,36 @@ export async function setMinimum(call,id,nm){
  await call('/api/advert/v1/bids','PATCH',{bids:[{advert_id:id,nm_bids:[{nm_id:nm,bid_kopecks:bid.value,placement:'combined'}]}]});
  return bid.value/100+' '+(bid.currency||'');
 }
+export async function manualBids(call,id,nm){
+ const data=await call('/api/advert/v1/bids/min','POST',{advert_id:id,nm_ids:[nm],payment_type:'cpm',placement_types:['search','recommendation']});
+ const values=data?.bids?.find(b=>Number(b.nm_id)===nm)?.bids;
+ const bids=['search','recommendations'].map(placement=>{
+   const bid=values?.find(b=>b.type===placement||(placement==='recommendations'&&b.type==='recommendation'));
+   if(!Number.isSafeInteger(bid?.value)||bid.value<=0||!bid.currency)throw Error('Нет минимума WB для обеих зон');
+   return {nm_id:nm,bid_kopecks:bid.value,placement,currency:bid.currency};
+ });
+ if(bids[0].currency!==bids[1].currency)throw Error('Разные валюты ставок WB');
+ const result=await call('/api/advert/v1/bids','PATCH',{bids:[{advert_id:id,nm_bids:bids.map(({currency,...b})=>b)}]});
+ const saved=result?.bids?.find(b=>Number(b.advert_id)===id)?.nm_bids;
+ if(!bids.every(b=>saved?.some(v=>Number(v.nm_id)===nm&&v.placement===b.placement&&v.bid_kopecks===b.bid_kopecks)))throw Error('WB не подтвердил обе минимальные ставки');
+ return {currency:bids[0].currency,label:'Поиск '+bids[0].bid_kopecks/100+' · рекомендации '+bids[1].bid_kopecks/100+' '+bids[0].currency};
+}
+export async function fundOnce(call,id,currency,claim){
+ const config=await call('/api/advert/v1/config');
+ const sum=config?.minTopUp/100;
+ if(!['RUB','KZT'].includes(currency)||config.currency!==currency||!Number.isSafeInteger(config.minTopUp)||!Number.isSafeInteger(sum)||sum<=0)throw Error('Не подтверждён минимум пополнения WB');
+ const budget=await call('/api/advert/v2/budget','POST',{advertIds:[id]});
+ const existing=budget?.adverts?.find(a=>Number(a.advertId)===id);
+ if(existing?.currency!==currency||!Number.isFinite(existing.total)||existing.total<0)throw Error('WB не подтвердил бюджет');
+ if(existing.total>0)return 'Бюджет уже есть';
+ const funds=await call('/adv/v1/balance');
+ const type=funds?.balance>=sum?0:funds?.net>=sum?1:null;
+ if(type===null||funds.currency!==currency)throw Error('Для старта нужно '+sum+' '+currency+' на счёте или балансе WB');
+ if(!await claim(sum+' '+currency))throw Error('Проверьте предыдущее пополнение в WB');
+ const response=await call('/adv/v1/budget/deposit?id='+id,'POST',{type,sum,return:true});
+ if(response?.currency!==currency||response.total!==sum)throw Error('Проверьте пополнение в WB. Повтор отключён');
+ return 'Пополнено на '+sum+' '+currency;
+}
 const refused=note=>/creating CPM campaigns with unified bid is not available/i.test(note||'');
 const rejection='WB отклонил создание кампании с единой ставкой за показы. Автоповтор отключён.';
 export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
@@ -26,7 +56,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    ready??=db.query(`CREATE TABLE IF NOT EXISTS wb_price_ads(
     market text,nm bigint,lo integer,hi integer,enabled boolean,cid bigint,creating boolean default false,
     running boolean default false,bid text default '',note text default '',retry bigint default 0,
-    PRIMARY KEY(market,nm), UNIQUE(market,cid))`).catch(e=>{ready=null;throw e});
+    PRIMARY KEY(market,nm), UNIQUE(market,cid))`).then(()=>db.query(`ALTER TABLE wb_price_ads ADD COLUMN IF NOT EXISTS manual_cpm boolean DEFAULT false, ADD COLUMN IF NOT EXISTS funding text DEFAULT ''`)).catch(e=>{ready=null;throw e});
    await ready;
    return (await db.query(sql,args)).rows;
  }
@@ -53,9 +83,12 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        const claimed=await query('UPDATE wb_price_ads SET creating=true,note=$3 WHERE market=$1 AND nm=$2 AND NOT creating AND cid IS NULL AND enabled RETURNING nm',[m,n,'Ожидаем подтверждения создания от WB']);
        if(!claimed.length)return;
        try{
-         id=Number(await call('/adv/v2/seacat/save-ad','POST',{name:'Цена · '+n,nms:[n],bid_type:'unified',payment_type:'cpm'}));
+         id=Number(await call('/adv/v2/seacat/save-ad','POST',{name:'Цена · '+n,nms:[n],bid_type:r.manual_cpm?'manual':'unified',payment_type:'cpm',...(r.manual_cpm?{placement_types:['search','recommendations']}:{})}));
          if(!Number.isSafeInteger(id)||id<=0)throw Error('WB не подтвердил номер кампании');
        }catch(e){
+         if(r.manual_cpm&&[400,401,403].includes(e.status)){
+           await update('enabled=false,creating=false,retry=0,note=$3',String(e.message).slice(0,240));return;
+         }
          if(refused(e.message)){
            await update('enabled=false,creating=false,retry=0,note=$3',String(e.message).slice(0,300));return;
          }
@@ -77,9 +110,24 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
      if(r.running)return;
      const blocked=await check(m,id,n,p);
      if(blocked){if(blocked!==r.note)await update('note=$3',blocked);return;}
-     const bid=await setMinimum(call,id,n);
+     const manual=r.manual_cpm?await manualBids(call,id,n):null;
+     const bid=manual?.label||await setMinimum(call,id,n);
      const latest=await read(m,n),current=await prices(m);
      if(priceReason(latest,current.items.get(n),current.at))return;
+     if(manual){
+       if(latest.funding?.startsWith('Проверить'))throw Error('Проверьте пополнение в WB. Повтор отключён');
+       await update('bid=$3',bid);
+       if(!latest.funding){
+         const message=await fundOnce(call,id,manual.currency,async amount=>{
+           const now=await prices(m);
+           if(priceReason(await read(m,n),now.items.get(n),now.at)||await check(m,id,n,p))return false;
+           return (await query("UPDATE wb_price_ads SET funding=$4 WHERE market=$1 AND nm=$2 AND cid=$3 AND enabled AND manual_cpm AND funding='' RETURNING cid",[m,n,id,'Проверить пополнение '+amount])).length===1;
+         });
+         await update("funding=$3",message);
+       }
+       const refreshed=await prices(m);
+       if(priceReason(await read(m,n),refreshed.items.get(n),refreshed.at)||await check(m,id,n,p))return;
+     }
      await call('/adv/v0/start?id='+id);
      await update("running=true,bid=$3,note='Запущена',retry=0",bid);
      await status(m,id,9);
@@ -110,7 +158,14 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
      }else{
        const {lo,hi}=bounds(req.body);
        const current=await read(m,n);
-       if(req.body.campaignId!=null){
+       if(req.body.manualCpm===true){
+         if(current?.cid||current?.creating||current?.enabled||req.body.campaignId!=null||
+             (current?.version||null)!==req.body.version)throw Object.assign(Error('Обновите статус кампании'),{status:409});
+         const changed=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,manual_cpm) VALUES($1,$2,$3,$4,true,true)
+           ON CONFLICT(market,nm) DO UPDATE SET enabled=true,manual_cpm=true,lo=$3,hi=$4,note='',retry=0
+           WHERE a.xmin::text=$5 AND a.cid IS NULL AND NOT a.creating AND NOT a.enabled RETURNING nm`,[m,n,lo,hi,req.body.version]);
+         if(!changed.length)throw Object.assign(Error('Обновите карточку'),{status:409});
+       }else if(req.body.campaignId!=null){
          const id=Number(req.body.campaignId);
          if(current?.cid||current?.creating||!Number.isSafeInteger(id)||id<=0||
             !(await choices(m,n)).some(c=>c.id===id)||await managed(m,id))
@@ -140,7 +195,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    const r=await read(m,n);
    const blocked=!r?.cid&&refused(r?.note);
    const available=r?.cid||r?.creating?[]:await choices(m,n).catch(()=>[]);
-   res.json({ok:true,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
+   res.json({ok:true,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);

@@ -9,7 +9,7 @@ test('WB price rule rejects inverted prices visibly, swap never submits and doub
  const puts=[],toggle=el(),lo=el(),hi=el(),msg=el(),button=el(),swap=el();
  const fetch=async(url,opt)=>{
   if(opt.body)puts.push(JSON.parse(opt.body));
-  return {ok:true,json:async()=>opt.body?{ok:true,enabled:true,id:123,running:false,note:'Недостаточно бюджета'}:{ok:true,enabled:false}};
+  return {ok:true,json:async()=>opt.body?{ok:true,enabled:true,id:123,running:false,note:'Недостаточно бюджета'}:{ok:true,enabled:false,version:null}};
  };
  vm.runInNewContext(source.slice(source.indexOf('if(typeof customElements'),source.indexOf('function priceInlineEditor(')),{
   fetch,HTMLElement:class{},customElements:{get(){},define(k,w){Widget=w}},document:{createElement:()=>swap}
@@ -21,5 +21,5 @@ test('WB price rule rejects inverted prices visibly, swap never submits and doub
  assert.deepEqual([lo.value,hi.value],['300','350']);
  button.onclick();assert.equal(button.disabled,true);assert.match(root.innerHTML,/Создаём кампанию/);
  await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(puts,[{enabled:true,min:300,max:350}]);assert.match(msg.textContent,/создана № 123/);assert.match(msg.textContent,/не запущена/);
+ assert.deepEqual(puts,[{enabled:true,min:300,max:350,manualCpm:true,version:null}]);assert.match(msg.textContent,/создана № 123/);assert.match(msg.textContent,/не запущена/);
 });

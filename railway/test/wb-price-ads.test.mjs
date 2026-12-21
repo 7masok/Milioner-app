@@ -75,3 +75,49 @@ test('explicit CPM refusal disables retries and only an eligible campaign can be
  assert.deepEqual(calls,['/adv/v2/seacat/save-ad']);
  }finally{await db.close()}
 });
+
+test('manual CPM after legacy refusal: exact zone minima, one KZT deposit, no refill on restart',async()=>{
+ const db=new PGlite();
+ try{
+ await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint);create table wb_ad_limits(market text,campaign_id bigint,manual_paused boolean)');
+ await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[p]}),Date.now()]);
+ let result,creates=0,paid=0,starts=0;
+ const currency='KZT';
+ const svc=priceAds({db,check:async()=>'',status:async()=>{},api:async(m,path,method,body)=>{
+ if(path.endsWith('save-ad')){
+  if(body.bid_type==='unified')throw Object.assign(Error('creating CPM campaigns with unified bid is not available'),{status:400});
+  assert.deepEqual(body,{name:'Цена · 42',nms:[42],bid_type:'manual',payment_type:'cpm',placement_types:['search','recommendations']});creates++;return 123;
+ }
+ if(path.endsWith('/min'))return {bids:[{nm_id:42,bids:[{currency,type:'recommendation',value:11900},{currency,type:'search',value:15500}]}]};
+ if(method==='PATCH'){assert.deepEqual(body.bids[0].nm_bids.map(b=>[b.placement,b.bid_kopecks]),[['search',15500],['recommendations',11900]]);return body}
+ if(path.endsWith('/config'))return {currency,minTopUp:500000};
+ if(path.endsWith('/budget'))return {adverts:[{advertId:123,currency,total:0}]};
+ if(path.endsWith('/balance'))return {currency,balance:0,net:5000};
+ if(path.endsWith('deposit?id=123')){paid++;assert.deepEqual(body,{type:1,sum:5000,return:true});return {currency,total:5000}}
+ if(path.endsWith('start?id=123'))starts++;
+ }});
+ const save=body=>svc.handle({method:'PUT',params:{market:'WB2',nm:'42'},body},{json:x=>result=x});
+ const rule={enabled:true,min:300,max:350};
+ await save(rule);
+ const create={...rule,manualCpm:true,version:result.version};
+ await save(create);assert.equal(result.running,true,result.note);assert.equal(result.manual,true);
+ await assert.rejects(save(create),/Обновите/);
+ await save({enabled:false});await save(rule);assert.deepEqual([creates,paid,starts],[1,1,2]);
+ }finally{await db.close()}
+});
+
+test('unknown deposit outcome prevents another payment, wrong currency prevents any payment',async()=>{
+ const {fundOnce}=await import('../src/wb-price-ads.js');
+ let claimed=false,attempts=0;
+ const claim=async()=>{if(claimed)return false;claimed=true;return true};
+ const api=async path=>{
+  if(path.endsWith('config'))return {currency:'KZT',minTopUp:500000};
+  if(path.endsWith('budget'))return {adverts:[{advertId:42,currency:'KZT',total:0}]};
+  if(path.endsWith('balance'))return {balance:5500,currency:'KZT'};
+  attempts++;throw Error('timeout');
+ };
+ await assert.rejects(fundOnce(api,42,'RUB',claim),/минимум/);
+ await assert.rejects(fundOnce(api,42,'KZT',claim),/timeout/);
+ await assert.rejects(fundOnce(api,42,'KZT',claim),/предыдущее/);
+ assert.equal(attempts,1);
+});
