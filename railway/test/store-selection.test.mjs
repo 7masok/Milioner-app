@@ -173,16 +173,29 @@ function productCreation(selection, overrides={}){
  elements.set('productWarehouseInferno',{checked:selection.includes('inferno')});
  return {...f,saves:()=>saved};
 }
-test('product form shows two independent checkboxes and respects the existing WB3 filter',()=>{
- const {ctx}=productCreation([]);
- assert.match(ctx.productForm(),/id="productWarehouseMain"[^>]* checked /);
- assert.doesNotMatch(ctx.productForm(),/id="productWarehouseInferno"[^>]* checked /);
+test('product form always opens with neither warehouse selected and blocks Create until one is marked',()=>{
+ const {ctx,elements}=productCreation([]);
+ const verifyInitial=()=>{
+  const markup=ctx.productForm();
+  for(const id of ['Main','Inferno']){
+   assert.match(markup,new RegExp('id="productWarehouse'+id+'"'));
+   assert.doesNotMatch(markup,new RegExp('id="productWarehouse'+id+'"[^>]* checked'));
+  }
+  assert.match(markup,/id="createProductButton"[^>]* disabled/);
+  assert.match(markup,/id="pMainMarketFields" style="display:none"/);
+  assert.match(markup,/id="pInfernoMarketFields"[^>]*style="display:none"/);
+ };
+ verifyInitial();
  for(const m of ['Kaspi','WB','WB2','Ozon','WB3'])ctx.toggleStoreSelection('products',m);
- const html=ctx.productForm();
- assert.match(html,/id="productWarehouseInferno"[^>]* checked /);
- assert.doesNotMatch(html,/id="productWarehouseMain"[^>]* checked /);
- assert.match(html,/id="pMainMarketFields" style="display:none"/);
- assert.match(html,/id="pInfernoMarketFields"[^>]*style=""/);
+ verifyInitial();
+ elements.set('createProductButton',{disabled:true});elements.set('productWarehouseRequired',{style:{}});
+ for(const [main,inferno] of [[true,false],[true,true],[false,true],[false,false]]){
+  elements.get('productWarehouseMain').checked=main;
+  elements.get('productWarehouseInferno').checked=inferno;
+  ctx.refreshNewProductWarehouseFields();
+  assert.equal(elements.get('createProductButton').disabled,!main&&!inferno);
+  assert.equal(elements.get('productWarehouseRequired').style.display,main||inferno?'none':'block');
+ }
 });
 test('one or both warehouses create only selected products with independent stock and links',()=>{
  for(const selection of [['main'],['inferno'],['main','inferno']]){
