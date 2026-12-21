@@ -485,12 +485,12 @@ function productLifetimeAverageCost(p){
 }
 function productAverageDailySales(p,days='all'){if(!p)return 0;const rows=financialSales().filter(x=>x.productId===p.id&&Number(x.date)>0);if(!rows.length)return 0;if(days==='all'){const first=Math.min(...rows.map(x=>Number(x.date)||Date.now())),start=new Date(first),today=new Date();start.setHours(0,0,0,0);today.setHours(0,0,0,0);const span=Math.max(1,Math.floor((today.getTime()-start.getTime())/86400000)+1),qty=rows.reduce((a,x)=>a+(Number(x.qty)||0),0);return qty/span}const n=Math.max(1,Number(days)||1),since=reportPeriodStart(n),until=reportPeriodEnd(n),qty=rows.filter(x=>Number(x.date)>=since&&Number(x.date)<until).reduce((a,x)=>a+(Number(x.qty)||0),0);return qty/n}
 function stockTotal(){return stockProducts().reduce((a,p)=>a+(Number(p.stock)||0),0)}
-function reservedStockTotal(){if(globalThis.unifiedWarehouseEnabled)return reserveBreakdown(true).reduce((n,row)=>n+row.stockUnits,0);return stockProducts().reduce((a,p)=>a+Math.max(0,reserved(p)),0)+(state.reservations||[]).filter(r=>r.active&&r.source==='FBO').reduce((n,r)=>n+Math.max(0,Number(r.warehouseQty)||0),0)}
+function reservedStockTotal(warehouseScoped=false){if(globalThis.unifiedWarehouseEnabled)return reserveBreakdown(true,warehouseScoped).reduce((n,row)=>n+row.stockUnits,0);return stockProducts().reduce((a,p)=>a+Math.max(0,reserved(p)),0)+(state.reservations||[]).filter(r=>r.active&&r.source==='FBO').reduce((n,r)=>n+Math.max(0,Number(r.warehouseQty)||0),0)}
 function reserveSourceLabel(source){return source==='FBO_WB3'?'WB3 FBO':source==='FBO'?'Ozon FBO':source==='WB'?'WB1':source==='WB2'?'WB2':source==='Kaspi'?'Kaspi':String(source||'Без источника')}
 function reserveOrderKey(r){if(r?.source==='FBO')return String(r.orderId||r.draftId||r.id||'');const source=String(r?.source||''),raw=String(r?.externalKey||r?.id||'');const scoped=raw.startsWith(source+':')?raw.slice(source.length+1):raw;return scoped.split(':')[0]||raw}
 function reserveStockUnits(r){const qty=Math.max(0,Number(r?.qty)||0)+(r?.source==='FBO'?Math.max(0,Number(r.warehouseQty)||0):0),p=prod(r?.productId);if(!p||!qty)return 0;if(!isBundleProduct(p))return qty;return bundleComponents(p).reduce((sum,part)=>sum+qty*Math.max(0,Number(part.qty)||0),0)}
-function reserveBreakdown(selectedOnly=false){const groups=new Map(),selected=selectedOnly?new Set(selectedStoreIds('products')):null;for(const r of(state.reservations||[])){if(r?.active!==true)continue;const source=r.source==='FBO'&&r.account==='wb3-fbw'?'FBO_WB3':String(r.source||'Без источника');if(selected&&!selected.has(source==='FBO'?'Ozon':source==='FBO_WB3'?'WB3':source))continue;const row=groups.get(source)||{source,orders:new Set(),orderUnits:0,stockUnits:0};row.orders.add(reserveOrderKey(r));row.orderUnits+=Math.max(0,Number(r.qty)||0)+(r.source==='FBO'?Math.max(0,Number(r.warehouseQty)||0):0);row.stockUnits+=reserveStockUnits(r);groups.set(source,row)}const rank={Kaspi:0,WB:1,WB2:2,Ozon:3};return [...groups.values()].sort((a,b)=>(rank[a.source]??99)-(rank[b.source]??99)||reserveSourceLabel(a.source).localeCompare(reserveSourceLabel(b.source)))}
-function openReserveBreakdown(){const rows=reserveBreakdown(Boolean(globalThis.unifiedWarehouseEnabled)),total=reservedStockTotal();const body=rows.length?rows.map(row=>`<div class="item reserve-breakdown-row"><div><b>${esc(reserveSourceLabel(row.source))}</b><div class="muted" style="margin-top:5px">Заказов: ${row.orders.size.toLocaleString('ru-RU')} · Товаров в заказах: ${row.orderUnits.toLocaleString('ru-RU')}</div></div><div class="reserve-total">${row.stockUnits.toLocaleString('ru-RU')} шт.<div class="muted">со склада</div></div></div>`).join(''):'<div class="empty">Активных резервов нет</div>';showSheet(`<h3>Резерв по магазинам</h3><div class="link-note">В резерве остаются все заказы, которые ещё не переданы маркетплейсу. Для наборов показано фактическое количество компонентов, удержанных со склада.</div>${body}<div class="item row" style="margin-top:10px"><div class="grow"><b>Итого в резерве</b></div><div class="num" style="margin:0">${total.toLocaleString('ru-RU')} шт.</div></div>`)}
+function reserveBreakdown(selectedOnly=false,warehouseScoped=false){const groups=new Map(),selected=selectedOnly?new Set(selectedStoreIds('products')):null;for(const r of(state.reservations||[])){if(r?.active!==true||(warehouseScoped&&!productMatchesSummaryWarehouse(prod(r.productId))))continue;const source=r.source==='FBO'&&r.account==='wb3-fbw'?'FBO_WB3':String(r.source||'Без источника');if(selected&&!selected.has(source==='FBO'?'Ozon':source==='FBO_WB3'?'WB3':source))continue;const row=groups.get(source)||{source,orders:new Set(),orderUnits:0,stockUnits:0};row.orders.add(reserveOrderKey(r));row.orderUnits+=Math.max(0,Number(r.qty)||0)+(r.source==='FBO'?Math.max(0,Number(r.warehouseQty)||0):0);row.stockUnits+=reserveStockUnits(r);groups.set(source,row)}const rank={Kaspi:0,WB:1,WB2:2,Ozon:3};return [...groups.values()].sort((a,b)=>(rank[a.source]??99)-(rank[b.source]??99)||reserveSourceLabel(a.source).localeCompare(reserveSourceLabel(b.source)))}
+function openReserveBreakdown(){const rows=reserveBreakdown(Boolean(globalThis.unifiedWarehouseEnabled),true),total=rows.reduce((n,row)=>n+row.stockUnits,0);const body=rows.length?rows.map(row=>`<div class="item reserve-breakdown-row"><div><b>${esc(reserveSourceLabel(row.source))}</b><div class="muted" style="margin-top:5px">Заказов: ${row.orders.size.toLocaleString('ru-RU')} · Товаров в заказах: ${row.orderUnits.toLocaleString('ru-RU')}</div></div><div class="reserve-total">${row.stockUnits.toLocaleString('ru-RU')} шт.<div class="muted">со склада</div></div></div>`).join(''):'<div class="empty">Активных резервов нет</div>';showSheet(`<h3>Резерв по магазинам</h3><div class="link-note">В резерве остаются все заказы, которые ещё не переданы маркетплейсу. Для наборов показано фактическое количество компонентов, удержанных со склада.</div>${body}<div class="item row" style="margin-top:10px"><div class="grow"><b>Итого в резерве</b></div><div class="num" style="margin:0">${total.toLocaleString('ru-RU')} шт.</div></div>`)}
 function availableStockTotal(){return stockProducts().reduce((a,p)=>a+productAvailableStock(p),0)}
 function warehouseProjectedProfitRows(profitStats,stockMap=null){return stockProducts().map(p=>{const key=String(p.id),stock=Math.max(0,Number(stockMap instanceof Map?stockMap.get(key):productAvailableStock(p))||0),stats=profitStats?.get(key)||null,soldQty=Math.max(0,Number(stats?.qty)||0),periodProfit=Number(stats?.profit)||0,unitProfit=Number(stats?.unitProfit)||0,projected=stock*unitProfit,sources=stats?.sources||null;return {product:p,stock,soldQty,periodProfit,unitProfit,projected,sources}}).filter(x=>x.stock>0&&x.soldQty>0&&Number.isFinite(x.projected)).sort((a,b)=>b.projected-a.projected)}
 function warehouseProjectedProfit(profitStats,stockMap=null){return warehouseProjectedProfitRows(profitStats,stockMap).reduce((sum,x)=>sum+x.projected,0)}
@@ -503,7 +503,7 @@ function isCompletedOrder(market,status,state=''){return marketplaceLifecycleSta
 function marketplaceLifecycleStage(market,status,state=''){const u=String(status||'').toUpperCase(),st=String(state||'').toUpperCase();if(market==='WB3'&&['RETURN','RETURNDEFECTIVE'].includes(u))return 'cancelled';if(market==='WB3'&&['BUYOUT','SOLD'].includes(u))return 'delivery';if(isWbMarket(market)){if(['CANCELED','CANCELLED','CANCELED_BY_CLIENT','DECLINED_BY_CLIENT','DEFECT'].includes(st)||['CANCEL','CANCELLED'].includes(u))return 'cancelled';if(['SORTED','ACCEPTED_BY_CARRIER','SENT_TO_CARRIER','READY_FOR_PICKUP','SOLD'].includes(st))return 'delivery';return 'new'}if(market==='Kaspi'){if(['CANCELLED','CANCELLING','RETURNED','KASPI_DELIVERY_RETURN_REQUESTED'].includes(u))return 'cancelled';if(u==='COMPLETED'||['DELIVERY','KASPI_DELIVERY_TRANSIT'].includes(st))return 'delivery';return 'new'}if(['CANCELLED','CANCELLING','RETURNED'].includes(u))return 'cancelled';if(u==='COMPLETED'||u==='DELIVERY')return 'delivery';if(u==='ASSEMBLE'||u==='ACCEPTED_BY_MERCHANT')return 'transfer';return 'new'}
 function marketplaceOrderInTransitToBuyer(market,status,state=''){const u=String(status||'').trim().toUpperCase(),st=String(state||'').trim().toUpperCase();if(isWbMarket(market)){if(u==='CANCEL'||u==='CANCELLED'||['CANCELED','CANCELLED','CANCELED_BY_CLIENT','CANCELLED_BY_CLIENT','DECLINED_BY_CLIENT','DEFECT','SOLD'].includes(st))return false;return ['SORTED','ACCEPTED_BY_CARRIER','SENT_TO_CARRIER','READY_FOR_PICKUP'].includes(st)}if(market==='Kaspi'){if(['CANCELLED','CANCELLING','RETURNED','KASPI_DELIVERY_RETURN_REQUESTED','COMPLETED'].includes(u)||st==='ARCHIVE')return false;return ['DELIVERY','KASPI_DELIVERY_TRANSIT'].includes(st)}if(String(market||'').startsWith('Ozon'))return ['DELIVERING'].includes(u)||['DELIVERING'].includes(st);return false}
 function marketplaceLineStockUnits(line){const qty=Math.max(0,Number(line?.qty)||0),p=prod(line?.productId);if(!qty||!p)return qty;if(!isBundleProduct(p))return qty;return bundleComponents(p).reduce((sum,part)=>sum+qty*Math.max(1,Number(part.qty)||1),0)}
-function marketplaceToBuyerSnapshot(){
+function marketplaceToBuyerSnapshot(warehouseScoped=false){
  const combined=[...(state.kaspiOrderFeed||[]).map(o=>({...o,market:o.market||'Kaspi'})),
   ...(state.wbOrderFeed||[]).map(o=>({...o,market:o.market||'WB'})),
   ...(state.ozonOrderFeed||[]).map(o=>({...o,market:o.market||'Ozon'}))];
@@ -517,6 +517,7 @@ function marketplaceToBuyerSnapshot(){
   for(const line of order.lines||[]){
    if(isPendingMarketplaceLine(line)||line.buyerTransitClosed===true)continue;
    const productId=String(line?.productId||''),qty=Math.max(0,Number(line?.qty)||0);
+   if(warehouseScoped&&!productMatchesSummaryWarehouse(productId?prod(productId):null))continue;
    stockUnits+=marketplaceLineStockUnits(line);
    orderUnits+=qty;
    if(!productId||!qty)continue;
@@ -564,7 +565,7 @@ async function openToBuyerProfitBreakdown(){
    periodStats=currentProductPeriodStats(spec);
   }
   if(!(periodStats instanceof Map))return showSheet('<h3>'+title+'</h3><div class="empty">Нет данных о прибыли за '+esc(spec.label)+'.</div>');
-  const {rows,total,knownUnits,missingUnits,positive,negative}=marketplaceToBuyerProfitSummary(periodStats,marketplaceToBuyerSnapshot());
+  const {rows,total,knownUnits,missingUnits,positive,negative}=marketplaceToBuyerProfitSummary(periodStats,marketplaceToBuyerSnapshot(true));
   const body=rows.map(row=>'<div class="item row" style="margin-top:8px"><div class="grow"><b>'+
    esc(row.product?.name||'Товар')+' · '+esc(reserveSourceLabel(row.market))+'</b><div class="muted">'+
    row.transitQty.toLocaleString('ru-RU')+' шт. в пути × '+fmt(row.unitProfit)+' средняя прибыль / шт.</div>'+
@@ -1810,7 +1811,7 @@ function productInventoryRow(stats,p){
   const key=String(p?.id||'');
   return {warehouseReserved:Math.max(0,Number(stats?.warehouseReservedMap?.get(key))||0),available:Math.max(0,Number(stats?.stockMap?.get(key))||0),reserved:Math.max(0,Number(stats?.reservedMap?.get(key))||0),physical:Math.max(0,Number(stats?.physicalMap?.get(key))||0),warehouse:Math.max(0,Number(stats?.atWarehouseMap?.get(key))||0),warehouseCost:Math.max(0,Number(stats?.atWarehouseCostMap?.get(key))||0),transit:Math.max(0,Number(stats?.transitMap?.get(key))||0),fbo:Math.max(0,Number(stats?.fboMap?.get(key))||0)};
 }
-function productValuationStockMap(stats){if(globalThis.unifiedWarehouseEnabled)stats={...stats,products:(stats?.products||[]).filter(p=>productMatchesSelectedStores(p,'products'))};const map=new Map();for(const p of stats?.products||[]){if(isBundleProduct(p))continue;const key=String(p.id),available=Math.max(0,Number(stats?.stockMap?.get(key))||0),physical=Math.max(0,Number(stats?.physicalMap?.get(key))||0),coveredReserve=Math.min(Math.max(0,Number(stats?.reservedMap?.get(key))||0),physical),warehouse=Math.max(0,Number(stats?.atWarehouseMap?.get(key))||0);map.set(key,available+coveredReserve+warehouse)}return map}
+function productValuationStockMap(stats){if(globalThis.unifiedWarehouseEnabled)stats={...stats,products:(stats?.products||[]).filter(productMatchesSummaryInventory)};const map=new Map();for(const p of stats?.products||[]){if(isBundleProduct(p))continue;const key=String(p.id),available=Math.max(0,Number(stats?.stockMap?.get(key))||0),physical=Math.max(0,Number(stats?.physicalMap?.get(key))||0),coveredReserve=Math.min(Math.max(0,Number(stats?.reservedMap?.get(key))||0),physical),warehouse=Math.max(0,Number(stats?.atWarehouseMap?.get(key))||0);map.set(key,available+coveredReserve+warehouse)}return map}
 function productMetricForSort(p,sort,stats,periodStats,period,periodReady){
   const key=String(p.id),inventory=productInventoryRow(stats,p),metric=periodStats.get(key)||{},qty=periodReady?Math.max(0,Number(metric.qty)||0):0;
   if(sort==='stock')return inventory.physical;
@@ -1827,10 +1828,10 @@ function compareProductsForList(a,b,sort,direction,stats,periodStats,period,peri
   return direction==='asc'?comparison:-comparison;
 }
 function renderProductSummary(stats,periodStats,periodReady,cardProfitStats,cardProfitReady){
-  if(globalThis.unifiedWarehouseEnabled){const products=stats.products.filter(p=>productMatchesSelectedStores(p,'products')),sum=map=>products.filter(p=>!isBundleProduct(p)).reduce((n,p)=>n+(Number(map?.get(String(p.id)))||0),0);stats={...stats,products,availableTotal:sum(stats.stockMap),reservedTotal:reservedStockTotal(),transitTotal:sum(stats.transitMap),warehouseTotal:sum(stats.atWarehouseMap)};if(stats.stockCostReady)stats.stockCost=productStockCostFromSnapshot(stats);}
+  if(globalThis.unifiedWarehouseEnabled){const products=stats.products.filter(productMatchesSummaryInventory),sum=map=>products.filter(p=>!isBundleProduct(p)).reduce((n,p)=>n+(Number(map?.get(String(p.id)))||0),0);stats={...stats,products,availableTotal:sum(stats.stockMap),reservedTotal:reservedStockTotal(true),transitTotal:sum(stats.transitMap),warehouseTotal:sum(stats.atWarehouseMap)};if(stats.stockCostReady)stats.stockCost=productStockCostFromSnapshot(stats);}
 
   syncProductFboFilterCard();
-  const set=(id,value)=>{const el=document.getElementById(id);if(el)el.textContent=value},buyer=homeOrdersSettled?marketplaceToBuyerSnapshot():null;
+  const set=(id,value)=>{const el=document.getElementById(id);if(el)el.textContent=value},buyer=homeOrdersSettled?marketplaceToBuyerSnapshot(true):null;
   set('productStockQty',Math.round(stats.availableTotal+stats.warehouseTotal).toLocaleString('ru-RU')+' шт.');
   set('productReservedQty',Math.round(stats.reservedTotal).toLocaleString('ru-RU')+' шт.');
   set('productInboundQty',Math.round(stats.transitTotal).toLocaleString('ru-RU')+' шт.');
@@ -1850,7 +1851,7 @@ function productStockCostFromSnapshot(stats){let total=0;for(const p of stats?.p
 function scheduleProductHeavyMetrics(stats){
   if(!stats||stats.stockCostReady||stats.stockCostLoading)return;
   stats.stockCostLoading=true;
-  const run=()=>{if(productRenderStatsCache!==stats){stats.stockCostLoading=false;return}let value=null;try{value=productStockCostFromSnapshot(stats)}catch(e){console.warn('product stock cost failed',e)}if(productRenderStatsCache!==stats)return;stats.stockCost=Number.isFinite(Number(value))?Number(value):0;stats.stockCostReady=true;stats.stockCostLoading=false;const el=document.getElementById('productStockCost');if(el)el.textContent=fmt(globalThis.unifiedWarehouseEnabled?productStockCostFromSnapshot({...stats,products:stats.products.filter(p=>productMatchesSelectedStores(p,'products'))}):stats.stockCost)};
+  const run=()=>{if(productRenderStatsCache!==stats){stats.stockCostLoading=false;return}let value=null;try{value=productStockCostFromSnapshot(stats)}catch(e){console.warn('product stock cost failed',e)}if(productRenderStatsCache!==stats)return;stats.stockCost=Number.isFinite(Number(value))?Number(value):0;stats.stockCostReady=true;stats.stockCostLoading=false;const el=document.getElementById('productStockCost');if(el)el.textContent=fmt(globalThis.unifiedWarehouseEnabled?productStockCostFromSnapshot({...stats,products:stats.products.filter(productMatchesSummaryInventory)}):stats.stockCost)};
   productHeavyMetricTimer=setTimeout(()=>productIdle(run,1800),40);
 }
 function renderProducts(rebuildStats=false){
@@ -2299,9 +2300,17 @@ function setProductWarehouseFilter(value){
  productWarehouseFilter=productWarehouses().some(w=>w.key===value)?value:'all';
  productPage=1;rememberProductUi({warehouseFilter:productWarehouseFilter,page:1});renderProducts(false);
 }
+function specificProductWarehouseSelected(){
+ return Boolean(globalThis.unifiedWarehouseEnabled&&productWarehouseFilter!=='all'&&productWarehouses().some(w=>w.key===productWarehouseFilter));
+}
 function productMatchesWarehouseFilter(p){
- if(!globalThis.unifiedWarehouseEnabled||productWarehouseFilter==='all'||!productWarehouses().some(w=>w.key===productWarehouseFilter))return true;
- return productWarehouseKey(p)===productWarehouseFilter;
+ return !specificProductWarehouseSelected()||productWarehouseKey(p)===productWarehouseFilter;
+}
+function productMatchesSummaryWarehouse(p){
+ return !specificProductWarehouseSelected()||Boolean(p&&warehousePlacementActive(p)&&productMatchesWarehouseFilter(p));
+}
+function productMatchesSummaryInventory(p){
+ return specificProductWarehouseSelected()?productMatchesSummaryWarehouse(p)&&productMatchesWarehouseListStore(p):productMatchesSelectedStores(p,'products');
 }
 function productMatchesWarehouseListStore(p){
  if(globalThis.unifiedWarehouseEnabled&&productWarehouseFilter==='inferno'&&!productUnlinkedOnly&&typeof window.isWarehouseCatalogProduct==='function'){
@@ -3525,7 +3534,7 @@ function enhanceArrivalProductSearch(){}
 <!-- cross-device-sync-v3 -->
 <!-- runtime-hotfix-268d -->
 <!-- cloud-authoritative-sync-with-safe-startup-edits -->
-<script src="./ozon-fbo-v1.js?v=20261020-year-memory"></script>
+<script src="./ozon-fbo-v1.js?v=20261221-warehouse-summary"></script>
 <script>window.BUSINESS_PREPARED_OVERVIEW=true;</script>
 <script src="./business-dashboard-v1.js?v=20261218-prepared-overview"></script>
 <script src="./prices-v1.js?v=20261208-repeat-promo-stop"></script>

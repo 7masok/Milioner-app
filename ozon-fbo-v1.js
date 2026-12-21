@@ -1,7 +1,7 @@
 (()=>{
 let data=null,loading=false,loadedAt=0,message='',pollTimer=null,loadPromise=null;
 const historyRequests=new Map();
-let fboByKey=new Map(),fboTotal=0,ozonReportActive=String(state?.settings?.reportMarket||'')==='Ozon';
+let fboByKey=new Map(),fboStockRows=[],fboTotal=0,ozonReportActive=String(state?.settings?.reportMarket||'')==='Ozon';
 const baseRenderOrders=renderMarketplaceOrders;
 const baseTransition=applyMarketplaceTransitions;
 const baseProductCard=productCard;
@@ -14,14 +14,16 @@ const money=(value,currency)=>{
  return Number(value||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
 };
 function rebuildFboMap(){
- const next=new Map();let total=0;
+ const next=new Map(),stockRows=[];let total=0;
  for(const account of data?.accounts||[])for(const row of account.stocks?.rows||[]){
   const qty=(row.stocks||[]).filter(s=>String(s.type||'').toLowerCase()==='fbo').reduce((n,s)=>n+Math.max(0,Number(s.present)||0),0);
   total+=qty;
   const keys=[row.offer_id,row.product_id,...(row.stocks||[]).map(s=>s.sku)].map(x=>String(x||'').trim()).filter(Boolean);
-  for(const key of new Set(keys))next.set(key,(next.get(key)||0)+qty);
+  const rowKeys=new Set(keys);
+  if(qty&&rowKeys.size)stockRows.push({qty,keys:[...rowKeys]});
+  for(const key of rowKeys)next.set(key,(next.get(key)||0)+qty);
  }
- fboByKey=next;fboTotal=total;
+ fboByKey=next;fboStockRows=stockRows;fboTotal=total;
 }
 function productOzonKeys(p){return [...new Set([p?.ozon,...(Array.isArray(p?.ozonAliases)?p.ozonAliases:[])].map(x=>String(x||'').trim()).filter(Boolean))];};
 function ozonFboQtyForProduct(p){return productOzonKeys(p).reduce((n,key)=>n+(fboByKey.get(key)||0),0);}
@@ -40,7 +42,12 @@ window.ozonFboRequestOrderHistory=async bounds=>{
 window.ozonFboFinanceHistoryCovers=bounds=>Boolean(data?.accounts)&&data.accounts.every(account=>Array.isArray(account.finance?.rows)&&Date.parse(account.finance.from)<=bounds.start&&Date.parse(account.finance.to)>=Math.min(bounds.end,Date.now()));
 window.ozonFboOrderRepairAt=bounds=>Math.max(0,...(data?.accounts||[]).flatMap(a=>Object.entries({...a.postings?.reconciliation?.repairedDays,...a.postings?.reconciliation?.recalculatedDays}).filter(([day])=>{const t=Date.parse(day+'T00:00:00+05:00');return t>=bounds.start&&t<bounds.end}).map(([,at])=>Number(at)||0)));
 window.ozonFboOrderGapCount=()=>data?.accounts?.reduce((n,a)=>n+(Number(a.postings?.reconciliation?.pending)||0),0)||0;
-function updateFboMetric(){const el=document.getElementById('productFboQty');if(el)el.textContent=data?fboTotal.toLocaleString('ru-RU')+' шт.':'—';}
+function productFboSummaryTotal(){
+ if(!specificProductWarehouseSelected())return fboTotal;
+ const keys=new Set((state.products||[]).filter(productMatchesSummaryInventory).flatMap(productOzonKeys));
+ return fboStockRows.reduce((total,row)=>total+(row.keys.some(key=>keys.has(key))?row.qty:0),0);
+}
+function updateFboMetric(){const el=document.getElementById('productFboQty');if(el)el.textContent=data?productFboSummaryTotal().toLocaleString('ru-RU')+' шт.':'—';}
 function populateOzonOrderFeed(){
  if(!data?.accounts)return;
  const feed=Array.isArray(state.ozonOrderFeed)?state.ozonOrderFeed:(state.ozonOrderFeed=[]);
