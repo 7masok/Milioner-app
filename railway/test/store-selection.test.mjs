@@ -238,3 +238,74 @@ test('bundle creation keeps each component list local and rejects cross-warehous
   assert.equal(main.purchases.length+inferno.purchases.length,0);
  }
 });
+
+test('settings adds a distinct warehouse and new product form requires a checkbox there too',()=>{
+ const f=productCreation([]);
+ const {ctx,elements}=f;
+ ctx.showSheet=x=>{ctx.sheet=x;};
+ elements.set('newProductWarehouseName',{value:'  Резерв   2  '});
+ ctx.addProductWarehouse();
+ const [{key,name}]=ctx.state.settings.extraProductWarehouses;
+ assert.equal(name,'Резерв 2');assert.match(ctx.sheet,/Резерв 2/);
+ assert.throws(()=>ctx.addProductWarehouse(),/уже есть/);
+ assert.match(ctx.productForm(),new RegExp('id="productWarehouse'+key+'"'));
+ elements.set('productWarehouse'+key,{checked:true});
+ elements.set('newWarehouseStock-'+key,{value:'5'});
+ elements.set('newWarehouseMin-'+key,{value:'2'});
+ elements.set('createProductButton',{disabled:true});
+ ctx.refreshNewProductWarehouseFields();
+ assert.equal(elements.get('createProductButton').disabled,false);
+ ctx.createProduct();
+ const {main,inferno}=splitWarehouses(JSON.parse(JSON.stringify(ctx.normalizeWarehouseSnapshot(ctx.state))));
+ const row=main.products.find(x=>x.stockWarehouseKey===key);
+ assert.equal(row.stock,5);assert.equal(row.min,2);assert.equal(row.wb,'');
+ assert.equal(main.settings.extraProductWarehouses[0].name,name);
+ assert.equal(main.purchases[0].productId,row.id);
+ assert.equal(inferno.products.length,1);
+ assert.equal(f.saves(),2);
+});
+test('edit keeps the source warehouse checked and adds independent linked catalog placements without copying inventory',()=>{
+ const {ctx}=productCreation([]);
+ const p=ctx.prod('main');p.name='Сердце 3Д';p.stock=19;p.kaspi='KSP';p.wb='MAIN';
+ assert.match(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="main"[^>]* checked disabled/);
+ assert.doesNotMatch(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="inferno"[^>]* checked/);
+ const {copies}=ctx.prepareProductWarehouseCopies([p],['inferno']);
+ ctx.applyProductWarehouseCopies(copies);
+ assert.equal(copies.length,1);assert.equal(copies[0].name,'Сердце 3Д');assert.equal(copies[0].stock,0);
+ assert.equal(copies[0].wb,undefined);assert.equal(copies[0].kaspi,undefined);
+ assert.match(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="inferno"[^>]* checked disabled/);
+ assert.equal(ctx.prepareProductWarehouseCopies([p],['inferno']).copies.length,0);
+ assert.equal(ctx.prepareProductWarehouseCopies(copies,['main']).copies.length,0);
+ assert.equal(p.stock,19);assert.equal(p.kaspi,'KSP');
+});
+test('bulk all respects filters and adds once, already assigned Inferno cards are counted separately',()=>{
+ const {ctx,elements,saves}=productCreation([]);
+ ctx.state.products.push({id:'unfiltered',name:'Не в списке',stock:5});
+ ctx.prod('main').name='Из основного';ctx.prod('inferno:child').name='Уже Инферно';
+ const filtered=[ctx.prod('main'),ctx.prod('inferno:child')];
+ elements.set('bulkProductWarehouseTools',{});
+ ctx.renderProducts=()=>ctx.renderBulkProductWarehouse(filtered);
+ ctx.showSheet=x=>{ctx.sheet=x;};
+ ctx.toggleBulkProductWarehouse();ctx.selectAllBulkProductWarehouses();ctx.openBulkProductWarehouse();
+ assert.match(ctx.sheet,/Добавить товары на склад/);
+ elements.set('bulkProductWarehouseTarget',{value:'inferno'});
+ elements.set('bulkProductWarehousePreview',{});
+ elements.set('bulkProductWarehouseSave',{});
+ ctx.previewBulkProductWarehouse();
+ assert.match(elements.get('bulkProductWarehousePreview').textContent,/Новых карточек: 1 · Уже на складе: 1/);
+ ctx.saveBulkProductWarehouse();
+ assert.equal(saves(),1);assert.equal(ctx.state.products.length,4);
+ const copy=ctx.state.products.at(-1);
+ assert.match(copy.id,/^inferno:/);assert.equal(copy.name,'Из основного');assert.equal(copy.stock,0);
+ assert.equal(ctx.state.purchases.length,0);assert.equal(ctx.state.movements.length,0);
+});
+test('bulk never pulls bundle stock across warehouses and accepts components selected together',()=>{
+ const {ctx}=productCreation([]);
+ ctx.isBundleProduct=p=>p?.kind==='bundle';
+ const part=ctx.prod('main'),bundle={id:'bundle',name:'Набор',kind:'bundle',components:[{productId:part.id,qty:2}],stock:0};
+ ctx.state.products.push(bundle);
+ assert.throws(()=>ctx.prepareProductWarehouseCopies([bundle],['inferno']),/Сначала добавьте.*компонент/);
+ assert.equal(ctx.state.products.length,3);
+ const {copies}=ctx.prepareProductWarehouseCopies([bundle,part],['inferno']);
+ assert.equal(copies.length,2);assert.equal(copies[1].components[0].productId,copies[0].id);
+});

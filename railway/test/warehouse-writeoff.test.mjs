@@ -20,7 +20,7 @@ function fixture(){
   log(type,productId,qty,extra){const m={id:'move-'+next++,type,productId,qty,extra};state.movements.unshift(m);return m;},
   purchaseShipmentRows:()=>state.purchases.filter(x=>x.id==='lot'),productNameById:()=> 'Сладкий набор розовый',
  };
- vm.createContext(ctx);vm.runInContext(['captureMovementBalance','purchaseStatus','purchaseWarehouseQty','purchaseAtWarehouseQty','writeoffSourceOptions','syncWriteoffSource','stockReasonCategories','stockReasonOptions','stockReasonFields','writeoffForm','createWarehouseWriteoff','createWriteoff','releaseWarehousePurchaseUnits','releaseProductWarehouseQty','releaseSelectedPurchaseRows','consumeSellableProduct'].map(line).concat(['purchaseDisplayUnitCost','warehouseDebitStock','consumeWarehouseLots','createSale','saleSourceOptions','saleForm'].map(block)).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext(['stockProductPickerName','captureMovementBalance','purchaseStatus','purchaseWarehouseQty','purchaseAtWarehouseQty','writeoffSourceOptions','syncWriteoffSource','stockReasonCategories','stockReasonOptions','stockReasonFields','writeoffForm','createWarehouseWriteoff','createWriteoff','releaseWarehousePurchaseUnits','releaseProductWarehouseQty','releaseSelectedPurchaseRows','consumeSellableProduct'].map(line).concat(['purchaseDisplayUnitCost','warehouseDebitStock','consumeWarehouseLots','createSale','saleSourceOptions','saleForm'].map(block)).join('\n'),ctx);
  return {ctx,state,fields,alerts,get saves(){return saves;}};
 }
 test('five physical units before sale can be written off without changing sale stock, reservations or paid purchase',()=>{
