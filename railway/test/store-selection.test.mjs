@@ -360,3 +360,19 @@ test('mass category applies across warehouses and leaves unselected families alo
  ctx.saveBulkProductCategory();
  assert.equal(p.category,'Кольца');assert.equal(copy.category,'Кольца');assert.notEqual(ctx.prod('inferno:child').category,'Кольца');assert.equal(saves(),1);
 });
+
+test('warehouse breakdown stays out of product rows and separates received lots from sales availability',()=>{
+ const {ctx}=productCreation([]);
+ const main=ctx.prod('main');
+ Object.assign(main,{name:'Венчик',stock:0,stockWarehouseFamily:'whisk'});
+ ctx.state.products.push({id:'baystore:whisk',name:'Венчик',stock:0,stockWarehouseKey:'baystore',stockWarehouseFamily:'whisk'});
+ ctx.state.settings.productWarehouses=[{id:'baystore',name:'Байстор'}];
+ ctx.isLegacyVariantRow=()=>false;
+ ctx.purchaseAtWarehouseQty=id=>id===main.id?150:0;
+ ctx.showSheet=html=>{ctx.sheet=html};
+ const list=ctx.bulkProductWarehouseCard(main,'<article>Остаток на складе: 150 шт.</article>',ctx.state.products);
+ assert.match(list,/checkbox/);
+ assert.doesNotMatch(list,/openProductWarehouseBreakdown|Основной: 0|Байстор: 0/);
+ ctx.openProductWarehouseBreakdown(main.id);
+ assert.match(ctx.sheet,/В продаже: 0 шт. · На складе: 150 шт./);
+});
