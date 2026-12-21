@@ -395,6 +395,8 @@
     .kaw-profit-scroll { max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin; }
     .kaw-profit-scroll:focus-visible { outline:2px solid var(--ka-violet);outline-offset:-2px; }
     .kaw-profit-grid { padding:0 6px 6px;min-width:920px; }
+    .kaw-profit-swipe { padding:0 8px;margin:5px 0;color:var(--ka-muted);font-size:11px; }
+    @media (min-width:980px) { .kaw-profit-swipe { display:none; } }
     @media (max-width:819px) {
       .kaw-profit-item>summary { grid-template-columns:minmax(22px,auto) minmax(0,1fr) auto auto auto;gap:4px;font-size:11px;padding:8px 5px; }
       .kaw-profit-item>summary span { white-space:normal; }
@@ -1411,7 +1413,7 @@
       .map((id,i)=>[id,i+1])));
     const rankMarkup=(place,prior,weekly=false,estimated=false,previousWeek=false)=>{
       const move=place!=null&&prior!=null?prior-place:null;
-      const help=previousWeek?'За прошлую неделю':(move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
+      const help=(previousWeek?'За прошлую неделю. ':'')+(move==null?'Нет данных для сравнения мест':move===0?'Место не изменилось':
         (move>0?'Поднялся':'Опустился')+' на '+Math.abs(move)+' · было '+prior)
         +(estimated?' · расчёт предварительный':'');
       if(place==null)return weekly?'':'<span class="kaw-profit-rank" aria-label="Место пока не рассчитано">—</span>';
@@ -1449,7 +1451,7 @@
     const liveBids=liveTableBids(profitBidPeriod(at));
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
-      const rank=useLastWeek?rankMarkup(placesByWeek[1].get(id),null,false,false,true)
+      const rank=useLastWeek?rankMarkup(placesByWeek[1].get(id),placesByWeek[2].get(id),false,false,true)
         :rankMarkup(hasCurrentProfit?currentPlaces.get(id):null,current?.profit!=null?placesByWeek[6].get(id):null);
       const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
       const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
@@ -1486,12 +1488,13 @@
           return '<p class="kaw-note'+(plan.red?' kaw-negative':'')+'"><b>Решение по ставке:</b> '+esc(plan.reason)
             +(known?' · '+esc(cash(plan.profitBefore)+' → '+cash(plan.profitAfter)+' с учётом сопутствующих заказов'):'')+'</p>';
         }).join(''))
+        +'<p class="kaw-profit-swipe">Листай вбок, чтобы увидеть все колонки</p>'
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';
     }).join('');
     return heading+control+settings
       +(!snapshot?'<p class="kaw-note" role="status">Не удалось сверить заказы за этот период.</p>':'')
-      +(useLastWeek?'<div class="kaw-note">Порядок по прибыли за прошлую неделю</div>':'')
+      +(useLastWeek?'<div class="kaw-note">Порядок по прибыли за прошлую неделю. Стрелки сравнивают две завершённые недели.</div>':'')
       +'<div data-ka-profit-rows>'+ (table||'<div class="empty">Товары не найдены.</div>')+'</div>';
   }
 
