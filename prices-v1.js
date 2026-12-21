@@ -265,6 +265,22 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
+     if(r.id&&this.dataset?.sku?.trim()){
+       const name=[...this.dataset.sku.trim()].slice(0,100).join('');
+       const rename=document.createElement('button');
+       rename.type='button';rename.className='btn';rename.style.marginTop='8px';
+       rename.textContent='Переименовать в WB → '+name;
+       rename.onclick=async()=>{
+         rename.disabled=true;
+         try{
+           const response=await fetch(this.url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({renameToSku:true,id:Number(r.id),name})});
+           const data=await response.json();
+           if(!response.ok||!data.ok||data.name!==name||data.id!==Number(r.id))throw Error(data.error||'Нет подтверждения WB');
+           rename.textContent='✓ В WB · '+data.name+' · № '+data.id;
+         }catch(e){rename.textContent='Переименование не подтверждено · '+e.message;rename.disabled=false}
+       };
+       this.append(rename);
+     }
      let picker;
      if(!r.id&&r.available?.length){
        picker=document.createElement('select');
@@ -368,7 +384,7 @@ function priceInlineEditor(row,index){
       '<div id="priceInlineTotal" class="muted">После скидки: '+pMoney(ordinary*(1-pNum(row.discount)/100),row.currency)+'</div>'+
       '<div id="priceInlineProfit">'+priceProfitHtml(row,ordinary*(1-pNum(row.discount)/100))+'</div>'+
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
-      '<wb-price-ad data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
+      '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span><b>Зафиксировать цену продавца</b><br><span class="muted">Блокирует наши автоматические изменения цены и скидки.</span></span></label>'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span><b>Не участвовать в акциях</b><br><span class="muted">Поддерживает скидку продавца 0%. Склад регулярно проверяет WB и убирает появившуюся скидку.</span></span></label>'+
