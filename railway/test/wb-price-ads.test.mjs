@@ -81,12 +81,13 @@ test('manual CPM after legacy refusal: exact zone minima, manual funding only',a
  try{
  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint);create table wb_ad_limits(market text,campaign_id bigint,manual_paused boolean)');
  await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[p]}),Date.now()]);
- let result,creates=0,paid=0,starts=0,total=0;
+ let result,renames=0,creates=0,paid=0,starts=0,total=0;
  const currency='KZT';
  const svc=priceAds({db,check:async()=>'',status:async()=>{},api:async(m,path,method,body)=>{
+ if(path.endsWith('rename')){assert.equal(method,'POST');assert.deepEqual(body,{advertId:123,name:'cat'});renames++;return}
  if(path.endsWith('save-ad')){
   if(body.bid_type==='unified')throw Object.assign(Error('creating CPM campaigns with unified bid is not available'),{status:400});
-  assert.deepEqual(body,{name:'Цена · 42',nms:[42],bid_type:'manual',payment_type:'cpm',placement_types:['search','recommendations']});creates++;return 123;
+  assert.deepEqual(body,{name:'cat',nms:[42],bid_type:'manual',payment_type:'cpm',placement_types:['search','recommendations']});creates++;return 123;
  }
  if(path.endsWith('/min'))return {bids:[{nm_id:42,bids:[{currency,type:'recommendation',value:11900},{currency,type:'search',value:15500}]}]};
  if(method==='PATCH'){assert.deepEqual(body.bids[0].nm_bids.map(b=>[b.placement,b.bid_kopecks]),[['search',15500],['recommendations',11900]]);return body}
@@ -101,6 +102,9 @@ test('manual CPM after legacy refusal: exact zone minima, manual funding only',a
  await save(rule);
  const create={...rule,manualCpm:true,version:result.version};
  await save(create);assert.match(result.note,/ручного пополнения/);assert.deepEqual([paid,starts],[0,0]);total=5000;await save(rule);assert.equal(result.running,true,result.note);assert.equal(result.manual,true);
+ await assert.rejects(save({renameToSku:true,id:124,name:'cat'}),/артикул/);
+ await assert.rejects(save({renameToSku:true,id:123,name:'other'}),/артикул/);
+ await save({renameToSku:true,id:123,name:'cat'});assert.deepEqual(result,{ok:true,id:123,name:'cat'});assert.equal(renames,1);
  await assert.rejects(save(create),/Обновите/);
  await save({enabled:false});await save(rule);assert.deepEqual([creates,paid,starts],[1,0,2]);
  }finally{await db.close()}

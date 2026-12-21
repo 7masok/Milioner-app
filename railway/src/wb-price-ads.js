@@ -1,4 +1,5 @@
 // One dedicated campaign per cabinet and article. Never adopt an unrelated advert.
+export const campaignName=(p,n)=>[...String(p?.sku||'').trim()].slice(0,100).join('')||'Цена · '+n;
 export function bounds(input){
  const cents=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&v<=1e7&&Math.abs(v*100-Math.round(v*100))<1e-5?Math.round(v*100):0;
  const lo=cents(input?.min),hi=cents(input?.max);
@@ -67,7 +68,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        const claimed=await query('UPDATE wb_price_ads SET creating=true,note=$3 WHERE market=$1 AND nm=$2 AND NOT creating AND cid IS NULL AND enabled RETURNING nm',[m,n,'Ожидаем подтверждения создания от WB']);
        if(!claimed.length)return;
        try{
-         id=Number(await call('/adv/v2/seacat/save-ad','POST',{name:'Цена · '+n,nms:[n],bid_type:r.manual_cpm?'manual':'unified',payment_type:'cpm',...(r.manual_cpm?{placement_types:['search','recommendations']}:{})}));
+         id=Number(await call('/adv/v2/seacat/save-ad','POST',{name:campaignName(p,n),nms:[n],bid_type:r.manual_cpm?'manual':'unified',payment_type:'cpm',...(r.manual_cpm?{placement_types:['search','recommendations']}:{})}));
          if(!Number.isSafeInteger(id)||id<=0)throw Error('WB не подтвердил номер кампании');
        }catch(e){
          if(r.manual_cpm&&[400,401,403].includes(e.status)){
@@ -133,6 +134,14 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
  async function handle(req,res){
    const m=req.params.market,n=Number(req.params.nm);
    if(!['WB','WB2'].includes(m)||profile==='WB3'&&m!=='WB'||!Number.isSafeInteger(n)||n<=0)return res.status(400).json({error:'Проверьте магазин и артикул'});
+   if(req.method==='PUT'&&req.body?.renameToSku===true)return serial(m,async()=>{
+     const row=await read(m,n),product=(await prices(m)).items.get(n);
+     const id=Number(row?.cid),name=campaignName(product,n);
+     if(!Number.isSafeInteger(id)||id<=0||req.body.id!==id||!product?.sku?.trim()||req.body.name!==name)
+       throw Object.assign(Error('Проверьте артикул и номер кампании'),{status:409});
+     await api(m,'/adv/v0/rename','POST',{advertId:id,name});
+     return res.json({ok:true,id,name});
+   });
    if(req.method==='PUT')await serial(m,async()=>{
      const {items,at}=await prices(m),p=items.get(n);
      if(req.body.enabled===true&&(!p||p.currency!=='RUB'))throw Object.assign(Error('Нет цены WB в рублях'),{status:400});
