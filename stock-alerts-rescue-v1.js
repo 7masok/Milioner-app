@@ -112,7 +112,67 @@ function ensureStyle(){if(document.getElementById('stockAlertStyle'))return;cons
 function ensureBell(){ensureStyle();const head=document.querySelector('header .headrow');if(!head)return null;let btn=document.getElementById('stockAlertBell');if(btn)return btn;btn=document.createElement('button');btn.id='stockAlertBell';btn.type='button';btn.className='btn stock-alert-button';btn.innerHTML='<svg class="stock-alert-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="stockAlertCount" class="stock-alert-count" hidden>0</span>';btn.title='Предупреждения по остаткам';btn.setAttribute('aria-label','Предупреждения по остаткам');btn.onclick=()=>window.openStockAlerts?.();const sync=head.querySelector('button[onclick*="syncNow"]')||head.querySelector('button:last-child');if(sync)head.insertBefore(btn,sync);else head.appendChild(btn);return btn}
 function paintBell(){const btn=ensureBell();if(!btn||!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return;const active=activeAlerts();forgetResolvedAlerts(active);const unread=unreadAlerts(active),badge=document.getElementById('stockAlertCount'),label=active.length?`Уведомления: ${active.length}, новых: ${unread.length}. Нажмите, чтобы просмотреть.`:'Нет активных уведомлений';if(badge){badge.textContent=String(unread.length);badge.hidden=!unread.length}btn.title=label;btn.setAttribute('aria-label',label);btn.style.display='inline-flex';const sig=unread.map(alertIdentity).join('|');if(sig!==lastSignature){const hadPrevious=lastSignature!==null;lastSignature=sig;if(hadPrevious&&unread.length)btn.animate?.([{transform:'scale(1)'},{transform:'scale(1.08)'},{transform:'scale(1)'}],{duration:260})}}
 function findProduct(pid){try{return prod(pid)}catch{return products().find(p=>String(p.id)===String(pid))||null}}
-function alertCard(x){if(x.kind==='purchase-realized')return realizedPurchaseCard(x);if(x.kind==='reserve-restock')return reserveRestockCard(x);const pid=String(x.p.id).replace(/'/g,"\\'");return `<div class="item stock-alert-card" onclick="openStockAlertWarehouse('${pid}')"><button type="button" class="stock-alert-dismiss" aria-label="Скрыть" title="Скрыть на всех устройствах" onclick="event.stopPropagation();hideStockAlert('${pid}')">×</button><div class="row"><div class="grow"><div class="name">${escText(x.p.name)}</div><div class="muted">Товар закончился в продаже — выставьте остаток со склада</div></div><span class="badge bad">0 шт.</span></div><div class="stock-alert-grid"><div class="stock-alert-mini"><div class="label">В продаже свободно</div><b>${x.available} шт.</b></div><div class="stock-alert-mini"><div class="label">На складе поставки</div><b>${x.warehouse} шт.</b></div><div class="stock-alert-mini"><div class="label">По учёту</div><b>${x.book} шт.</b></div><div class="stock-alert-mini"><div class="label">В резерве</div><b>${x.reserve} шт.</b></div></div><div class="actions" onclick="event.stopPropagation()"><button class="btn dark" onclick="openStockAlertWarehouse('${pid}')">Выставить со склада</button><button class="btn" onclick="openStockAlertProduct('${pid}')">Пересчитать</button></div></div>`}
+function releaseToolbar(){
+ return `<div class="row" style="position:sticky;bottom:0;background:white;padding:8px 0;z-index:3;border-top:1px solid #ddd">
+ <label class="grow row" style="min-height:44px"><input id="releaseAll" type="checkbox" style="width:22px;height:22px" onchange="syncReleaseSelection(this.checked)">Выбрать все</label>
+ <button type="button" class="btn dark" id="releaseSelected" disabled onclick="submitAlertRelease()">Выставить (0)</button></div>`;
+}
+function releaseInputs(){return Array.from(document.querySelectorAll('#sheet [data-release-id]'))}
+window.syncReleaseSelection=function(checked){
+ const boxes=releaseInputs(),all=document.getElementById('releaseAll'),button=document.getElementById('releaseSelected');
+ let count=0;
+ for(const box of boxes){
+  if(typeof checked==='boolean')box.checked=checked;
+  box.parentElement.nextElementSibling.style.display=box.checked?'flex':'none';
+  if(box.checked)count++;
+ }
+ all.checked=count===boxes.length;
+ all.indeterminate=count>0&&!all.checked;
+ button.disabled=!count;
+ button.textContent='Выставить ('+count+')';
+};
+function planAlertRelease(requests,alerts){
+ const eligible=new Map(alerts.filter(x=>!x.kind).map(x=>[String(x.p.id),x]));
+ const plan=[];
+ for(const {pid,qty} of requests){
+  const row=eligible.get(pid);
+  if(!row)throw Error('Список изменился. Откройте уведомления заново.');
+  eligible.delete(pid);
+  if(!Number.isSafeInteger(qty)||qty<1||qty>row.warehouse)throw Error(row.p.name+' — укажите целое количество от 1 до '+row.warehouse+' шт.');
+  const date=x=>Number(x.warehouseReceivedAt||x.orderedAt||x.date||x.createdAt)||0;
+  const lots=state.purchases.filter(x=>String(x.productId)===pid&&purchaseWarehouseQty(x)>0).sort((a,b)=>date(a)-date(b));
+  const parts=[];
+  let left=qty;
+  for(const lot of lots){
+   const take=Math.min(left,purchaseWarehouseQty(lot));
+   parts.push({lot,take});
+   left-=take;
+   if(!left)break;
+  }
+  if(left)throw Error(row.p.name+' — остаток изменился. Обновите список.');
+  plan.push({p:row.p,qty,parts});
+ }
+ return plan;
+}
+window.submitAlertRelease=function(){
+ if(!serverReady()||!requireWarehouseEditReady())return;
+ const requests=releaseInputs().filter(box=>box.checked).map(box=>({pid:box.dataset.releaseId,qty:Number(box.parentElement.nextElementSibling.querySelector('input').value)}));
+ if(!requests.length)return;
+ let plan;
+ try{plan=planAlertRelease(requests,activeAlerts())}catch(e){return alert(e.message)}
+ const total=plan.reduce((sum,r)=>sum+r.qty,0);
+ if(!confirm('Выставить со склада в продажу? Товаров: '+plan.length+', всего '+total+' шт.\n'+plan.slice(0,8).map(r=>r.p.name+' — '+r.qty+' шт.').join('\n')+(plan.length>8?'\nИ ещё '+(plan.length-8):'')))return;
+ const now=Date.now();
+ for(const {p,qty,parts} of plan){
+  for(const {lot,take} of parts)releaseWarehousePurchaseUnits(lot,take,now);
+  p.stock=(Number(p.stock)||0)+qty;
+  refreshProductAverageCost(p);
+  log('приход',p.id,qty,'из склада в продажу');
+ }
+ save();closeModal();render();
+ alert('Выставлено в продажу: '+total+' шт. Товаров: '+plan.length);
+};
+function alertCard(x){if(x.kind==='purchase-realized')return realizedPurchaseCard(x);if(x.kind==='reserve-restock')return reserveRestockCard(x);const pid=String(x.p.id).replace(/'/g,"\\'");return `<div class="item stock-alert-card" onclick="openStockAlertWarehouse('${pid}')"><button type="button" class="stock-alert-dismiss" aria-label="Скрыть" title="Скрыть на всех устройствах" onclick="event.stopPropagation();hideStockAlert('${pid}')">×</button><div onclick="event.stopPropagation()" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-right:38px"><label class="row" style="min-height:44px"><input type="checkbox" data-release-id="${escText(x.p.id)}" aria-label="Выбрать ${escText(x.p.name)}" style="width:22px;height:22px" onchange="syncReleaseSelection()">Выбрать</label><label style="display:none;align-items:center;gap:6px">Шт.<input type="number" inputmode="numeric" min="1" max="${x.warehouse}" value="${x.warehouse}" style="width:85px"></label></div><div class="row"><div class="grow"><div class="name">${escText(x.p.name)}</div><div class="muted">Товар закончился в продаже — выставьте остаток со склада</div></div><span class="badge bad">0 шт.</span></div><div class="stock-alert-grid"><div class="stock-alert-mini"><div class="label">В продаже свободно</div><b>${x.available} шт.</b></div><div class="stock-alert-mini"><div class="label">На складе поставки</div><b>${x.warehouse} шт.</b></div><div class="stock-alert-mini"><div class="label">По учёту</div><b>${x.book} шт.</b></div><div class="stock-alert-mini"><div class="label">В резерве</div><b>${x.reserve} шт.</b></div></div><div class="actions" onclick="event.stopPropagation()"><button class="btn dark" onclick="openStockAlertWarehouse('${pid}')">Выставить со склада</button><button class="btn" onclick="openStockAlertProduct('${pid}')">Пересчитать</button></div></div>`}
 function encodedAlertArg(value){return encodeURIComponent(String(value)).replace(/'/g,'%27')}
 function reserveRestockCard(x){
  const encodedId=encodedAlertArg(alertIdentity(x)),pid=encodedAlertArg(String(x.p.id));
@@ -144,7 +204,7 @@ window.openStockAlerts=function(view='active'){
  const all=allAlerts(),alerts=activeAlertsFrom(all,readHidden()),hidden=hiddenAlertEntries(all),isHidden=view==='hidden';
  if(!isHidden)acknowledgeAlerts(alerts);paintBell();
  const tabs=`<div class="actions" style="margin-bottom:12px"><button type="button" class="btn ${isHidden?'':'dark'}" onclick="openStockAlerts()">Активные · ${alerts.length}</button><button type="button" class="btn ${isHidden?'dark':''}" onclick="openStockAlerts('hidden')">Скрытые · ${hidden.length}</button></div>`;
- const body=isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('');
+ const body=isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('')+(alerts.some(x=>!x.kind)?releaseToolbar():'');
  showSheet('<h3>Уведомления</h3>'+tabs+(body||`<div class="empty">${isHidden?'Скрытых предупреждений нет.':'Сейчас нет активных предупреждений.'}</div>`));
 };
 window.hideStockAlert=function(pid){hideAlert(String(pid))};
