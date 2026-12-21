@@ -267,32 +267,33 @@ test('settings adds a distinct warehouse and new product form requires a checkbo
 test('edit keeps the source warehouse checked and adds independent linked catalog placements without copying inventory',()=>{
  const {ctx}=productCreation([]);
  const p=ctx.prod('main');p.name='Сердце 3Д';p.stock=19;p.kaspi='KSP';p.wb='MAIN';
- assert.match(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="main"[^>]* checked disabled/);
- assert.doesNotMatch(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="inferno"[^>]* checked/);
+ assert.match(ctx.editProductWarehouseBlock(p),/Основной.*Изменить склады/);
+ assert.doesNotMatch(ctx.editProductWarehouseBlock(p),/Инферно/);
  const {copies}=ctx.prepareProductWarehouseCopies([p],['inferno']);
  ctx.applyProductWarehouseCopies(copies);
  assert.equal(copies.length,1);assert.equal(copies[0].name,'Сердце 3Д');assert.equal(copies[0].stock,0);
  assert.equal(copies[0].wb,undefined);assert.equal(copies[0].kaspi,undefined);
- assert.match(ctx.editProductWarehouseBlock(p),/data-edit-product-warehouse="inferno"[^>]* checked disabled/);
+ assert.match(ctx.editProductWarehouseBlock(p),/Основной, Инферно/);
  assert.equal(ctx.prepareProductWarehouseCopies([p],['inferno']).copies.length,0);
  assert.equal(ctx.prepareProductWarehouseCopies(copies,['main']).copies.length,0);
  assert.equal(p.stock,19);assert.equal(p.kaspi,'KSP');
 });
 test('bulk all respects filters and adds once, already assigned Inferno cards are counted separately',()=>{
  const {ctx,elements,saves}=productCreation([]);
- ctx.state.products.push({id:'unfiltered',name:'Не в списке',stock:5});
+ ctx.isLegacyVariantRow=()=>false;ctx.state.products.push({id:'unfiltered',name:'Не в списке',stock:5});
  ctx.prod('main').name='Из основного';ctx.prod('inferno:child').name='Уже Инферно';
  const filtered=[ctx.prod('main'),ctx.prod('inferno:child')];
  elements.set('bulkProductWarehouseTools',{});
  ctx.renderProducts=()=>ctx.renderBulkProductWarehouse(filtered);
  ctx.showSheet=x=>{ctx.sheet=x;};
  ctx.renderProducts();ctx.selectAllBulkProductWarehouses({checked:true});ctx.openBulkProductWarehouse();
- assert.match(ctx.sheet,/Добавить товары на склад/);
+ assert.match(ctx.sheet,/Склады учёта/);
  elements.set('bulkProductWarehouseTarget',{value:'inferno'});
+ elements.set('bulkProductWarehouseOperation',{value:'enable'});
  elements.set('bulkProductWarehousePreview',{});
  elements.set('bulkProductWarehouseSave',{});
  ctx.previewBulkProductWarehouse();
- assert.match(elements.get('bulkProductWarehousePreview').textContent,/Новых карточек: 1 · Уже на складе: 1/);
+ assert.match(elements.get('bulkProductWarehousePreview').textContent,/Включить: 1 · Без изменений: 1/);
  ctx.saveBulkProductWarehouse();
  assert.equal(saves(),1);assert.equal(ctx.state.products.length,4);
  const copy=ctx.state.products.at(-1);
@@ -301,6 +302,7 @@ test('bulk all respects filters and adds once, already assigned Inferno cards ar
 });
 test('product checkboxes are ready immediately and select all uses checked, mixed and unchecked states',()=>{
  const {ctx,elements}=productCreation([]);
+ ctx.isLegacyVariantRow=()=>false;
  const first=ctx.prod('main'),second=ctx.prod('inferno:child');
  const box={},all={},action={};
  elements.set('bulkProductWarehouseTools',box);
@@ -314,9 +316,9 @@ test('product checkboxes are ready immediately and select all uses checked, mixe
  assert.match(ctx.bulkProductWarehouseCard(first,'<article>Карточка</article>'),/type="checkbox"/);
  assert.equal(all.checked,false);
  ctx.selectBulkProductWarehouse({value:first.id,checked:true});
- assert.equal(all.indeterminate,true);assert.equal(action.textContent,'На склад · 1');
+ assert.equal(all.indeterminate,true);assert.equal(action.textContent,'Склады · 1');
  ctx.selectAllBulkProductWarehouses({checked:true});
- assert.equal(all.checked,true);assert.equal(all.indeterminate,false);assert.equal(action.textContent,'На склад · 2');
+ assert.equal(all.checked,true);assert.equal(all.indeterminate,false);assert.equal(action.textContent,'Склады · 2');
  ctx.selectAllBulkProductWarehouses({checked:false});
  assert.equal(all.checked,false);assert.equal(action.hidden,true);
  ctx.selectBulkProductWarehouse({value:first.id,checked:true});
@@ -333,4 +335,28 @@ test('bulk never pulls bundle stock across warehouses and accepts components sel
  assert.equal(ctx.state.products.length,3);
  const {copies}=ctx.prepareProductWarehouseCopies([bundle,part],['inferno']);
  assert.equal(copies.length,2);assert.equal(copies[1].components[0].productId,copies[0].id);
+});
+
+test('one catalog row per explicit family, never by name; switch off and on with the same IDs',()=>{
+ const {ctx}=productCreation([]);ctx.isLegacyVariantRow=()=>false;
+ const p=ctx.prod('main');p.stock=19;
+ const copy=ctx.prepareProductWarehouseCopies([p],['inferno']).copies[0];ctx.applyProductWarehouseCopies([copy]);
+ const sameName={id:'different',name:p.name};ctx.state.products.push(sameName);
+ assert.deepEqual(Array.from(ctx.warehouseDisplayRows([p,copy,sameName]),x=>x.id),[p.id,sameName.id]);
+ let plan=ctx.planWarehouseAssignment([p,copy],'inferno','disable');
+ assert.equal(plan.changes[0].id,copy.id);assert.equal(plan.skipped.length,0);
+ copy.stockWarehouseDisabled=true;assert.equal(ctx.warehousePlacementActive(copy),false);
+ plan=ctx.planWarehouseAssignment([p,copy],'inferno','enable');
+ assert.equal(plan.copies.length,0);assert.equal(plan.changes[0].id,copy.id);assert.equal(p.stock,19);
+ copy.stock=1;assert.equal(ctx.warehousePlacementActive(copy),true);
+ assert.match(ctx.planWarehouseAssignment([p,copy],'inferno','disable').skipped[0],/остаток/);
+ copy.stock=0;delete copy.stockWarehouseDisabled;copy.wb3='B';assert.match(ctx.planWarehouseAssignment([p,copy],'inferno','disable').skipped[0],/привязка/);
+});
+test('mass category applies across warehouses and leaves unselected families alone',()=>{
+ const {ctx,elements,saves}=productCreation([]);ctx.isLegacyVariantRow=()=>false;
+ const p=ctx.prod('main');const copy=ctx.prepareProductWarehouseCopies([p],['inferno']).copies[0];ctx.applyProductWarehouseCopies([copy]);
+ ctx.renderProducts=()=>ctx.renderBulkProductWarehouse([p]);ctx.renderProducts();ctx.selectAllBulkProductWarehouses({checked:true});
+ elements.set('bulkProductCategory',{value:'Кольца'});ctx.readCategoryPicker=()=> 'Кольца';
+ ctx.saveBulkProductCategory();
+ assert.equal(p.category,'Кольца');assert.equal(copy.category,'Кольца');assert.notEqual(ctx.prod('inferno:child').category,'Кольца');assert.equal(saves(),1);
 });
