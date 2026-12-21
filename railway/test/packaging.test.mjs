@@ -43,3 +43,34 @@ test('common editor can leave child titles and details unchanged and never targe
 test('packaging entry points and assets load statically before authentication on both website hosts',()=>{
  const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),server=readFileSync(new URL('../src/server.js',import.meta.url),'utf8');for(const file of ['packaging.css','packaging-model.js','packaging-v1.js']){assert.ok(html.includes('./'+file));assert.ok(server.includes("'"+file+"'"));assert.ok(html.indexOf('./'+file)<html.lastIndexOf('initOwnerAuth();'))}assert.match(html,/onclick="openPackagingCatalog\(\)"/);assert.match(html,/packagingProductBlock\(p\)/);
 });
+
+test('common editor selects an existing category or creates one without renaming sizes by default',()=>{
+ const s=fixture(),fields={
+  packGroupName:{value:'Кольцо'},packGroupCategory:{value:'Кольца'},packGroupNewCategory:{value:''},
+  packPhoto:{value:''},packRenameChildren:{checked:false},packShareDetails:{checked:true},
+ };
+ s.settings.categories=['Брелоки','Кольца'];
+ let sheet='',saves=0,alerts=[];
+ const ctx={window:{},state:s,PackagingModel:M,document:{getElementById:id=>fields[id]},
+  esc:v=>String(v??''),showSheet:html=>{sheet=html},prod:id=>s.products.find(x=>x.id===id),
+  requireWarehouseEditReady:()=>true,save:()=>{saves++},render:()=>{},openProduct:()=>{},alert:m=>alerts.push(m),
+ };
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ vm.runInNewContext(html.slice(html.indexOf('function knownCategories('),html.indexOf('function isBundleProduct(')),ctx);
+ vm.runInNewContext(readFileSync(new URL('../../packaging-v1.js',import.meta.url),'utf8'),ctx);
+ ctx.window.openVariantGroupEditor('group');
+ assert.match(sheet,/<select id="packGroupCategory"/);
+ assert.match(sheet,/<option value="Кольца"[^>]*>Кольца/);
+ assert.doesNotMatch(sheet,/id="packRenameChildren"[^>]*checked/);
+ ctx.window.saveVariantGroupEditor();
+ assert.equal(saves,1);
+ assert.equal(s.products[0].category,'Кольца');assert.equal(s.products[1].category,'Кольца');
+ assert.equal(s.products[1].name,'Кольцо 17');assert.equal(s.products[1].wb,'barcode-17');
+ ctx.window.openVariantGroupEditor('group');
+ assert.match(sheet,/<option value="Кольца" selected>/);
+ fields.packGroupCategory.value='__new__';ctx.window.saveVariantGroupEditor();
+ assert.deepEqual(alerts,['Введите название новой категории.']);assert.equal(saves,1);
+ fields.packGroupNewCategory.value='Кольца с камнями';ctx.window.saveVariantGroupEditor();
+ assert.equal(saves,2);assert.equal(s.products[0].category,'Кольца с камнями');
+ assert.ok(s.settings.categories.includes('Кольца с камнями'));
+});
