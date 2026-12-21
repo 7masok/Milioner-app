@@ -766,6 +766,37 @@ test('Monday keeps last week’s profit order until current profit exists and ne
  assert.deepEqual(summaries().map(m=>m[2]),['q','p','r']);
 });
 
+test('selected Kaspi campaign gets positions below measured losses even at the start of Monday',async()=>{
+ const now=Date.parse('2026-12-21T10:00:00+05:00');
+ const products=[
+   {...product,name:'Плюс'},
+   {...other,name:'Большой минус'},
+   {id:'r',name:'Малый минус',kaspi:'C'},
+   {id:'s',name:'Нет расчёта, выбрали',kaspi:'D'},
+   {id:'t',name:'Нет расчёта, не выбрали',kaspi:'E'},
+   {id:'u',name:'Ноль',kaspi:'F'},
+ ];
+ const batches=[
+   batch(19,now,['A','B','C','D','F'].map(sku=>({date:'2026-12-20',sku,amount:1})),'2026-12-20'),
+   batch(20,now,[{date:'2026-12-20',sku:'E',amount:1}],'2026-12-20'),
+ ];
+ const values={p:100,q:-100,r:-20,u:0};
+ const panel=mount(batches,{},[],{accountId:'42'},{
+   Date:class extends Date {static now(){return now;}},
+   state:{settings:{kaspiAutomationCampaigns:{'42:19':true,'42:20':false}},kaspiAdExpenses:batches,products},
+   prod:id=>products.find(item=>item.id===id),kaspiAdsMatchProduct:line=>products.find(p=>p.kaspi===line.sku),
+   window:{kaspiAdOrderModel:(_,{to})=>({products:to==='2026-12-20'
+     ?Object.entries(values).map(([productId,profit])=>({productId,profit})):[],incomplete:false})},
+ },null);
+ await new Promise(setImmediate);
+ const rows=[...panel.innerHTML.matchAll(/data-ka-profit-item="([^"]+)"[^>]*><summary>([\s\S]*?)<\/summary>/g)];
+ assert.deepEqual(rows.map(x=>x[1]),['p','u','r','q','s','t']);
+ assert.match(rows[3][2],/Место 4/);
+ assert.match(rows[4][2],/Место 5\. Нет данных по прибыли[^>]*><b>5<\/b><small>н\/д/);
+ assert.doesNotMatch(rows[4][2],/[↑↓]/);
+ assert.match(rows[5][2],/Место пока не рассчитано/);
+});
+
 test('expanded Kaspi rows show the final place of each week and compare to the correct prior period',async()=>{
  const products=[product,other,{id:'r',name:'Третий',kaspi:'C'}];
  const amounts={'2026-11-17':[200,100,300],'2026-11-10':[25,50,75],
