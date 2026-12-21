@@ -261,7 +261,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        <div class="price-inline-fields" style="margin:10px 0">
        <div class="field"><label for="adFrom">От, ₽</label><input id="adFrom" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.min||''}"></div>
        <div class="field"><label for="adTo">До, ₽</label><input id="adTo" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.max||''}"></div>
-       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. ${!r.id?'Новая кампания · один раз пополним на минимум WB перед запуском со счёта или баланса.':r.manual?'Без повторных списаний на пополнение.':'Без пополнения.'}</div></div>
+       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. Пополните бюджет самостоятельно в WB. При наличии бюджета реклама запустится по цене.</div></div>
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
@@ -325,7 +325,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        if(!r.id){
          button.hidden=!toggle.checked||r.creating||r.enabled;
          button.style.display=button.hidden?'none':'';
-         button.textContent='Создать с ручной ставкой и пополнить на минимум';
+         button.textContent='Создать без пополнения';
          return;
        }
        button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
