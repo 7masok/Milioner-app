@@ -13,9 +13,9 @@ function fixture(){
   {id:'closed',source:'WB2',productId:'shared',qty:100,active:false}
  ];
  let selected=['WB2'],sheet='';
- const ctx={state:{products,reservations},unifiedWarehouseEnabled:true,selectedStoreIds:()=>selected,prod:id=>products.find(p=>p.id===id),
+ const ctx={state:{products,reservations},unifiedWarehouseEnabled:true,productWarehouseFilter:'all',productWarehouses:()=>[{key:'main'},{key:'inferno'}],productWarehouseKey:p=>p.id.startsWith('inferno:')?'inferno':'main',warehousePlacementActive:()=>true,selectedStoreIds:()=>selected,prod:id=>products.find(p=>p.id===id),
   isBundleProduct:p=>p.kind==='bundle',bundleComponents:p=>p.components||[],esc:String,showSheet:s=>{sheet=s;}};
- vm.createContext(ctx);vm.runInContext(names.map(name=>{const start=html.indexOf('function '+name+'(');return html.slice(start,html.indexOf('\n',start));}).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext(names.map(name=>{const start=html.indexOf('function '+name+'(');return html.slice(start,html.indexOf('\n',start));}).join('\n')+html.slice(html.indexOf('function specificProductWarehouseSelected('),html.indexOf('function productMatchesSummaryInventory(')),ctx);
  return {ctx,select:ids=>{selected=ids;},sheet:()=>sheet,reservations};
 }
 test('shared products do not mix other stores into selected reserve totals or breakdown',()=>{
@@ -24,7 +24,7 @@ test('shared products do not mix other stores into selected reserve totals or br
  f.select(['WB']);assert.equal(f.ctx.reservedStockTotal(),77);
  f.select(['WB','WB2']);assert.equal(f.ctx.reservedStockTotal(),121);
  f.select([]);assert.equal(f.ctx.reservedStockTotal(),0);
- assert.match(html,/reservedTotal:reservedStockTotal\(\)/);
+ assert.match(html,/reservedTotal:reservedStockTotal\(true\)/);
 });
 test('selected reserves count bundle components and distinguish Ozon FBO from WB3 FBO',()=>{
  const f=fixture(),before=JSON.stringify(f.ctx.state);
@@ -38,4 +38,16 @@ test('selected reserves count bundle components and distinguish Ozon FBO from WB
  f.select(['WB2','Ozon','WB3']);assert.equal(f.ctx.reservedStockTotal(),62);
  const withExtras=JSON.stringify(f.ctx.state);f.ctx.openReserveBreakdown();assert.equal(JSON.stringify(f.ctx.state),withExtras);
  assert.notEqual(before,withExtras);
+});
+
+test('reserve tile and details agree for the selected warehouse',()=>{
+ const f=fixture();
+ f.reservations.push({source:'FBO',account:'wb3-fbw',productId:'inferno:p',qty:2,warehouseQty:4,active:true});
+ f.select(['WB2','WB3']);
+ f.ctx.productWarehouseFilter='main';
+ assert.equal(f.ctx.reservedStockTotal(true),44);
+ f.ctx.openReserveBreakdown();assert.match(f.sheet(),/44 шт\./);assert.doesNotMatch(f.sheet(),/WB3 FBO/);
+ f.ctx.productWarehouseFilter='inferno';
+ assert.equal(f.ctx.reservedStockTotal(true),6);
+ f.ctx.openReserveBreakdown();assert.match(f.sheet(),/WB3 FBO/);assert.doesNotMatch(f.sheet(),/44 шт\./);
 });
