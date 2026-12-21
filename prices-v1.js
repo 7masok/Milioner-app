@@ -250,7 +250,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
    this.load();
  }
  async load(body){
-   this.innerHTML='<small class="muted">'+(body?'Сохраняем настройки…':'Реклама · загрузка…')+'</small>';
+   this.innerHTML='<div role="status" style="padding:12px;background:#eef5ff;border-radius:10px;color:#19477d">'+(body?(body.enabled?(this.previousId?'Сохраняем диапазон…':'Создаём кампанию в WB…'):'Отключаем рекламу…'):'Реклама · загрузка…')+'</div>';
    try{
      const res=await fetch(this.url,body?{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
      const r=await res.json();
@@ -265,23 +265,63 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
-     msg.textContent=[r.id?'№ '+r.id:null,r.note,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
+     const swap=document.createElement('button');
+     swap.type='button';swap.className='btn';swap.textContent='Поменять местами';
+     swap.style.cssText='display:none;margin:6px 0;color:#9b251f;border-color:#e5a09b';
+     msg.after(swap);
+     const notice=(text,kind='ok')=>{
+       msg.setAttribute('role',kind==='error'?'alert':'status');
+       msg.style.cssText='margin:8px 0;padding:10px 12px;border-radius:10px;font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line;'+
+         ({ok:'background:#e7f7ef;color:#08613e',error:'background:#fff0ef;color:#a5221b',wait:'background:#fff4d9;color:#784500'}[kind]);
+       msg.textContent=text;msg.hidden=!text;
+     };
+     const result=()=>{
+       const info=[r.note,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
+       const id=r.id?'№ '+r.id:'';
+       if(!r.enabled&&!r.running)return notice(body?'✓ Реклама по цене отключена':id?('Кампания '+id+' · правило выключено'):'');
+       if(!r.id)return notice('Создание кампании не подтверждено\n'+info,'wait');
+       const title=body?(body.enabled?(this.previousId?'✓ Диапазон сохранён':'✓ Кампания создана'):'Отключение'):'Кампания';
+       const active=r.enabled&&r.running&&r.note==='Запущена';
+       notice(title+' '+id+'\n'+(active?'Реклама запущена':r.running?'Пауза не подтверждена':'Реклама не запущена')+
+         (active?(r.bid?' · CPM '+r.bid:''):info?' · '+info:''),active?'ok':'wait');
+     };
+     const clear=()=>{
+       swap.style.display='none';
+       for(const input of [lo,hi]){input.removeAttribute('aria-invalid');input.style.removeProperty('border-color')}
+     };
+     const validate=()=>{
+       clear();
+       const min=Number(lo.value),max=Number(hi.value);
+       const invalid=[lo,hi].filter(el=>!(Number(el.value)>0)||!el.validity.valid||Number(el.value)>1e7);
+       const reversed=!invalid.length&&min>max;
+       if(!invalid.length&&!reversed)return true;
+       for(const el of reversed?[lo,hi]:invalid){el.setAttribute('aria-invalid','true');el.style.borderColor='#c32b28'}
+       const message=reversed?'«От» '+min+' ₽ больше «До» '+max+' ₽. Поменяйте цены местами.':'Укажите обе цены от 0,01 до 10 000 000 ₽ с точностью до копейки.';
+       notice((r.id?'Изменения не сохранены. ':'Кампания не создана. ')+message,'error');
+       if(reversed)swap.style.display='block';
+       return false;
+     };
      const refresh=()=>{
+       clear();result();
        this.querySelector('.rule-fields').hidden=!toggle.checked;
        button.hidden=!toggle.checked&&!r.enabled;
        button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
      };
      toggle.onchange=refresh;refresh();
+     lo.oninput=hi.oninput=()=>{
+       if(!lo.value||!hi.value){clear();notice('Укажите обе цены','wait');return}
+       if(validate())notice('Диапазон изменён. Для подтверждения нажмите «'+button.textContent+'».','wait');
+     };
+     swap.onclick=()=>{[lo.value,hi.value]=[hi.value,lo.value];lo.oninput()};
      button.onclick=()=>{
-       const min=Number(lo.value),max=Number(hi.value);
-       if(toggle.checked&&(!(min>0)||!(max>=min)||!lo.validity.valid||!hi.validity.valid)){
-         msg.textContent='Укажите обе цены. Верхняя граница должна быть не ниже нижней.';return;
-       }
-       this.load({enabled:toggle.checked,min,max});
+       if(toggle.checked&&!validate()){msg.scrollIntoView({block:'nearest'});return}
+       button.disabled=true;
+       this.previousId=r.id;
+       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value)});
      };
    }catch(e){
-     this.innerHTML='<span class="muted"></span> <button type="button" class="btn">Обновить</button>';
-     this.querySelector('span').textContent='Реклама · '+e.message;
+     this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
+     this.querySelector('span').textContent=(body?'Результат не подтверждён. ':'Реклама · ')+e.message;
      this.querySelector('button').onclick=()=>this.load();
    }
  }
