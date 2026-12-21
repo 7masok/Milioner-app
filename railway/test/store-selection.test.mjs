@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {splitWarehouses} from '../src/unified-warehouse-model.js';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../../store-selection-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
@@ -28,6 +29,9 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
  };
  ctx.window=ctx;vm.createContext(ctx);
  vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function refreshProductLinkControls(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function createProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function marketplaceSkuOwner('),html.indexOf('function applyEditedMarketplaceSku(')),ctx);
  vm.runInContext(code,ctx);
  return {ctx,elements,requests,calls,saved};
 }
@@ -155,4 +159,82 @@ test('unlinked-only mode includes owned cards with an obsolete SKU independently
  assert.equal(ctx.productMatchesSelectedStores({id:'owned',warehouseAdded:true,wbRelinkRequired:{oldSku:'old'}},'products'),true);
  assert.equal(ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,wb:'new'},'products'),false);
  ctx.toggleStoreSelection('products','Ozon');assert.equal(ctx.productUnlinkedOnly,false);
+});
+
+function productCreation(selection, overrides={}){
+ const f=fixture(),{ctx,elements}=f;
+ let serial=0,saved=0;
+ Object.assign(ctx,{
+  id:()=>String(++serial),save:()=>saved++,requireWarehouseEditReady:()=>true,rememberCategory(){},
+  render(){},closeModal(){},readCategoryPicker:()=>'',categoryPickerHtml:()=>'',productDisplayCost:()=>0,
+  log(type,productId,qty){const row={id:'m'+(++serial),type,productId,qty};ctx.state.movements.push(row);return row;},
+ });
+ for(const [id,value] of Object.entries({pn:'Тест',pkind:'simple',pw:'MAIN-NEW',pwb3:'WB3-NEW',pcost:'25',pstock:'9',pmin:'3',pInfernoStock:'4',pInfernoMin:'2',...overrides}))elements.set(id,{value});
+ elements.set('productWarehouseMain',{checked:selection.includes('main')});
+ elements.set('productWarehouseInferno',{checked:selection.includes('inferno')});
+ return {...f,saves:()=>saved};
+}
+test('product form always opens with neither warehouse selected and blocks Create until one is marked',()=>{
+ const {ctx,elements}=productCreation([]);
+ const verifyInitial=()=>{
+  const markup=ctx.productForm();
+  for(const id of ['Main','Inferno']){
+   assert.match(markup,new RegExp('id="productWarehouse'+id+'"'));
+   assert.doesNotMatch(markup,new RegExp('id="productWarehouse'+id+'"[^>]* checked'));
+  }
+  assert.match(markup,/id="createProductButton"[^>]* disabled/);
+  assert.match(markup,/id="pMainMarketFields" style="display:none"/);
+  assert.match(markup,/id="pInfernoMarketFields"[^>]*style="display:none"/);
+ };
+ verifyInitial();
+ for(const m of ['Kaspi','WB','WB2','Ozon','WB3'])ctx.toggleStoreSelection('products',m);
+ verifyInitial();
+ elements.set('createProductButton',{disabled:true});elements.set('productWarehouseRequired',{style:{}});
+ for(const [main,inferno] of [[true,false],[true,true],[false,true],[false,false]]){
+  elements.get('productWarehouseMain').checked=main;
+  elements.get('productWarehouseInferno').checked=inferno;
+  ctx.refreshNewProductWarehouseFields();
+  assert.equal(elements.get('createProductButton').disabled,!main&&!inferno);
+  assert.equal(elements.get('productWarehouseRequired').style.display,main||inferno?'none':'block');
+ }
+});
+test('one or both warehouses create only selected products with independent stock and links',()=>{
+ for(const selection of [['main'],['inferno'],['main','inferno']]){
+  const f=productCreation(selection);
+  f.ctx.createProduct();
+  const {main,inferno}=splitWarehouses(JSON.parse(JSON.stringify(f.ctx.normalizeWarehouseSnapshot(f.ctx.state))));
+  const mainNew=main.products.filter(x=>x.name==='Тест'),infernoNew=inferno.products.filter(x=>x.name==='Тест');
+  assert.deepEqual(mainNew.map(x=>[x.wb,x.stock,x.min]),selection.includes('main')?[['MAIN-NEW',9,3]]:[]);
+  assert.deepEqual(infernoNew.map(x=>[x.wb,x.stock,x.min]),selection.includes('inferno')?[['WB3-NEW',4,2]]:[]);
+  for(const [snapshot,newRows] of [[main,mainNew],[inferno,infernoNew]]){
+   assert.equal(snapshot.purchases.length,newRows.length);
+   assert.equal(snapshot.movements.length,newRows.length);
+   if(newRows.length){
+    assert.equal(snapshot.purchases[0].productId,newRows[0].id);
+    assert.equal(snapshot.purchases[0].remainingQty,newRows[0].stock);
+    assert.equal(snapshot.purchases[0].adjustmentMovementId,snapshot.movements[0].id);
+   }
+  }
+  assert.equal(f.saves(),1);
+ }
+});
+test('nothing is created if no warehouse is selected or Inferno validation fails',()=>{
+ for(const [selection,overrides,error] of [[[],{},/Выберите хотя бы один склад/],[['main','inferno'],{pwb3:'CHILD'},/артикул WB3 уже привязан/],[['main','inferno'],{pw:'MAIN'},/WB1 артикул .* уже привязан/],[['main','inferno'],{pInfernoStock:'-1'},/Начальный остаток/]]){
+  const f=productCreation(selection,overrides);
+  assert.throws(()=>f.ctx.createProduct(),error);
+  assert.equal(f.ctx.state.products.length,2);
+  assert.equal(f.saves(),0);
+ }
+});
+test('bundle creation keeps each component list local and rejects cross-warehouse references',()=>{
+ for(const invalid of [false,true]){
+  const {ctx}=productCreation(['main','inferno'],{pkind:'bundle'});
+  ctx.readBundleComponents=key=>[{productId:key==='pbundleRows'||invalid?'main':'inferno:child',qty:2}];
+  if(invalid){assert.throws(()=>ctx.createProduct(),/с того же склада/);assert.equal(ctx.state.products.length,2);continue;}
+  ctx.createProduct();
+  const {main,inferno}=splitWarehouses(JSON.parse(JSON.stringify(ctx.normalizeWarehouseSnapshot(ctx.state))));
+  assert.equal(main.products.at(-1).components[0].productId,'main');
+  assert.equal(inferno.products.at(-1).components[0].productId,'child');
+  assert.equal(main.purchases.length+inferno.purchases.length,0);
+ }
 });

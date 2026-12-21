@@ -68,7 +68,7 @@ test('Marketplace SKU ownership is checked in create edit and relink paths',()=>
   assert.match(html,/function marketplaceSkuOwner\(field,value,excludeId=''/);
   assert.match(html,/function validateProductMarketplaceSkus\(values,excludeId=''/);
   assert.match(html,/validateProductMarketplaceSkus\(\{kaspi:kaspiSku,wb:wbSku,wb2:wb2Sku,ozon:ozonSku\},p\.id\)/);
-  assert.match(html,/validateProductMarketplaceSkus\(\{kaspi:kaspiSku,wb:wbSku,wb2:wb2Sku,ozon:ozonSku\}\)/);
+  assert.match(html,/validateProductMarketplaceSkus\(\{kaspi,wb,wb2,ozon\},'',isInferno\)/);
   assert.match(html,/marketplaceSkuOwner\(field,next,p\?\.id\)/);
 });
 

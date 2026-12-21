@@ -239,12 +239,24 @@
  renderPurchasePlan=function(...args){const result=plan(...args),root=document.getElementById('purchasePlan');if(!root)return result;const rows=window.__lastPurchaseRecommendations||[];for(const [index,line]of [...root.querySelectorAll('.purchase-plan .purchase-lines > .purchase-line')].entries()){const row=rows[index];if(!String(row?.productId||'').startsWith('inferno:'))continue;const detail=line.querySelector('.grow > .muted');if(detail)detail.textContent='WB3 · У меня '+row.localAvailable+' · FBO '+row.fbo+' · уже закуплено '+row.inbound+' · потребность '+row.target+' шт.';}if(selectedStoreIds('purchases').includes('WB3')&&!Number(inventory.fetchedAt)){let note=document.getElementById('wb3PurchaseAvailability');if(!note){note=document.createElement('div');note.id='wb3PurchaseAvailability';note.className='muted';root.append(note);}note.textContent=inventoryError?'Расчёт закупки WB3 ждёт обновления остатков FBO.':'Загружаю остатки FBO для расчёта закупки WB3…';}return result;};
  if(typeof productCard==='function'){const card=productCard;productCard=function(p,...args){let result=card(p,...args);if(!String(p?.id||'').startsWith('inferno:'))return result;const nm=String(p.variantNmId||p.wbVariant?.nmId||p.wb3Identity?.nmId||p.wbIdentity?.nmId||''),chrt=String(p.wbVariant?.chrtId||p.wb3Identity?.chrtId||p.wbIdentity?.chrtId||''),qty=infernoFbo(p);const text=Number(inventory.fetchedAt)&&qty!=null?'FBO WB3: '+Number(qty)+' шт.':'FBO WB3: нет подтверждённых данных';return result.replace('<div class="product-stock-secondary">','<div class="product-stock-secondary"><span>'+esc(text)+'</span>');};}
  if(typeof editProductForm==='function'){const edit=editProductForm;editProductForm=function(pid){let result=edit(pid);if(!String(pid).startsWith('inferno:'))return result;result=result.replace('Редактировать товар</h3>','Редактировать товар · WB3</h3>').replace('<label>WB1 артикул</label>','<label>WB3 артикул</label>');for(const field of ['ek','ekprice','ew2','eo'])result=result.replace('id="'+field+'"','id="'+field+'" disabled');return result;};}
- window.updateNewProductWarehouseLabel=function(){const field=document.getElementById('pw');if(field?.previousElementSibling)field.previousElementSibling.textContent=document.getElementById('productWarehouse')?.value==='WB3'?'WB3 артикул':'WB1 артикул';};
- const productFormBase=productForm;
- productForm=function(){const choose='<div class="field"><label>Магазин</label><select id="productWarehouse" onchange="updateNewProductWarehouseLabel()"><option value="main">Основной склад</option><option value="WB3" '+(selectedStoreIds('products').length===1&&selectedStoreIds('products')[0]==='WB3'?'selected':'')+'>WB3 · Инферно</option></select></div>';let markup=productFormBase().replace('<h3>Добавить товар</h3>','<h3>Добавить товар</h3>'+choose);if(selectedStoreIds('products').length===1&&selectedStoreIds('products')[0]==='WB3')markup=markup.replace('<label>WB1 артикул</label>','<label>WB3 артикул</label>');return markup;};
+ window.refreshNewProductWarehouseFields=function(){
+  const main=Boolean(document.getElementById('productWarehouseMain')?.checked),inferno=Boolean(document.getElementById('productWarehouseInferno')?.checked),bundle=document.getElementById('pkind')?.value==='bundle';
+  const show=(id,visible)=>{const field=document.getElementById(id);if(field)field.style.display=visible?'block':'none';};
+  const submit=document.getElementById('createProductButton');if(submit)submit.disabled=!main&&!inferno;
+  show('productWarehouseRequired',!main&&!inferno);
+  show('pMainMarketFields',main);show('pMainStockField',main);show('pMainMinField',main);show('pbundle',main&&bundle);
+  const mainMin=document.getElementById('pminLabel'),infernoMin=document.querySelector('label[for=pInfernoMin]');
+  if(mainMin)mainMin.textContent='Минимальный остаток'+(bundle?' наборов':'')+' · Основной';
+  if(infernoMin)infernoMin.textContent='Минимальный остаток'+(bundle?' наборов':'')+' · Инферно';
+  show('pInfernoMarketFields',inferno);show('pInfernoStockField',inferno);show('pInfernoMinField',inferno);show('pInfernoBundle',inferno&&bundle);
+  if(bundle)for(const [active,container,warehouse] of [[main,'pbundleRows','main'],[inferno,'pInfernoBundleRows','inferno']]){
+   const box=document.getElementById(container);
+   if(active&&box&&!box.querySelector('.bundle-component-row')&&bundleEligibleProducts('',warehouse).length)addBundleComponent(container);
+  }
+ };
  const originalValidate=validateProductMarketplaceSkus;
- validateProductMarketplaceSkus=function(values,pid=''){
-  if(String(pid).startsWith('inferno:')||!pid&&document.getElementById('productWarehouse')?.value==='WB3'){
+ validateProductMarketplaceSkus=function(values,pid='',newInferno=false){
+  if(String(pid).startsWith('inferno:')||newInferno){
    if(values.kaspi||values.wb2||values.ozon){alert('Для товара WB3 укажите только артикул WB3.');return false;}
    const code=String(values.wb||values.wb3||'').trim();if(code&&state.products.some(p=>p.id!==pid&&[p.wb3,...(p.wb3Aliases||[])].map(String).includes(code))){alert('Этот артикул WB3 уже привязан к товару.');return false;}return true;
   }
