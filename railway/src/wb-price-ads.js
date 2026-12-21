@@ -32,22 +32,6 @@ export async function manualBids(call,id,nm){
  if(!bids.every(b=>saved?.some(v=>Number(v.nm_id)===nm&&v.placement===b.placement&&v.bid_kopecks===b.bid_kopecks)))throw Error('WB не подтвердил обе минимальные ставки');
  return {currency:bids[0].currency,label:'Поиск '+bids[0].bid_kopecks/100+' · рекомендации '+bids[1].bid_kopecks/100+' '+bids[0].currency};
 }
-export async function fundOnce(call,id,currency,claim){
- const config=await call('/api/advert/v1/config');
- const sum=config?.minTopUp/100;
- if(!['RUB','KZT'].includes(currency)||config.currency!==currency||!Number.isSafeInteger(config.minTopUp)||!Number.isSafeInteger(sum)||sum<=0)throw Error('Не подтверждён минимум пополнения WB');
- const budget=await call('/api/advert/v2/budget','POST',{advertIds:[id]});
- const existing=budget?.adverts?.find(a=>Number(a.advertId)===id);
- if(existing?.currency!==currency||!Number.isFinite(existing.total)||existing.total<0)throw Error('WB не подтвердил бюджет');
- if(existing.total>0)return 'Бюджет уже есть';
- const funds=await call('/adv/v1/balance');
- const type=funds?.balance>=sum?0:funds?.net>=sum?1:null;
- if(type===null||funds.currency!==currency)throw Error('Для старта нужно '+sum+' '+currency+' на счёте или балансе WB');
- if(!await claim(sum+' '+currency))throw Error('Проверьте предыдущее пополнение в WB');
- const response=await call('/adv/v1/budget/deposit?id='+id,'POST',{type,sum,return:true});
- if(response?.currency!==currency||response.total!==sum)throw Error('Проверьте пополнение в WB. Повтор отключён');
- return 'Пополнено на '+sum+' '+currency;
-}
 const refused=note=>/creating CPM campaigns with unified bid is not available/i.test(note||'');
 const rejection='WB отклонил создание кампании с единой ставкой за показы. Автоповтор отключён.';
 export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
@@ -117,13 +101,12 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
      if(manual){
        if(latest.funding?.startsWith('Проверить'))throw Error('Проверьте пополнение в WB. Повтор отключён');
        await update('bid=$3',bid);
-       if(!latest.funding){
-         const message=await fundOnce(call,id,manual.currency,async amount=>{
-           const now=await prices(m);
-           if(priceReason(await read(m,n),now.items.get(n),now.at)||await check(m,id,n,p))return false;
-           return (await query("UPDATE wb_price_ads SET funding=$4 WHERE market=$1 AND nm=$2 AND cid=$3 AND enabled AND manual_cpm AND funding='' RETURNING cid",[m,n,id,'Проверить пополнение '+amount])).length===1;
-         });
-         await update("funding=$3",message);
+       const budget=await call('/api/advert/v2/budget','POST',{advertIds:[id]});
+       const available=budget?.adverts?.find(a=>Number(a.advertId)===id);
+       if(available?.currency!==manual.currency||!Number.isFinite(available.total))throw Error('WB не подтвердил бюджет');
+       if(available.total<=0){
+         await update("note=$3,retry=$4",'Ожидаем ручного пополнения в WB',Date.now()+300000);
+         return;
        }
        const refreshed=await prices(m);
        if(priceReason(await read(m,n),refreshed.items.get(n),refreshed.at)||await check(m,id,n,p))return;
