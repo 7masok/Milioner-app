@@ -446,3 +446,60 @@ test('warehouse picker is first, without bulk marks, and does not save warehouse
  ctx.setProductWarehouseFilter('all');
  assert.equal(ctx.productMatchesWarehouseFilter(bay),true);
 });
+
+test('product summary follows Main, Baystore, Inferno and All without changing data',()=>{
+ const {ctx,elements}=fixture();
+ Object.assign(ctx,{homeOrdersSettled:true,groupMarketplaceOrders:rows=>rows,
+  marketplaceOrderInTransitToBuyer:()=>true,isPendingMarketplaceLine:()=>false,
+  fmt:String,syncProductFboFilterCard(){},productRenderStatsCache:null,productIdle:f=>f()});
+ const pending=[];ctx.setTimeout=(f)=>{pending.push(f);return 1;};
+ const load=(start,end)=>vm.runInContext(html.slice(html.indexOf(start),html.indexOf(end)),ctx);
+ load('function productMatchesStore(', 'function productStoreEmptyText(');
+ load('function reservedStockTotal(', 'async function openStockProfitBreakdown(');
+ load('function marketplaceLineStockUnits(', 'async function openToBuyerProfitBreakdown(');
+ load('function productValuationStockMap(', 'function renderProducts(');
+ const main=ctx.prod('main'),inferno=ctx.prod('inferno:child');
+ const bay={id:'bay',stockWarehouseKey:'loc-bay',stock:150,cost:409,warehouseAdded:true};
+ const stale={id:'stub',stockWarehouseKey:'loc-bay',stock:0,stockWarehouseDisabled:true};
+ Object.assign(main,{stock:50,cost:100,ozon:'main-offer'});Object.assign(inferno,{stock:3,cost:2,warehouseAdded:true});
+ Object.assign(bay,{ozon:'bay-offer',ozonAliases:['100']});
+ ctx.state.products.push(bay,stale);
+ ctx.state.settings.extraProductWarehouses=[{key:'loc-bay',name:'Байстор'}];
+ ctx.state.reservations=[{active:true,source:'WB',productId:'main',qty:2},{active:true,source:'Ozon',productId:'bay',qty:5}];
+ ctx.state.ozonOrderFeed=[{market:'Ozon',lines:[{productId:'main',qty:4},{productId:'bay',qty:6},{productId:'',qty:7}]}];
+ ctx.state.wbOrderFeed=[{market:'WB3',lines:[{productId:'inferno:child',qty:1}]}];
+ const stats={products:ctx.state.products,stockMap:new Map([['main',48],['bay',145],['inferno:child',3]]),physicalMap:new Map([['main',50],['bay',150],['inferno:child',3]]),reservedMap:new Map([['main',2],['bay',5]]),atWarehouseMap:new Map(),atWarehouseCostMap:new Map(),costLotsMap:new Map(),transitMap:new Map([['main',10],['bay',20]])};
+ ctx.productRenderStatsCache=stats;
+ const profits=new Map([['main',{qty:2,unitProfit:4,sources:{Ozon:{qty:2,profit:8}}}],['bay',{qty:2,unitProfit:10,sources:{Ozon:{qty:2,profit:20}}}],['inferno:child',{qty:1,unitProfit:2}]]);
+ const ids=['productStockQty','productReservedQty','productInboundQty','productStockCost','productStockProfit','productToBuyerQty','productToBuyerProfit'];
+ for(const id of [...ids,'productToBuyerProfitCoverage','productFboQty'])elements.set(id,{});
+ const visible=()=>ids.map(id=>elements.get(id).textContent);
+ const render=()=>ctx.renderProductSummary(stats,profits,true,profits,true);
+ const before=JSON.stringify(ctx.state);
+ ctx.setProductWarehouseFilter('main');render();
+ assert.deepEqual(visible(),['48 шт.','2 шт.','10 шт.','—','200','4 шт.','16']);
+ ctx.scheduleProductHeavyMetrics(stats);
+ ctx.setProductWarehouseFilter('loc-bay');render();pending.shift()();
+ assert.deepEqual(visible(),['145 шт.','5 шт.','20 шт.','61350','1500','6 шт.','60']);
+ assert.deepEqual([...ctx.reserveBreakdown(true,true)].map(x=>x.stockUnits),[5]);
+ assert.deepEqual([...ctx.marketplaceToBuyerSnapshot(true).marketProductQtyMap.keys()],['bay']);
+ ctx.setProductWarehouseFilter('inferno');render();
+ assert.deepEqual(visible(),['3 шт.','0 шт.','0 шт.','6','6','0 шт.','0']);
+ ctx.setProductWarehouseFilter('all');render();
+ assert.deepEqual(visible(),['193 шт.','7 шт.','30 шт.','66350','1700','17 шт.','76']);
+ assert.equal(JSON.stringify(ctx.state),before);
+
+ const ozon=readFileSync(new URL('../../ozon-fbo-v1.js',import.meta.url),'utf8');
+ const slice=(start,end)=>ozon.slice(ozon.indexOf(start),ozon.indexOf(end));
+ ctx.data={accounts:[{stocks:{rows:[
+  {offer_id:'main-offer',stocks:[{type:'fbo',present:8}]},
+  {offer_id:'bay-offer',product_id:100,stocks:[{type:'fbo',present:12}]},
+  {offer_id:'unknown',stocks:[{type:'fbo',present:7}]}
+ ]}}]};
+ vm.runInContext('let fboByKey,fboStockRows,fboTotal;'+slice('function rebuildFboMap(', 'window.ozonFboQtyForProduct=')+slice('function productFboSummaryTotal(', 'function populateOzonOrderFeed('),ctx);
+ ctx.rebuildFboMap();
+ for(const [warehouse,expected] of [['main','8 шт.'],['loc-bay','12 шт.'],['inferno','0 шт.'],['all','27 шт.']]){
+  ctx.setProductWarehouseFilter(warehouse);ctx.updateFboMetric();
+  assert.equal(elements.get('productFboQty').textContent,expected);
+ }
+});
