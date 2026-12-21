@@ -21,7 +21,7 @@ function fixture(){
   isBundleProduct:p=>p?.kind==='bundle',reserved:()=>0,esc:String,id:()=>String(++seq),alert:s=>alerts.push(s),save:()=>saves++,closeModal(){},render(){},requireWarehouseEditReady:()=>true,
   log(type,productId,qty,extra){const movement={id:ctx.id(),date:Date.now(),type,productId,qty,extra};state.movements.unshift(movement);return movement;}};
  vm.createContext(ctx);
- vm.runInContext(lines.map(name=>html.split('\n').find(line=>line.startsWith('function '+name+'('))).join('\n')+'\n'+cost+
+ vm.runInContext(['stockProductPickerName',...lines].map(name=>html.split('\n').find(line=>line.startsWith('function '+name+'('))).join('\n')+'\n'+cost+
   '\nfunction applyInventoryCount(){throw Error("sale count called")}\nfunction sizeInventoryForm(){}\nlet sizeInventorySession=null;',ctx);
  vm.runInContext(script.slice(script.indexOf("if(typeof inventoryForm==="),script.indexOf("if(document.readyState===")),ctx);
  return {ctx,state,product,fields,alerts,get saves(){return saves}};

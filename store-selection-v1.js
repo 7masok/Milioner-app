@@ -61,6 +61,7 @@
  if(window.WB3_ONLY){window.toggleStoreSelection=()=>selectOrderMarket('WB');for(const b of document.querySelectorAll('[data-store-select]')){b.hidden=b.dataset.storeSelect!=='WB';if(!b.hidden)b.textContent='WB3';}document.querySelector('[data-price-market="WB3"]')?.setAttribute('hidden','');return;}
  if(!window.warehouseScope?.enabled){window.selectedStoreIds=()=>['Kaspi','WB','WB2','Ozon'];window.toggleStoreSelection=function(section,market){if(market==='WB3')return alert('WB3 ещё не подключён к этому адресу склада.');selectedOrderMarket=market==='WB'||market==='WB2'?'WB':market;selectedWbAccount=market;renderMarketplaceOrders();for(const b of document.querySelectorAll('[data-store-select]'))b.classList.toggle('active',b.dataset.storeSelect===market);};return;}
  window.unifiedWarehouseEnabled=true;
+ const warehousesSettings=document.getElementById('productWarehousesSettings');if(warehousesSettings)warehousesSettings.hidden=false;
  const stores=['Kaspi','WB','WB2','WB3','Ozon'],labels={Kaspi:'Kaspi',WB:'WB1',WB2:'WB2',WB3:'WB3',Ozon:'Ozon'},fields={Kaspi:'kaspi',WB:'wb',WB2:'wb2',WB3:'wb3',Ozon:'ozon'};
  const initialHome=selectedOrderMarket,initialAccount=selectedWbAccount,legacyInferno=new URLSearchParams(location.search).get('warehouse')==='inferno';
  const defaults=['Kaspi','WB','WB2','Ozon'],selection=new Map();
@@ -242,8 +243,17 @@
  window.refreshNewProductWarehouseFields=function(){
   const main=Boolean(document.getElementById('productWarehouseMain')?.checked),inferno=Boolean(document.getElementById('productWarehouseInferno')?.checked),bundle=document.getElementById('pkind')?.value==='bundle';
   const show=(id,visible)=>{const field=document.getElementById(id);if(field)field.style.display=visible?'block':'none';};
-  const submit=document.getElementById('createProductButton');if(submit)submit.disabled=!main&&!inferno;
-  show('productWarehouseRequired',!main&&!inferno);
+  const extras=extraProductWarehouses().map(w=>[w.key,Boolean(document.getElementById('productWarehouse'+w.key)?.checked)]);
+  const selected=main||inferno||extras.some(([,checked])=>checked);
+  const submit=document.getElementById('createProductButton');if(submit)submit.disabled=!selected;
+  show('productWarehouseRequired',!selected);
+  for(const [key,active] of extras){
+   for(const [prefix,visible] of [['newWarehouseFields-',active],['newWarehouseStockRow-',active&&!bundle],['newWarehouseBundle-',active&&bundle]]){
+    const el=document.getElementById(prefix+key);if(el)el.hidden=!visible;
+   }
+   const container='newWarehouseBundleRows-'+key,box=document.getElementById(container);
+   if(active&&bundle&&box&&!box.querySelector('.bundle-component-row')&&bundleEligibleProducts('',key).length)addBundleComponent(container);
+  }
   show('pMainMarketFields',main);show('pMainStockField',main);show('pMainMinField',main);show('pbundle',main&&bundle);
   const mainMin=document.getElementById('pminLabel'),infernoMin=document.querySelector('label[for=pInfernoMin]');
   if(mainMin)mainMin.textContent='Минимальный остаток'+(bundle?' наборов':'')+' · Основной';
