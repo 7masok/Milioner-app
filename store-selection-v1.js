@@ -242,6 +242,8 @@
  window.refreshNewProductWarehouseFields=function(){
   const main=Boolean(document.getElementById('productWarehouseMain')?.checked),inferno=Boolean(document.getElementById('productWarehouseInferno')?.checked),bundle=document.getElementById('pkind')?.value==='bundle';
   const show=(id,visible)=>{const field=document.getElementById(id);if(field)field.style.display=visible?'block':'none';};
+  const submit=document.getElementById('createProductButton');if(submit)submit.disabled=!main&&!inferno;
+  show('productWarehouseRequired',!main&&!inferno);
   show('pMainMarketFields',main);show('pMainStockField',main);show('pMainMinField',main);show('pbundle',main&&bundle);
   const mainMin=document.getElementById('pminLabel'),infernoMin=document.querySelector('label[for=pInfernoMin]');
   if(mainMin)mainMin.textContent='Минимальный остаток'+(bundle?' наборов':'')+' · Основной';
