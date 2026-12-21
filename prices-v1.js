@@ -256,12 +256,12 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      const r=await res.json();
      if(!res.ok||!r.ok)throw Error(r.error||'Не удалось загрузить настройки рекламы');
      this.innerHTML=`<label class="price-protection-toggle"><input type="checkbox" ${r.enabled?'checked':''}> Реклама по цене</label>
-       <div class="muted">Показы · единая минимальная ставка WB</div>
+       <div class="muted">${!r.id||r.manual?'Показы · ручная ставка · минимум WB для поиска и рекомендаций':'Показы · единая ставка WB'}</div>
        <div class="rule-fields" ${r.enabled?'':'hidden'}>
        <div class="price-inline-fields" style="margin:10px 0">
        <div class="field"><label for="adFrom">От, ₽</label><input id="adFrom" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.min||''}"></div>
        <div class="field"><label for="adTo">До, ₽</label><input id="adTo" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.max||''}"></div>
-       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. Бюджет пополняется вручную в WB.</div></div>
+       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. ${!r.id?'Новая кампания · один раз пополним на минимум WB перед запуском со счёта или баланса.':r.manual?'Без повторных списаний на пополнение.':'Без пополнения.'}</div></div>
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
@@ -270,7 +270,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        picker=document.createElement('select');
        picker.style.cssText='width:100%;margin:8px 0;padding:10px;border:1px solid #ddd;border-radius:10px;background:white';
        picker.setAttribute('aria-label','Кампания WB для этого товара');
-       picker.add(new Option(r.blocked?'Выберите кампанию WB':'Создать новую кампанию',''));
+       picker.add(new Option('Создать с ручной ставкой',''));
        for(const c of r.available)picker.add(new Option(c.name+' · № '+c.id,String(c.id)));
        this.querySelector('.rule-fields').append(picker);
      }
@@ -285,15 +285,17 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        msg.textContent=text;msg.hidden=!text;
      };
      const result=()=>{
-       const info=[r.note,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
+       const info=[r.note,r.funding,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
        const id=r.id?'№ '+r.id:'';
+       if(r.creating)return notice('Создание не подтверждено. Проверьте список WB перед повтором.','error');
+       if(!r.id&&!r.enabled&&r.note&&!r.blocked&&r.manual)return notice('Не создана. '+r.note,'error');
        if(r.blocked)return notice('Кампания не создана. '+r.note+' '+(picker?'Можно подключить готовую кампанию для этого товара.':'В последней сводке WB нет подходящей кампании на паузе или готовой к запуску.'),'error');
        if(!r.enabled&&!r.running)return notice(body?'✓ Реклама по цене отключена':id?('Кампания '+id+' · правило выключено'):'');
        if(!r.id)return notice('Создание кампании не подтверждено\n'+info,'wait');
        const title=body?(body.enabled?(body.campaignId?'✓ Кампания привязана':this.previousId?'✓ Диапазон сохранён':'✓ Кампания создана'):'Отключение'):'Кампания';
        const active=r.enabled&&r.running&&r.note==='Запущена';
        notice(title+' '+id+'\n'+(active?'Реклама запущена':r.running?'Пауза не подтверждена':'Реклама не запущена')+
-         (active?(r.bid?' · CPM '+r.bid:''):info?' · '+info:''),active?'ok':'wait');
+         (active?(' · '+[r.bid,r.funding].filter(Boolean).join(' · ')):info?' · '+info:''),active?'ok':'wait');
      };
      const clear=()=>{
        swap.style.display='none';
@@ -320,10 +322,10 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
          notice('Ставка изменится на минимум WB. Если цена в диапазоне, реклама сможет запуститься с текущим бюджетом.','wait');
          return;
        }
-       if(r.blocked){
-         button.hidden=!toggle.checked||!r.retryVersion||!!picker;
+       if(!r.id){
+         button.hidden=!toggle.checked||r.creating||r.enabled;
          button.style.display=button.hidden?'none':'';
-         button.textContent='Повторить создание';
+         button.textContent='Создать с ручной ставкой и пополнить на минимум';
          return;
        }
        button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
@@ -339,7 +341,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        if(toggle.checked&&!validate()){msg.scrollIntoView({block:'nearest'});return}
        button.disabled=true;
        this.previousId=r.id;
-       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:r.blocked&&toggle.checked?{retryVersion:r.retryVersion}:{})});
+       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:!r.id&&toggle.checked?{manualCpm:true,version:r.version}:{})});
      };
    }catch(e){
      this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
