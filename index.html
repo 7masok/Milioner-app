@@ -2436,7 +2436,7 @@ function openBulkProductWarehouse(){
 }
 function showWarehouseAssignment(rows){
  const locations=warehouseLocationRows(rows);
- showSheet(`<h3>Склады учёта</h3><div class="field"><label for="bulkProductWarehouseTarget">Склад</label><select id="bulkProductWarehouseTarget" onchange="previewBulkProductWarehouse()"><option value="">Выберите склад</option>${productWarehouses().map(w=>`<option value="${w.key}">${esc(w.name)}${locations.has(w.key)?' · включён':''}</option>`).join('')}</select></div><div class="field"><label for="bulkProductWarehouseOperation">Действие</label><select id="bulkProductWarehouseOperation" onchange="previewBulkProductWarehouse()"><option value="">Выберите действие</option><option value="enable">Включить</option><option value="disable">Отключить</option></select></div><p class="muted">Остатки, привязки и история не переносятся. Включение нового склада начинается с нуля.</p><p id="bulkProductWarehousePreview" role="status"></p><button class="btn dark full" type="button" id="bulkProductWarehouseSave" onclick="saveBulkProductWarehouse()" disabled>Применить</button>`);
+ showSheet(`<h3>Склады учёта</h3><div class="field"><label for="bulkProductWarehouseTarget">Склад</label><select id="bulkProductWarehouseTarget" onchange="previewBulkProductWarehouse()"><option value="">Выберите склад</option>${productWarehouses().map(w=>`<option value="${w.key}">${esc(w.name)}${locations.has(w.key)?' · включён':''}</option>`).join('')}</select></div><div class="field"><label for="bulkProductWarehouseOperation">Действие</label><select id="bulkProductWarehouseOperation" onchange="previewBulkProductWarehouse()"><option value="">Выберите действие</option><option value="enable">Включить</option><option value="disable">Отключить</option></select></div><p class="muted">Остатки, привязки и история не переносятся. Включение нового склада начинается с нуля.</p><p id="bulkProductWarehousePreview" role="status"></p><button class="btn dark full" type="button" id="bulkProductWarehouseSave" onclick="saveBulkProductWarehouse()" disabled>Применить</button>${extraProductWarehouses().length?'<button class="btn full" type="button" onclick="openWarehouseAccountingCorrection()">Исправить склад учёта</button>':''}`);
 }
 function previewBulkProductWarehouse(apply=false){
  const target=document.getElementById('bulkProductWarehouseTarget')?.value,operation=document.getElementById('bulkProductWarehouseOperation')?.value,note=document.getElementById('bulkProductWarehousePreview'),button=document.getElementById('bulkProductWarehouseSave');
@@ -2455,6 +2455,68 @@ function previewBulkProductWarehouse(apply=false){
  }catch(error){note.textContent=error.message;}
 }
 function saveBulkProductWarehouse(){if(globalThis.unifiedWarehouseEnabled&&(warehouseAssignmentSingle||bulkProductWarehouseSelection.size)&&requireWarehouseEditReady())previewBulkProductWarehouse(true);}
+function planWarehouseAccountingCorrection(selected,target){
+ if(!extraProductWarehouses().some(w=>w.key===target))throw Error('Выберите склад назначения.');
+ const families=new Set(selected.filter(p=>p.kind!=='variant-group').map(productWarehouseFamily));
+ const rows=state.products||[],purchases=state.purchases||[],changes=[],blocked=[];
+ const usedIds=new Set();
+ for(const key of ['purchases','reservations','sales','movements','kaspiOrderFeed','wbOrderFeed','ozonOrderFeed']){
+  for(const row of state[key]||[])if(row.productId)usedIds.add(String(row.productId));
+ }
+ const marketLinked=p=>['kaspi','wb','wb2','wb3','ozon'].some(f=>p[f]||p[f+'Identity']||p[f+'Aliases']?.length||p[f+'RelinkRequired']);
+ const usedInBundle=p=>rows.some(x=>x.components?.some(c=>c.productId===p.id));
+ for(const family of families){
+  const group=rows.filter(p=>productWarehouseFamily(p)===family);
+  const originals=group.filter(p=>productWarehouseKey(p)==='main'&&warehousePlacementActive(p));
+  if(!originals.length)continue;
+  const p=originals[0],destinations=group.filter(p=>productWarehouseKey(p)===target),stub=destinations[0];
+  let reason='';
+  if(originals.length!==1||destinations.length>1)reason='несколько записей на одном складе';
+  else if(group.some(row=>row.variantGroupId||row.kind==='variant-group'||isBundleProduct(row))||usedInBundle(p))reason='товар входит в набор или группу размеров';
+  else if(typeof reserved==='function'&&reserved(p)>0)reason='есть активный резерв';
+  else if(stub&&(!String(stub.id).startsWith('whcopy-'+target+'-')||usedIds.has(String(stub.id))||usedInBundle(stub)||marketLinked(stub)||(Number(stub.stock)||0)!==0))reason='на складе назначения уже есть самостоятельный учёт';
+  if(reason){blocked.push(p.name+': '+reason);continue;}
+  const lots=purchases.filter(x=>x.productId===p.id);
+  changes.push({p,stub,stock:Math.max(0,Number(p.stock)||0),warehouse:lots.reduce((n,x)=>n+purchaseWarehouseQty(x),0),lots:lots.length});
+ }
+ // A mixed shipment cannot be edited by the existing purchase editor. Move it as a whole or leave all its affected items alone.
+ const moved=new Set(changes.map(x=>x.p.id)),shipments=new Map();
+ for(const row of purchases){if(!row.shipmentId)continue;if(!shipments.has(row.shipmentId))shipments.set(row.shipmentId,new Set());shipments.get(row.shipmentId).add(row.productId);}
+ let changed=true;
+ while(changed){
+  changed=false;
+  for(const [key,ids] of shipments){
+   if(![...ids].some(id=>moved.has(id))||[...ids].every(id=>moved.has(id)||productWarehouseKey(prod(id))===target))continue;
+   for(const id of ids)if(moved.delete(id)){changed=true;blocked.push((prod(id)?.name||'Товар')+': в закупке есть товары, которые остаются на другом складе');}
+  }
+ }
+ return {changes:changes.filter(x=>moved.has(x.p.id)),blocked};
+}
+function applyWarehouseAccountingCorrection(plan,target){
+ for(const {p,stub} of plan.changes){
+  const family=productWarehouseFamily(p);
+  p.stockWarehouseFamily=family;p.stockWarehouseKey=target;delete p.stockWarehouseDisabled;
+  if(stub){delete stub.stockWarehouseKey;stub.stockWarehouseDisabled=true;}
+ }
+}
+function openWarehouseAccountingCorrection(){
+ if(!requireWarehouseEditReady())return;
+ showSheet('<h3>Исправить склад учёта</h3><p class="muted">Для товаров, которые уже лежат на другом складе. С Основного меняется склад самой карточки; партии, их себестоимость и история остаются на той же карточке.</p><div class="field"><label for="warehouseCorrectionTarget">Фактический склад</label><select id="warehouseCorrectionTarget" onchange="previewWarehouseAccountingCorrection()"><option value="">Выберите склад</option>'+extraProductWarehouses().map(w=>'<option value="'+esc(w.key)+'">'+esc(w.name)+'</option>').join('')+'</select></div><div id="warehouseCorrectionPreview" role="status"></div><button id="warehouseCorrectionSave" type="button" class="btn dark full" onclick="previewWarehouseAccountingCorrection(true)" disabled>Исправить учёт</button>');
+}
+function previewWarehouseAccountingCorrection(apply=false){
+ const target=document.getElementById('warehouseCorrectionTarget')?.value,note=document.getElementById('warehouseCorrectionPreview'),button=document.getElementById('warehouseCorrectionSave');
+ if(!note||!button)return;
+ note.textContent='';button.disabled=true;if(!target)return;
+ if(!requireWarehouseEditReady())return;
+ const plan=planWarehouseAccountingCorrection(bulkWarehouseSourceProducts(warehouseAssignmentSingle),target);
+ const n=plan.changes.length;
+ note.innerHTML='<p><b>Основной → '+esc(productWarehouseName(target))+'</b><br>Товаров: '+n+' · На складе: '+plan.changes.reduce((s,x)=>s+x.warehouse,0)+' шт. · В продажном остатке: '+plan.changes.reduce((s,x)=>s+x.stock,0)+' шт.</p>'+
+ (n?'<details><summary>Что изменится</summary><ul>'+plan.changes.map(x=>'<li>'+esc(x.p.name)+': '+x.warehouse+' шт. на складе, '+x.stock+' шт. в продажном остатке · записей закупок: '+x.lots+'</li>').join('')+'</ul></details>':'')+
+ (plan.blocked.length?'<details open><summary>Не изменятся: '+plan.blocked.length+'</summary><ul>'+plan.blocked.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'');
+ button.disabled=!n;
+ if(!apply||!n||!confirm('Исправить склад учёта для '+n+' товаров: Основной → '+productWarehouseName(target)+'? Количество не изменится.'))return;
+ applyWarehouseAccountingCorrection(plan,target);bulkProductWarehouseSelection.clear();warehouseAssignmentSingle=null;save();closeModal();renderProducts(true);
+}
 function openBulkProductCategory(){
  if(!globalThis.unifiedWarehouseEnabled||!bulkProductWarehouseSelection.size||!requireWarehouseEditReady())return;
  showSheet('<h3>Изменить категорию</h3><p>Выбрано товаров: '+bulkProductWarehouseSelection.size+'</p>'+categoryPickerHtml('bulkProductCategory','bulkProductNewCategory').replace('<option value="">','<option value="__choose__" selected>Выберите категорию</option><option value="">')+'<button type="button" class="btn dark full" onclick="saveBulkProductCategory()">Применить</button>');

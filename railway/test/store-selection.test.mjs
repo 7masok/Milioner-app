@@ -376,3 +376,45 @@ test('warehouse breakdown stays out of product rows and separates received lots 
  ctx.openProductWarehouseBreakdown(main.id);
  assert.match(ctx.sheet,/В продаже: 0 шт. · На складе: 150 шт./);
 });
+
+test('correcting Baystore accounting keeps product, lots and history IDs, and retires the empty Main placement',()=>{
+ const {ctx}=productCreation([]);
+ ctx.isLegacyVariantRow=()=>false;
+ const loc='loc-baystore',p=ctx.prod('main');
+ Object.assign(p,{name:'Венчик голд',stock:0,cost:409});
+ ctx.state.settings.extraProductWarehouses=[{key:loc,name:'Байстор'}];
+ const {copies:[stub]}=ctx.prepareProductWarehouseCopies([p],[loc]);
+ ctx.state.products.push(stub);
+ ctx.state.purchases.push({id:'lot150',productId:p.id,shipmentId:'bay',status:'at_warehouse',qty:150,landedUnitCost:409});
+ ctx.state.movements.push({id:'old',productId:p.id,qty:150});
+ const before=JSON.stringify([ctx.state.purchases,ctx.state.movements]);
+ const plan=ctx.planWarehouseAccountingCorrection([p,stub],loc);
+ assert.equal(plan.changes.length,1);
+ assert.equal(plan.changes[0].warehouse,150);
+ assert.equal(ctx.productWarehouseKey(p),'main');
+ ctx.applyWarehouseAccountingCorrection(plan,loc);
+ assert.equal(ctx.productWarehouseKey(p),loc);
+ assert.equal(p.id,'main');assert.equal(p.cost,409);
+ assert.equal(ctx.productWarehouseKey(stub),'main');
+ assert.equal(ctx.warehousePlacementActive(stub),false);
+ assert.equal(JSON.stringify([ctx.state.purchases,ctx.state.movements]),before);
+ assert.equal(ctx.planWarehouseAccountingCorrection([p,stub],loc).changes.length,0);
+});
+
+test('accounting correction refuses a real destination record and leaves a mixed purchase intact',()=>{
+ const {ctx}=productCreation([]);
+ ctx.isLegacyVariantRow=()=>false;
+ const loc='loc-baystore',p=ctx.prod('main');
+ ctx.state.settings.extraProductWarehouses=[{key:loc,name:'Байстор'}];
+ const item={id:'another',name:'Не Байстор',stock:3};
+ const {copies:[stub]}=ctx.prepareProductWarehouseCopies([p],[loc]);
+ ctx.state.products.push(item,stub);
+ ctx.state.sales=[{id:'prior',productId:stub.id,qty:1}];
+ assert.match(ctx.planWarehouseAccountingCorrection([p],loc).blocked[0],/самостоятельный учёт/);
+ ctx.state.sales=[];
+ ctx.state.purchases.push({id:'a',productId:p.id,shipmentId:'both',qty:2,status:'at_warehouse'},{id:'b',productId:item.id,shipmentId:'both',qty:3,status:'at_warehouse'});
+ const plan=ctx.planWarehouseAccountingCorrection([p],loc);
+ assert.equal(plan.changes.length,0);
+ assert.match(plan.blocked[0],/оста[юе]тся на другом складе/);
+ assert.equal(ctx.planWarehouseAccountingCorrection([p,item],loc).changes.length,2);
+});
