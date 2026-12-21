@@ -708,7 +708,7 @@ test('product table shows the current week and four full weeks, a matched-days c
  assert.equal((panel.innerHTML.match(/class="kaw-profit-week /g)||[]).length,5);
  assert.match(panel.innerHTML,/<span class="kaw-week-now">Текущая<\/span>16–17 нояб\./);
  assert.match(panel.innerHTML,/<div class="kaw-profit-scroll" tabindex="0" role="region"[^>]*data-ka-profit-scroll="p">/);
- assert.doesNotMatch(panel.innerHTML,/Листай вбок/);
+ assert.match(panel.innerHTML,/Листай вбок, чтобы увидеть все колонки/);
  assert.equal((panel.innerHTML.match(/role="columnheader"/g)||[]).length,12);
  assert.match(source,/\.kaw-profit-scroll \{[^}]*overflow-x:auto/);
  assert.match(source,/\.kaw-profit-week>:first-child \{[^}]*position:sticky/);
@@ -745,7 +745,7 @@ test('Kaspi product rows show relative places and an independent out-of-stock co
 test('Monday keeps last week’s profit order until current profit exists and never invents a place on Monday',async()=>{
  let time=Date.parse('2026-12-21T02:26:00+05:00');
  const products=[{...product,name:'Яркий'},{...other,name:'Альфа'},{id:'r',name:'?нож',kaspi:'C'}];
- const byDate={'2026-12-20':[800,100,null],'2026-12-21':[10,50,null]};
+ const byDate={'2026-12-13':[100,800,null],'2026-12-20':[800,100,null],'2026-12-21':[10,50,null]};
  const panel=mount([],{},[],{},{
   Date:class extends Date {static now(){return time;}},
   state:{settings:{},kaspiAdExpenses:[],products},prod:id=>products.find(item=>item.id===id),
@@ -757,8 +757,10 @@ test('Monday keeps last week’s profit order until current profit exists and ne
  assert.match(panel.innerHTML,/Текущая<\/span>Нет полных дней/);
  const monday=summaries();
  assert.deepEqual(monday.map(m=>m[2]),['p','q','r']);
- assert.match(monday[0][3],/Место 1\. За прошлую неделю/);
+ assert.match(monday[0][3],/Место 1\. За прошлую неделю\. Поднялся на 1.*↑1/);
+ assert.match(monday[1][3],/Место 2\. За прошлую неделю\. Опустился на 1.*↓1/);
  assert.match(monday[2][3],/Место пока не рассчитано/);
+ assert.doesNotMatch(monday[2][3],/[↑↓]/);
  time+=day;panel.redraw();await new Promise(setImmediate);
  assert.doesNotMatch(panel.innerHTML,/Порядок по прибыли за прошлую неделю/);
  assert.deepEqual(summaries().map(m=>m[2]),['q','p','r']);
