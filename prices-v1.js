@@ -320,7 +320,12 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
          notice('Ставка изменится на минимум WB. Если цена в диапазоне, реклама сможет запуститься с текущим бюджетом.','wait');
          return;
        }
-       if(r.blocked){button.hidden=true;button.style.display='none';return}
+       if(r.blocked){
+         button.hidden=!toggle.checked||!r.retryVersion||!!picker;
+         button.style.display=button.hidden?'none':'';
+         button.textContent='Повторить создание';
+         return;
+       }
        button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
      };
      if(picker)picker.onchange=refresh;
@@ -334,7 +339,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        if(toggle.checked&&!validate()){msg.scrollIntoView({block:'nearest'});return}
        button.disabled=true;
        this.previousId=r.id;
-       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:{})});
+       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:r.blocked&&toggle.checked?{retryVersion:r.retryVersion}:{})});
      };
    }catch(e){
      this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
