@@ -96,3 +96,18 @@ test('reserved-restock reminders have their own restorable identity and closed r
  const f=notificationFixture({reserve:true}),reminder=f.window.testApi.activeAlerts().find(x=>x.kind==='reserve-restock'),id=reminder.alertId;f.window.hideReserveRestockAlert(encodeURIComponent(id));assert.equal(f.window.testApi.hiddenAlertEntries()[0].id,id);assert.match(f.sheet,/Скрытые · 1/);
  f.window.restoreHiddenStockAlert(encodeURIComponent(id));assert.ok(f.window.testApi.activeAlerts().some(x=>x.alertId===id));f.window.hideReserveRestockAlert(encodeURIComponent(id));f.state.reservations[0].active=false;f.window.restoreHiddenStockAlert(encodeURIComponent(id));assert.ok(f.window.testApi.activeAlerts().every(x=>x.kind!=='reserve-restock'));
 });
+
+test('Новые предупреждения выше прежних после просмотра, заголовок выбирает товар',()=>{
+ const f=notificationFixture();
+ f.state.settings.warehouseReleaseAlertAcknowledged={a:{seen:true,at:100}};
+ f.state.products.push({id:'z',name:'Яблоко',stock:0});
+ f.state.purchases.push({id:'lot2',productId:'z',qty:4,status:'at_warehouse'});
+ for(let i=0;i<2;i++){
+  f.window.openStockAlerts();
+  assert.ok(f.sheet.indexOf('data-release-id="z"')>=0);
+  assert.ok(f.sheet.indexOf('data-release-id="z"')<f.sheet.indexOf('data-release-id="a"'));
+  assert.match(f.sheet,/class="release-title"><input[^>]+><span>Яблоко<\/span><\/label>/);
+  assert.match(f.sheet,/На складе <b>4 шт/);
+  assert.doesNotMatch(f.sheet,/Товар закончился в продаже/);
+ }
+});
