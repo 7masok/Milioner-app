@@ -286,7 +286,7 @@ test('bulk all respects filters and adds once, already assigned Inferno cards ar
  elements.set('bulkProductWarehouseTools',{});
  ctx.renderProducts=()=>ctx.renderBulkProductWarehouse(filtered);
  ctx.showSheet=x=>{ctx.sheet=x;};
- ctx.toggleBulkProductWarehouse();ctx.selectAllBulkProductWarehouses();ctx.openBulkProductWarehouse();
+ ctx.renderProducts();ctx.selectAllBulkProductWarehouses({checked:true});ctx.openBulkProductWarehouse();
  assert.match(ctx.sheet,/Добавить товары на склад/);
  elements.set('bulkProductWarehouseTarget',{value:'inferno'});
  elements.set('bulkProductWarehousePreview',{});
@@ -298,6 +298,31 @@ test('bulk all respects filters and adds once, already assigned Inferno cards ar
  const copy=ctx.state.products.at(-1);
  assert.match(copy.id,/^inferno:/);assert.equal(copy.name,'Из основного');assert.equal(copy.stock,0);
  assert.equal(ctx.state.purchases.length,0);assert.equal(ctx.state.movements.length,0);
+});
+test('product checkboxes are ready immediately and select all uses checked, mixed and unchecked states',()=>{
+ const {ctx,elements}=productCreation([]);
+ const first=ctx.prod('main'),second=ctx.prod('inferno:child');
+ const box={},all={},action={};
+ elements.set('bulkProductWarehouseTools',box);
+ elements.set('bulkProductWarehouseAll',all);
+ elements.set('bulkProductWarehouseAction',action);
+ let filtered=[first,second];
+ ctx.renderProducts=()=>ctx.renderBulkProductWarehouse(filtered);
+ ctx.renderProducts();
+ assert.equal(box.hidden,false);
+ assert.equal(action.hidden,true);
+ assert.match(ctx.bulkProductWarehouseCard(first,'<article>Карточка</article>'),/type="checkbox"/);
+ assert.equal(all.checked,false);
+ ctx.selectBulkProductWarehouse({value:first.id,checked:true});
+ assert.equal(all.indeterminate,true);assert.equal(action.textContent,'На склад · 1');
+ ctx.selectAllBulkProductWarehouses({checked:true});
+ assert.equal(all.checked,true);assert.equal(all.indeterminate,false);assert.equal(action.textContent,'На склад · 2');
+ ctx.selectAllBulkProductWarehouses({checked:false});
+ assert.equal(all.checked,false);assert.equal(action.hidden,true);
+ ctx.selectBulkProductWarehouse({value:first.id,checked:true});
+ filtered=[second];ctx.renderProducts();
+ assert.equal(action.hidden,true);
+ assert.equal(ctx.bulkWarehouseSourceProducts().length,0);
 });
 test('bulk never pulls bundle stock across warehouses and accepts components selected together',()=>{
  const {ctx}=productCreation([]);

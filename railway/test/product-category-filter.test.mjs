@@ -31,7 +31,7 @@ function fixture(saved={},products=[
  };
  vm.createContext(ctx);
  const start=html.indexOf('function readProductUi('),end=html.indexOf('\nfunction productRankSpec(',start);
- vm.runInContext(html.slice(start,end)+'\n'+html.slice(html.indexOf('let bulkProductWarehouseMode='),html.indexOf('function bundleComponentOptions('))+'\n'+extract('productRankSpec')+'\n'+extract('renderProducts'),ctx);
+ vm.runInContext(html.slice(start,end)+'\n'+html.slice(html.indexOf('let bulkProductWarehouseFiltered='),html.indexOf('function bundleComponentOptions('))+'\n'+extract('productRankSpec')+'\n'+extract('renderProducts'),ctx);
  return {ctx,element,stats,saved:()=>JSON.parse(storage),render(){renders++;ctx.renderProducts(false);},list:()=>element('productList').innerHTML};
 }
 
