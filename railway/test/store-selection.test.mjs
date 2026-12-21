@@ -14,6 +14,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
   localStorage:{getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v)},sessionStorage:{getItem:()=>null},APP_FRESH_LOGIN_KEY:'fresh',
   document:{getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[]},
   state:{products:[{id:'main',wb:'MAIN',stock:6},{id:'inferno:child',wb3:'CHILD',stock:6,wbVariant:{nmId:'123',chrtId:456}}],settings:{},purchases:[],movements:[],wbOrderFeed:[]},
+  productWarehouseFilter:'all',
   MILLIONER_API:'https://warehouse.test',selectedOrderMarket:'all',selectedWbAccount:'all',orderPage:1,productPage:1,productFboOnly:false,productUnlinkedOnly:false,
   fetch:async(url,options)=>{requests.push({url,options});const data={ok:true,fetchedAt:1,sizes:{'123:456':{quantity:12}},items:{}};if(url.includes('/card-groups'))data.cards=photoCards?.[new URL(url).searchParams.get('market')]||[];return Response.json(data);},
   productCard:()=>'<div class="item row"><div class="grow"><div class="name">Товар</div></div></div>',
@@ -417,4 +418,31 @@ test('accounting correction refuses a real destination record and leaves a mixed
  assert.equal(plan.changes.length,0);
  assert.match(plan.blocked[0],/оста[юе]тся на другом складе/);
  assert.equal(ctx.planWarehouseAccountingCorrection([p,item],loc).changes.length,2);
+});
+
+test('warehouse picker is first, without bulk marks, and does not save warehouse data',()=>{
+ const products=html.match(/<section id="products"[^>]*>(.*?)<\/section>/s)[1];
+ assert.match(products,/^<div id="productWarehouseFilterBar"/);
+ assert.doesNotMatch(products,/bulkProductWarehouseAll|bulkProductWarehouseTools/);
+ const render=html.slice(html.indexOf('function renderProducts('),html.indexOf('function wbRelinkNotice('));
+ assert.doesNotMatch(render,/bulkProductWarehouseCard|renderBulkProductWarehouse/);
+ assert.match(render,/productMatchesWarehouseFilter\(p\)/);
+ const {ctx,elements}=fixture();
+ ctx.state.settings.extraProductWarehouses=[{key:'loc-demo',name:'Байстор'}];
+ const bay={id:'bay',stockWarehouseKey:'loc-demo',warehouseAdded:true};
+ ctx.state.products.push(bay);
+ elements.set('productWarehouseFilterBar',{});
+ elements.set('productWarehouseFilter',{dataset:{}});
+ ctx.syncProductWarehouseFilter();
+ assert.match(elements.get('productWarehouseFilter').innerHTML,/>Все склады<.*>Основной<.*>Инферно<.*>Байстор</);
+ assert.equal(elements.get('productWarehouseFilter').value,'all');
+ ctx.productPage=3;ctx.setProductWarehouseFilter('loc-demo');
+ assert.equal(ctx.productPage,1);
+ assert.deepEqual(ctx.state.products.filter(ctx.productMatchesWarehouseFilter),[bay]);
+ ctx.setProductWarehouseFilter('inferno');
+ const inferno=ctx.prod('inferno:child');inferno.warehouseAdded=true;
+ assert.equal(ctx.productMatchesWarehouseListStore(inferno),true);
+ assert.equal(ctx.productMatchesWarehouseFilter(bay),false);
+ ctx.setProductWarehouseFilter('all');
+ assert.equal(ctx.productMatchesWarehouseFilter(bay),true);
 });
