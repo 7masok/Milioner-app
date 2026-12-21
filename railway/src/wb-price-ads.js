@@ -18,7 +18,9 @@ export async function setMinimum(call,id,nm){
  await call('/api/advert/v1/bids','PATCH',{bids:[{advert_id:id,nm_bids:[{nm_id:nm,bid_kopecks:bid.value,placement:'combined'}]}]});
  return bid.value/100+' '+(bid.currency||'');
 }
-export function priceAds({db,api,check,status,profile}){
+const refused=note=>/creating CPM campaigns with unified bid is not available/i.test(note||'');
+const rejection='WB отклонил создание кампании с единой ставкой за показы. Автоповтор отключён.';
+export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
  let ready;
  async function query(sql,args){
    ready??=db.query(`CREATE TABLE IF NOT EXISTS wb_price_ads(
@@ -44,6 +46,9 @@ export function priceAds({db,api,check,status,profile}){
    if(Number(r.retry)>Date.now()&&!(reason&&r.running&&!r.note.startsWith('Пауза')))return;
    try{
      if(!id&&r.enabled){
+       if(refused(r.note)){
+         await update('enabled=false,creating=false,retry=0');return;
+       }
        if(r.creating)return;
        const claimed=await query('UPDATE wb_price_ads SET creating=true,note=$3 WHERE market=$1 AND nm=$2 AND NOT creating AND cid IS NULL AND enabled RETURNING nm',[m,n,'Ожидаем подтверждения создания от WB']);
        if(!claimed.length)return;
@@ -51,6 +56,9 @@ export function priceAds({db,api,check,status,profile}){
          id=Number(await call('/adv/v2/seacat/save-ad','POST',{name:'Цена · '+n,nms:[n],bid_type:'unified',payment_type:'cpm'}));
          if(!Number.isSafeInteger(id)||id<=0)throw Error('WB не подтвердил номер кампании');
        }catch(e){
+         if(refused(e.message)){
+           await update('enabled=false,creating=false,retry=0,note=$3',String(e.message).slice(0,300));return;
+         }
          if([400,401,403,429].includes(e.status))await update('creating=false');
          else throw Error('Создание не подтверждено. Проверьте «Рекламу». Повтор заблокирован от дублей');
          throw e;
@@ -101,15 +109,30 @@ export function priceAds({db,api,check,status,profile}){
        await query('UPDATE wb_price_ads SET enabled=false,retry=0 WHERE market=$1 AND nm=$2',[m,n]);
      }else{
        const {lo,hi}=bounds(req.body);
+       const current=await read(m,n);
+       if(req.body.campaignId!=null){
+         const id=Number(req.body.campaignId);
+         if(current?.cid||current?.creating||!Number.isSafeInteger(id)||id<=0||
+            !(await choices(m,n)).some(c=>c.id===id)||await managed(m,id))
+           throw Object.assign(Error('Кампания недоступна для привязки. Обновите список.'),{status:409});
+         const bound=await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled,cid) VALUES($1,$2,$3,$4,true,$5)
+          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,note='',retry=0
+          WHERE wb_price_ads.cid IS NULL AND NOT wb_price_ads.creating RETURNING cid`,[m,n,lo,hi,id]);
+         if(!bound.length)throw Object.assign(Error('Кампания уже привязана'),{status:409});
+       }else{
+       if(!current?.cid&&refused(current?.note))throw Object.assign(Error(rejection),{status:409});
        await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled) VALUES($1,$2,$3,$4,true)
          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,lo=$3,hi=$4,retry=0`,[m,n,lo,hi]);
+       }
      }
      const row=await read(m,n);
      if(row?.enabled&&row.cid)await query('UPDATE wb_ad_limits SET manual_paused=false WHERE market=$1 AND campaign_id=$2 AND manual_paused=true',[m,row.cid]);
      if(row)await apply(row,p,at);
    });
    const r=await read(m,n);
-   res.json({ok:true,enabled:!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:r?.note,running:r?.running});
+   const blocked=!r?.cid&&refused(r?.note);
+   const available=r?.cid||r?.creating?[]:await choices(m,n).catch(()=>[]);
+   res.json({ok:true,blocked,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);

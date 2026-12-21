@@ -49,3 +49,18 @@ test('persist rule, create outside range without spending, block missing stock a
  assert.equal((await svc.records('WB')).length,0);
  }finally{await db.close()}
 });
+test('explicit CPM refusal disables retries and only an eligible campaign can be attached',async()=>{
+ const db=new PGlite();
+ try{
+ await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint);create table wb_ad_limits(market text,campaign_id bigint,manual_paused boolean)');
+ await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[p]}),Date.now()]);
+ const calls=[],svc=priceAds({db,api:async(m,path)=>{calls.push(path);throw Object.assign(Error('Invalid Params: creating CPM campaigns with unified bid is not available'),{status:400})},choices:async()=>[{id:42}],check:async()=> 'Нет остатка'});
+ let result;
+ const save=campaignId=>svc.handle({method:'PUT',params:{market:'WB2',nm:'42'},body:{enabled:true,min:300,max:350,campaignId}},{json:x=>result=x});
+ await save();assert.equal(result.enabled,false);assert.equal(result.blocked,true);
+ assert.match(result.note,/Автоповтор отключён/);
+ await svc.run('WB2');await assert.rejects(save(3),/недоступна/);
+ await save(42);assert.equal(Number(result.id),42);assert.equal(result.note,'Нет остатка');
+ assert.deepEqual(calls,['/adv/v2/seacat/save-ad']);
+ }finally{await db.close()}
+});

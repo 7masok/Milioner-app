@@ -250,7 +250,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
    this.load();
  }
  async load(body){
-   this.innerHTML='<div role="status" style="padding:12px;background:#eef5ff;border-radius:10px;color:#19477d">'+(body?(body.enabled?(this.previousId?'Сохраняем диапазон…':'Создаём кампанию в WB…'):'Отключаем рекламу…'):'Реклама · загрузка…')+'</div>';
+   this.innerHTML='<div role="status" style="padding:12px;background:#eef5ff;border-radius:10px;color:#19477d">'+(body?(body.enabled?(body.campaignId?'Привязываем кампанию…':this.previousId?'Сохраняем диапазон…':'Создаём кампанию в WB…'):'Отключаем рекламу…'):'Реклама · загрузка…')+'</div>';
    try{
      const res=await fetch(this.url,body?{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
      const r=await res.json();
@@ -265,6 +265,15 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
+     let picker;
+     if(!r.id&&r.available?.length){
+       picker=document.createElement('select');
+       picker.style.cssText='width:100%;margin:8px 0;padding:10px;border:1px solid #ddd;border-radius:10px;background:white';
+       picker.setAttribute('aria-label','Кампания WB для этого товара');
+       picker.add(new Option(r.blocked?'Выберите кампанию WB':'Создать новую кампанию',''));
+       for(const c of r.available)picker.add(new Option(c.name+' · № '+c.id,String(c.id)));
+       this.querySelector('.rule-fields').append(picker);
+     }
      const swap=document.createElement('button');
      swap.type='button';swap.className='btn';swap.textContent='Поменять местами';
      swap.style.cssText='display:none;margin:6px 0;color:#9b251f;border-color:#e5a09b';
@@ -278,9 +287,10 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      const result=()=>{
        const info=[r.note,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
        const id=r.id?'№ '+r.id:'';
+       if(r.blocked)return notice('Кампания не создана. '+r.note+' '+(picker?'Можно подключить готовую кампанию для этого товара.':'В последней сводке WB нет подходящей кампании на паузе или готовой к запуску.'),'error');
        if(!r.enabled&&!r.running)return notice(body?'✓ Реклама по цене отключена':id?('Кампания '+id+' · правило выключено'):'');
        if(!r.id)return notice('Создание кампании не подтверждено\n'+info,'wait');
-       const title=body?(body.enabled?(this.previousId?'✓ Диапазон сохранён':'✓ Кампания создана'):'Отключение'):'Кампания';
+       const title=body?(body.enabled?(body.campaignId?'✓ Кампания привязана':this.previousId?'✓ Диапазон сохранён':'✓ Кампания создана'):'Отключение'):'Кампания';
        const active=r.enabled&&r.running&&r.note==='Запущена';
        notice(title+' '+id+'\n'+(active?'Реклама запущена':r.running?'Пауза не подтверждена':'Реклама не запущена')+
          (active?(r.bid?' · CPM '+r.bid:''):info?' · '+info:''),active?'ok':'wait');
@@ -302,22 +312,29 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        return false;
      };
      const refresh=()=>{
-       clear();result();
+       clear();result();button.style.display="";
        this.querySelector('.rule-fields').hidden=!toggle.checked;
        button.hidden=!toggle.checked&&!r.enabled;
+       if(toggle.checked&&picker?.value){
+         button.textContent='Привязать и включить по цене';
+         notice('Ставка изменится на минимум WB. Если цена в диапазоне, реклама сможет запуститься с текущим бюджетом.','wait');
+         return;
+       }
+       if(r.blocked){button.hidden=true;button.style.display='none';return}
        button.textContent=toggle.checked?(r.id?'Сохранить диапазон':'Создать кампанию'):'Отключить и поставить на паузу';
      };
+     if(picker)picker.onchange=refresh;
      toggle.onchange=refresh;refresh();
      lo.oninput=hi.oninput=()=>{
        if(!lo.value||!hi.value){clear();notice('Укажите обе цены','wait');return}
-       if(validate())notice('Диапазон изменён. Для подтверждения нажмите «'+button.textContent+'».','wait');
+       if(validate()&&(!r.blocked||picker?.value))notice('Диапазон изменён. Для подтверждения нажмите «'+button.textContent+'».','wait');
      };
      swap.onclick=()=>{[lo.value,hi.value]=[hi.value,lo.value];lo.oninput()};
      button.onclick=()=>{
        if(toggle.checked&&!validate()){msg.scrollIntoView({block:'nearest'});return}
        button.disabled=true;
        this.previousId=r.id;
-       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value)});
+       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:{})});
      };
    }catch(e){
      this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
