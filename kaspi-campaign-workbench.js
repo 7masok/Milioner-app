@@ -1397,7 +1397,11 @@
     }));
     const members=profitCampaign?new Set(reportFor(iso(at-days*DAY),iso(at-DAY)).rows
       .filter(c=>c.key===profitCampaign).flatMap(c=>[...c.products.values()].filter(row=>row.productId).map(row=>String(row.productId)))):null;
-    const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys(),...(members||[])])]
+    const testCampaigns=autoSettingsReady?autoSelected:new Set(Object.entries(state.settings.kaspiAutomationCampaigns||{})
+      .filter(([key,on])=>on===true&&autoCampaignKey(key)).map(([key])=>key));
+    const selectedMembers=members||new Set(testCampaigns.size?reportFor(periods[4].from,to).rows
+      .filter(c=>testCampaigns.has(c.key)).flatMap(c=>[...c.products.values()].filter(row=>row.productId).map(row=>String(row.productId))):[]);
+    const ids=[...new Set([...weeks.slice(0,5).flatMap(week=>[...week.keys()]),...priceTests.keys(),...selectedMembers])]
       .filter(id=>!members||members.has(id));
     const itemName=id=>prod(id)?.name||weeks.find(w=>w.has(id))?.get(id)?.name||id;
     const latestWeekly=Object.values(state.settings.kaspiWeeklyReports||{}).filter(x=>x?.week>0&&x.from>=periods[4].from&&x.to<=to)
@@ -1412,9 +1416,17 @@
       ||itemName(a).localeCompare(itemName(b),'ru',{numeric:true})||a.localeCompare(b));
     const hasCurrentProfit=ids.some(id=>weeks[0].get(id)?.profit!=null);
     const useLastWeek=!hasCurrentProfit&&ids.some(id=>weeks[1].get(id)?.profit!=null);
-    const ranked=sortedByProfit([...ids],weeks[useLastWeek?1:0]);
-    const currentPlaces=new Map(ranked.map((id,i)=>[id,i+1]));
-    const placesByWeek=weeks.map(week=>new Map(sortedByProfit([...week.keys()].filter(id=>week.get(id)?.profit!=null),week)
+    const rankingWeek=weeks[useLastWeek?1:0];
+    const ranked=sortedByProfit([...ids],rankingWeek);
+    // With no profit result, number selected products as list positions, not measured ranks.
+    // Keep them immediately after measured losses and before other unranked products.
+    const displayedOrder=[
+      ...ranked.filter(id=>rankingWeek.get(id)?.profit!=null),
+      ...ranked.filter(id=>rankingWeek.get(id)?.profit==null&&selectedMembers.has(id)),
+      ...ranked.filter(id=>rankingWeek.get(id)?.profit==null&&!selectedMembers.has(id)),
+    ];
+    const currentPlaces=new Map(displayedOrder.map((id,i)=>[id,i+1]));
+    const placesByWeek=weeks.map(week=>new Map(sortedByProfit([...week.keys()].filter(id=>(!members||members.has(id))&&week.get(id)?.profit!=null),week)
       .map((id,i)=>[id,i+1])));
     const rankMarkup=(place,prior,weekly=false,estimated=false,previousWeek=false)=>{
       const move=place!=null&&prior!=null?prior-place:null;
@@ -1427,7 +1439,7 @@
         +'<b>'+(weekly?'№':'')+place+'</b>'+(move?'<'+tag+' class="kaw-change '+(move>0?'up':'down')+'">'+(move>0?'↑':'↓')+Math.abs(move)+'</'+tag+'>':
           weekly&&move===0?'<span class="kaw-change flat">0</span>':'')+'</span>';
     };
-    const rows=ranked.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle));
+    const rows=displayedOrder.filter(id=>!needle||itemName(id).toLocaleLowerCase('ru').includes(needle));
     const dated=(changes,field,fallback)=>{
       if(!changes?.length)return esc(fallback);
       return changes.map(x=>'<span class="kaw-profit-event">'+esc((number(x.before)!=null?cash(x.before)+' → ':'')+cash(x[field])+' · '+weekDate.format(x.at))+'</span>').join('');
@@ -1470,8 +1482,12 @@
     }
     const table=rows.map(id=>{
       const current=weeks[0].get(id),base=weeks[6].get(id);
-      const rank=useLastWeek?rankMarkup(placesByWeek[1].get(id),placesByWeek[2].get(id),false,false,true)
-        :rankMarkup(hasCurrentProfit?currentPlaces.get(id):null,current?.profit!=null?placesByWeek[6].get(id):null);
+      const unmeasured=rankingWeek.get(id)?.profit==null;
+      const rank=unmeasured&&selectedMembers.has(id)
+        ?'<span class="kaw-profit-rank" aria-label="'+esc('Место '+currentPlaces.get(id)+'. Нет данных по прибыли')+'"><b>'
+          +currentPlaces.get(id)+'</b><small>н/д</small></span>'
+        :useLastWeek?rankMarkup(placesByWeek[1].get(id),placesByWeek[2].get(id),false,false,true)
+          :rankMarkup(hasCurrentProfit?currentPlaces.get(id):null,current?.profit!=null?placesByWeek[6].get(id):null);
       const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
       const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
       const testBadge=priceTest?'<small class="kaw-test-badge kaw-test-meter"'+meter+'>Тест · '+esc(priceTest.label)+'</small>':'';
