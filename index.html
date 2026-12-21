@@ -171,7 +171,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 @media (max-width:360px){#adsWbPanel .ad-card-head{gap:2px;padding-inline:3px}.wb-ad-line>.wb-ad-shortcut{min-width:29px;padding-inline:2px}}
 
 .movement-balance{font-size:10px;line-height:1.3;margin-top:4px;white-space:normal;min-width:66px}.movement-stockout{color:#a40000;font-weight:700}
-.warehouse-scope-switch{display:flex;gap:4px;padding:4px;background:#edf0f2;border-radius:14px;margin:0 0 10px}.warehouse-scope-switch[hidden]{display:none}.warehouse-scope-switch button{flex:1;border:0;border-radius:10px;padding:10px 8px;font:inherit;font-size:13px;color:var(--muted);background:transparent;cursor:pointer}.warehouse-scope-switch button.active{background:#fff;color:#17181a;font-weight:750;box-shadow:0 1px 4px #0001}.warehouse-scope-switch button[data-scope="inferno"].active{color:#a33516;background:#fff3ec}
+.warehouse-scope-switch{display:flex;gap:4px;padding:2px;background:#edf0f2;border-radius:10px;margin:4px 0}.warehouse-scope-switch[hidden]{display:none}.warehouse-scope-switch button{flex:1;border:0;border-radius:8px;padding:5px 6px;min-height:30px;font:inherit;font-size:12px;color:var(--muted);background:transparent;cursor:pointer}.warehouse-scope-switch button.active{background:#fff;color:#17181a;font-weight:750;box-shadow:0 1px 4px #0001}.warehouse-scope-switch button[data-scope="inferno"].active{color:#a33516;background:#fff3ec}
 .store-multi-tabs{display:flex!important;flex-wrap:wrap}.store-multi-tabs>button{flex:1;min-width:56px}.store-multi-tabs>button.active{background:#f1e8ff;color:#6b21a8;font-weight:700}
 
 #products .product-search-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
@@ -195,6 +195,10 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 <div class="app">
 <header>
   <div class="headrow"><div class="title"><img class="warehouse-logo" src="/app-icon.svg?v=20261030-dollar-logo" width="34" height="44" alt="" aria-hidden="true"><span>Склад</span></div><div class="head-actions"><button id="stockAlertBell" type="button" class="btn stock-alert-button" aria-label="Предупреждения по остаткам" title="Предупреждения по остаткам" onclick="window.openStockAlerts?.()"><svg class="stock-alert-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="stockAlertCount" class="stock-alert-count" hidden>0</span></button><button id="syncNowButton" class="btn" onclick="syncNow()" aria-label="Обновить"><span class="sync-now-icon" aria-hidden="true">↻</span></button></div></div>
+  <div id="warehouseScopeSwitch" class="warehouse-scope-switch" role="group" aria-label="Склад" hidden>
+    <button type="button" data-scope="main" onclick="switchWarehouseScope('main')">Основной склад</button>
+    <button type="button" data-scope="inferno" onclick="switchWarehouseScope('inferno')">Склад Инферно</button>
+  </div>
   <div class="sync sync-compact" data-compact-built="1"><div class="compact-market-stack">
     <button class="compact-market-row" id="kaspiStatusRow" type="button"><span id="dotKaspi" class="dot warn"></span><b>Kaspi</b><span id="lastSync" class="compact-market-time">—</span></button>
     <button class="compact-market-row" id="wb1StatusRow" type="button"><span id="dotWB1" class="dot off"></span><b>WB1</b><span id="wb1Sync" class="compact-market-time">—</span></button>
@@ -444,7 +448,7 @@ function readCategoryPicker(selectId,inputId){const select=document.getElementBy
 function rememberCategory(value){const x=String(value||'').trim();if(!x)return;state.settings.categories=Array.isArray(state.settings.categories)?state.settings.categories:[];if(!state.settings.categories.some(v=>String(v||'').trim().toLocaleLowerCase('ru-RU')===x.toLocaleLowerCase('ru-RU')))state.settings.categories.push(x);state.settings.categories.sort((a,b)=>String(a).localeCompare(String(b),'ru-RU'))}
 function isBundleProduct(p){return String(p?.kind||'simple')==='bundle'&&Array.isArray(p?.components)&&p.components.length>0}
 function bundleComponents(p){return isBundleProduct(p)?p.components.map(x=>({productId:String(x?.productId||''),qty:Math.max(1,Number(x?.qty)||1)})).filter(x=>x.productId):[]}
-function stockProducts(){return (state.products||[]).filter(p=>!isBundleProduct(p))}
+function stockProducts(){return (state.products||[]).filter(p=>!isBundleProduct(p)&&(!window.warehouseScope?.mainWorkspace||purchaseCatalogScope(p.id)==='main'))}
 function directReserved(p){return p?(state.reservations||[]).filter(r=>r.productId===p.id&&r.active).reduce((a,r)=>a+(Number(r.qty)||0),0):0}
 function reserved(p){if(!p)return 0;if(isBundleProduct(p))return directReserved(p);let total=directReserved(p);for(const bundle of(state.products||[])){if(!isBundleProduct(bundle))continue;const component=bundleComponents(bundle).find(x=>x.productId===p.id);if(!component)continue;total+=directReserved(bundle)*component.qty}return total}
 function bundleAvailableStock(p){const parts=bundleComponents(p);if(!parts.length)return 0;let max=Infinity;for(const part of parts){const component=prod(part.productId);if(!component||isBundleProduct(component))return 0;const free=Math.max(0,(Number(component.stock)||0)-reserved(component));max=Math.min(max,Math.floor(free/part.qty))}return Number.isFinite(max)?Math.max(0,max):0}
@@ -2308,7 +2312,7 @@ function updateArrivalCalculator(){const totalInput=document.getElementById('arr
 function createArrival(){if(document.getElementById('arrivalBuyTotal')?.dataset?.pendingTotal==='1')return alert('Распределите общую сумму по количеству или отмените её.');const rows=arrivalDraftRows(),delivery=Math.max(0,Number(document.getElementById('ad')?.value)||0),b=document.getElementById('ab')?.value||'',receivedAt=localDateStart(document.getElementById('ar')?.value),valid=rows.filter(x=>x.productId&&x.qty>0);if(!valid.length)return alert('Добавьте хотя бы один товар и количество');if(valid.some(x=>!prod(x.productId)))return alert('Проверьте выбранные товары');const ids=valid.map(x=>x.productId);if(new Set(ids).size!==ids.length)return alert('Один и тот же товар добавлен несколько раз. Объедините количество в одну строку.');const totalQty=valid.reduce((a,x)=>a+x.qty,0),totalBuy=valid.reduce((a,x)=>a+x.buy,0),base=totalBuy>0?totalBuy:totalQty,shipmentId='ship-'+id(),now=Date.now();for(const x of valid){const p=prod(x.productId),weight=totalBuy>0?x.buy:x.qty,deliveryShare=base>0?delivery*(weight/base):0,unitCost=x.buy/x.qty,landedUnitCost=(x.buy+deliveryShare)/x.qty;p.stock=(Number(p.stock)||0)+x.qty;state.purchases.unshift({id:id(),shipmentId,status:'received',receiptRecordedAt:now,shipmentPurchaseTotal:totalBuy,shipmentDeliveryTotal:delivery,productId:p.id,qty:x.qty,remainingQty:x.qty,unitCost,delivery:deliveryShare,landedUnitCost,batch:b,orderedAt:receivedAt,receivedAt,date:now});refreshProductAverageCost(p);log('приход',p.id,x.qty,`поставка ${b||shipmentId} · закуп ${fmt(x.buy)} · доставка ${fmt(deliveryShare)} · себестоимость ${fmt(landedUnitCost)}/шт.`)}save();closeModal();render()}
 
 function purchaseCatalogScope(productId){return window.WB3_ONLY||String(productId||'').startsWith('inferno:')?'inferno':'main'}
-function purchaseScopeAvailable(scope){return scope===(window.WB3_ONLY?'inferno':'main')||scope==='inferno'&&Boolean(window.unifiedWarehouseEnabled)&&window.infernoAvailable!==false}
+function purchaseScopeAvailable(scope){return scope===(window.WB3_ONLY?'inferno':'main')||scope==='inferno'&&!window.warehouseScope?.mainWorkspace&&Boolean(window.unifiedWarehouseEnabled)&&window.infernoAvailable!==false}
 function selectedPurchaseScope(){return document.getElementById('purchaseDestination')?.value||''}
 function purchaseScopeProduct(p,scope=selectedPurchaseScope()){return Boolean(p&&!isBundleProduct(p)&&window.isVariantGroupProduct?.(p)!==true&&p.kind!=='variant-group'&&purchaseScopeAvailable(scope)&&scope===purchaseCatalogScope(p.id))}
 function purchaseSearchHay(p){return normalizeName([p.name,p.kaspi,p.wb,p.wb2,p.wb3,p.ozon].filter(Boolean).join(' '))}
@@ -2323,7 +2327,7 @@ function openPurchaseDestinationPicker(){
  const scopes=new Set(suggested.map(x=>purchaseCatalogScope(x.productId)));
  if(scopes.size>1)return alert('Выбраны товары двух складов. Создайте отдельную закупку для каждого склада.');
  pendingPurchaseDestinationDraft={suggested,hint,requiredScope:scopes.values().next().value||''};
- const choices=[['main','Основной склад'],['inferno','Инферно']].filter(([scope])=>window.unifiedWarehouseEnabled||scope===purchaseCatalogScope(''));
+ const choices=[['main','Основной склад'],['inferno','Инферно']].filter(([scope])=>scope===purchaseCatalogScope('')||(window.unifiedWarehouseEnabled&&!window.warehouseScope?.mainWorkspace));
  const buttons=choices.map(([scope,label])=>{
   const available=purchaseScopeAvailable(scope),allowed=!pendingPurchaseDestinationDraft.requiredScope||scope===pendingPurchaseDestinationDraft.requiredScope;
   return `<button type="button" class="btn full" onclick="choosePurchaseDestination('${scope}')" ${available&&allowed?'':'disabled'}>${label}${!available?' · недоступен':''}</button>`;
@@ -3156,7 +3160,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./connection-status-v1.js?v=20261102"></script>
 <script src="./cloud-sync-v3.js?v=20261111-shipment-number"></script>
 <script src="./packaging-model.js?v=20261019-receipt-delivery"></script>
-<script src="./packaging-v1.js?v=20261019-receipt-delivery"></script>
+<script src="./packaging-v1.js?v=20261221-warehouses"></script>
 <script src="./wb-variants-v1.js?v=20261210-hide-legacy-size"></script>
 <script src="./product-size-mode-model-v1.js?v=20261026-size-mode-stock-guard"></script>
 <script src="./product-size-mode-v1.js?v=20261105-size-inventory"></script>
@@ -3188,8 +3192,8 @@ function enhanceArrivalProductSearch(){}
 <script src="./prices-v1.js?v=20261208-repeat-promo-stop"></script>
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
-<script src="./warehouse-scope-v1.js?v=20261102"></script>
-<script src="./store-selection-v1.js?v=20261218-prepared-overview"></script>
+<script src="./warehouse-scope-v1.js?v=20261221-warehouses"></script>
+<script src="./store-selection-v1.js?v=20261221-warehouses"></script>
 <script src="./amantrans-v1.js?v=20261216-shared-delivery"></script>
 <script>initOwnerAuth();</script>
 </body>

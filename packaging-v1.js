@@ -5,7 +5,7 @@ const arg=v=>"'"+encodeURIComponent(String(v)).replace(/'/g,'%27')+"'";
 const decode=v=>decodeURIComponent(String(v||''));
 const exactMoney=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₸';
 let itemForm=null,recipeForm=null,groupForm=null,photoToken=0;
-function packagingWarehouseChoice(p){return window.unifiedWarehouseEnabled&&!p?'<div class="field"><label>Магазин</label><select id="packWarehouse"><option value="main">Основной склад</option><option value="WB3" '+(selectedStoreIds('products').length===1&&selectedStoreIds('products')[0]==='WB3'?'selected':'')+'>WB3 · Инферно</option></select></div>':'';}
+function packagingWarehouseChoice(p){return window.unifiedWarehouseEnabled&&!window.warehouseScope?.mainWorkspace&&!p?'<div class="field"><label>Магазин</label><select id="packWarehouse"><option value="main">Основной склад</option><option value="WB3" '+(selectedStoreIds('products').length===1&&selectedStoreIds('products')[0]==='WB3'?'selected':'')+'>WB3 · Инферно</option></select></div>':'';}
 function db(){return state.settings?.packagingV1||{items:[],movements:[]}}
 function item(id){return M.catalog(state).find(p=>p.id===id)}
 function sig(value){return JSON.stringify(value??null)}

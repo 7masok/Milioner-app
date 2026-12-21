@@ -4,7 +4,7 @@
   const embedded = Boolean(config.inferno && location.pathname.startsWith('/inferno/'));
   const rawLocal = window.localStorage, rawSession = window.sessionStorage;
   const prefix = 'inferno:', sessionKey = 'sklad_mvp_v2_owner_session';
-  const views = new Set(['home', 'products', 'prices', 'movement', 'purchases', 'reports', 'ads', 'settings']);
+  const views = new Set(['home', 'products', 'prices', 'movement', 'purchases', 'reports', 'ads', 'analytics', 'fbo', 'settings']);
   const requestedView = new URLSearchParams(location.search).get('view');
   // Every key (including report/price caches and edit queues) is scoped, not
   // only the warehouse snapshot. The existing main namespace is untouched.
@@ -39,7 +39,7 @@
   }
   window.WB3_ONLY = Boolean(config.inferno);
   window.warehouseScope = {
-    ...config, embedded, requestedView: views.has(requestedView) ? requestedView : '',
+    ...config, embedded, mainWorkspace: Boolean(config.enabled && !config.inferno), requestedView: views.has(requestedView) ? requestedView : '',
     async session() {
       if (!embedded) return null;
       const token = rawLocal.getItem(sessionKey) || rawSession.getItem(sessionKey);

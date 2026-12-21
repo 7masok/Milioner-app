@@ -69,9 +69,9 @@ test('delegated sessions retain the parent expiry and are signed only by the Inf
   assert.throws(()=>infernoSession(now+'.expired.signature','inferno-secret',now));
   assert.throws(()=>infernoSession(parent,'',now));
 });
-test('main warehouse uses flat store buttons and keeps the legacy Inferno address compatible', () => {
+test('both pages show the same warehouse switch and retain independent market controls', () => {
   const main=withWarehouseScopePage(html,{enabled:true}), child=withWarehouseScopePage(html,{inferno:true,enabled:true});
-  assert.doesNotMatch(main,/id="warehouseScopeSwitch"/);assert.match(main,/id="orderStoreSelection"/);for(const market of ['Kaspi','WB','WB2','WB3','Ozon'])assert.ok(main.includes('data-store-select="'+market+'"'));assert.match(main,/store-selection-v1\.js/);
+  for(const page of [main,child]){assert.match(page,/id="warehouseScopeSwitch"/);assert.match(page,/>Основной склад</);assert.match(page,/>Склад Инферно</);}assert.match(main,/id="orderStoreSelection"/);for(const market of ['Kaspi','WB','WB2','WB3','Ozon'])assert.ok(main.includes('data-store-select="'+market+'"'));assert.match(main,/store-selection-v1\.js/);
   assert.doesNotMatch(main,/<script src="\.\/wb3-profile/);
   assert.ok(child.indexOf('warehouse-scope-bootstrap.js')<child.indexOf("const KEY="));
   assert.ok(child.indexOf('wb3-orders-v1.js')<child.indexOf('<script>initOwnerAuth();'));
@@ -111,4 +111,17 @@ test('critical scope bootstrap is inline after the boot observer, with no blocki
  assert.ok(page.includes(bootstrap));
  assert.match(page,/Загрузка продолжается/);
  assert.doesNotMatch(page,/Загрузка страницы не завершилась за 15 секунд/);
+});
+
+test('header identifies the physical warehouse and returns to main on the same site', async () => {
+  const f=browser(),buttons=['main','inferno'].map(scope=>({
+    dataset:{scope},classList:{toggle(){}},setAttribute(key,value){this[key]=value;}
+  }));
+  const bar={hidden:true,querySelectorAll:()=>buttons};
+  f.ctx.document={getElementById:id=>id==='warehouseScopeSwitch'?bar:null,querySelector:()=>({dataset:{view:'products'}})};
+  vm.runInContext(ui,f.ctx);
+  assert.equal(bar.hidden,false);
+  assert.deepEqual(buttons.map(b=>b['aria-pressed']),['false','true']);
+  await f.ctx.switchWarehouseScope('main');
+  assert.deepEqual(f.navigations,['/?view=products']);
 });

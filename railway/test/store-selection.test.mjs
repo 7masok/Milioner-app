@@ -4,11 +4,11 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../../store-selection-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
-function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
+function fixture(saved=new Map(),{photoCards,wb3Only=false,mainWorkspace=false}={}){
  const elements=new Map(),requests=[],calls={renders:0};
  const element={innerHTML:'',classList:{add(){},toggle(){}},setAttribute(){}};elements.set('orderStoreSelection',{...element});
  const ctx={URL,URLSearchParams,Response,AbortController,Date,Number,String,Math,Map,Set,JSON,
-  WAREHOUSE_SCOPE_CONFIG:{enabled:true},warehouseScope:{enabled:true},WB3_ONLY:wb3Only,AbortSignal,appRuntimeStarted:true,
+  WAREHOUSE_SCOPE_CONFIG:{enabled:true},warehouseScope:{enabled:true,mainWorkspace},WB3_ONLY:wb3Only,AbortSignal,appRuntimeStarted:true,
   location:{href:'https://warehouse.test/',origin:'https://warehouse.test',pathname:'/',search:'',assign(){throw Error('must not navigate');}},
   localStorage:{getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v)},sessionStorage:{getItem:()=>null},APP_FRESH_LOGIN_KEY:'fresh',
   document:{getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[]},
@@ -155,4 +155,22 @@ test('unlinked-only mode includes owned cards with an obsolete SKU independently
  assert.equal(ctx.productMatchesSelectedStores({id:'owned',warehouseAdded:true,wbRelinkRequired:{oldSku:'old'}},'products'),true);
  assert.equal(ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,wb:'new'},'products'),false);
  ctx.toggleStoreSelection('products','Ozon');assert.equal(ctx.productUnlinkedOnly,false);
+});
+
+test('main workspace never lists Inferno stock, even with a saved WB3 filter or unlinked mode',()=>{
+ const f=fixture(new Map([['sklad_stores_v2_products','["WB3"]']]),{mainWorkspace:true}),{ctx}=f;
+ const own={id:'main-free',warehouseAdded:true}, foreign={id:'inferno:free',warehouseAdded:true};
+ assert.equal(ctx.productMatchesSelectedStores(own,'products'),true);
+ assert.equal(ctx.productMatchesSelectedStores(foreign,'products'),false);
+ ctx.productUnlinkedOnly=true;
+ assert.equal(ctx.productMatchesSelectedStores(own,'products'),true);
+ assert.equal(ctx.productMatchesSelectedStores(foreign,'products'),false);
+ for(const section of ['products','movement','purchases']){
+  ctx.toggleStoreSelection(section,'WB3');
+  assert.equal(ctx.selectedStoreIds(section).includes('WB3'),false);
+  assert.equal(ctx.productMatchesSelectedStores(foreign,section),false);
+ }
+ assert.doesNotMatch(ctx.productForm(),/productWarehouse/);
+ assert.match(f.elements.get('orderStoreSelection').innerHTML,/>WB3</);
+ assert.equal(ctx.state.products.some(p=>p.id==='inferno:child'),true);
 });
