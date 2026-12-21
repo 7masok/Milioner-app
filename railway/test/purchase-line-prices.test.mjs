@@ -166,3 +166,22 @@ test('the edit picker searches without changing a line, then replaces its model 
  assert.equal(f.saves,1);
  assert.deepEqual(f.state.purchases.map(x=>[x.productId,x.qty,x.buyTotal]).sort(),[['b',5,100],['c',10,909.74]]);
 });
+
+test('edit purchase: keep checks across searches, skip duplicates and append separate rows',()=>{
+ const products=['A','B','C'].map(id=>({id,name:id})),added=[];
+ const results={before(b){nodes['.multi-buy']=b},replaceChildren(f){this.list=f?.children||[]}};
+ const nodes={'.edit-purchase-results':results,'.edit-purchase-product':{value:''}};
+ const row={closest:()=>({querySelectorAll:()=>[{value:'A'}]}),querySelector:k=>nodes[k]};
+ const input={value:'',closest:()=>row};
+ const el=()=>({style:{},children:[],append(...xs){this.children.push(...xs)},firstElementChild:{},lastElementChild:{},remove(){}});
+ const ctx=vm.createContext({document:{createElement:el,createDocumentFragment:el},stockProducts:()=>products,stockProductPickerName:p=>p.name,purchaseSearchHay:p=>p.name,normalizeName:String,chooseEditPurchaseProduct:(r,p)=>added.unshift(p.id),addEditPurchaseItem:id=>added.push(id)});
+ for(const name of ['filterEditPurchaseProducts','editPurchaseChecks'])vm.runInContext(fn(name),ctx);
+ const filter=q=>{input.value=q;ctx.filterEditPurchaseProducts(input);return results.list[0].children[0]};
+ assert.equal(filter('A').disabled,true);
+ for(const id of ['B','C']){const box=filter(id);box.checked=true;box.onchange()}
+ assert.equal(filter('B').checked,true);
+ assert.deepEqual(added,[]);
+ assert.equal(nodes['.multi-buy'].lastElementChild.textContent,'Добавить (2)');
+ nodes['.multi-buy'].lastElementChild.onclick();
+ assert.deepEqual(added,['B','C']);
+});

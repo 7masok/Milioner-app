@@ -2972,18 +2972,58 @@ function saveCorrectReceivedPurchaseShipment(encodedKey){if(typeof requireWareho
   for(const x of allRows){const qty=Math.max(0,Number(x.qty)||0),buy=Math.max(0,Number(x.buyTotal)||((Number(x.unitCost)||0)*qty)),weight=totalBuy>0?buy:qty,deliveryShare=base>0?totalDelivery*(weight/base):0;x.delivery=deliveryShare;x.landedUnitCost=qty?(buy+deliveryShare)/qty:(Number(x.unitCost)||0);x.orderedAt=orderedAt;x.date=orderedAt;x.batch=batch;x.shipmentPurchaseTotal=totalBuy;x.shipmentDeliveryTotal=totalDelivery;if(purchaseStatus(x)==='received'){const pr=prod(x.productId);if(pr)refreshProductAverageCost(pr)}}
   save();closeModal();render();alert(`Поставка исправлена. Доставка: ${fmt(totalDelivery)}.${changes.length?' Изменения: '+changes.join('; '):''}`)
 }
-function addEditPurchaseItem(selected='',qty='',buy=''){const box=document.getElementById('editPurchaseItems');if(!box)return;const wrap=document.createElement('div');wrap.className='item edit-purchase-item';wrap.style.marginBottom='9px';wrap.dataset.priceMode=buy===''?'unit':'total';const safeBuy=buy===''?'':Math.max(0,Number(buy)||0);const safeQty=Math.max(0,Number(qty)||0)||'';wrap.innerHTML=`<div class="field"><label>Товар</label><input class="edit-purchase-product" type="hidden" value="${esc(String(selected))}"><details class="edit-purchase-picker"><summary onclick="toggleEditPurchasePicker(event,this)" class="btn full" style="display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left"><span class="edit-purchase-current">${esc(productNameById(selected,'Выбрать товар'))}</span><span aria-hidden="true">⌄</span></summary><input class="edit-purchase-q" type="search" autocomplete="off" placeholder="Название или артикул" aria-label="Поиск товара" oninput="filterEditPurchaseProducts(this)" style="margin:6px 0"><div class="edit-purchase-results" style="max-height: min(36vh, 272px);overflow:auto;overscroll-behavior:contain"></div></details></div><div class="two"><div class="field"><label>Количество</label><input class="edit-purchase-qty" type="number" min="1" value="${safeQty}" oninput="updateEditPurchaseCalculator()"></div><div class="field"><label>Цена товара</label><select class="purchase-price-mode" style="width:100%;font-size:14px;padding:10px 6px;margin-bottom:7px" onchange="changePurchasePriceMode(this)"><option value="unit" ${buy===''?'selected':''}>Цена за штуку ₸</option><option value="total" ${buy!==''?'selected':''}>Сумма за товар ₸</option></select><input class="purchase-price" type="number" inputmode="decimal" min="0" step="0.01" value="${safeBuy}" placeholder="Цена продавца" oninput="updateEditPurchaseCalculator()" aria-label="Цена товара"><div class="edit-purchase-row-total purchase-row-total" style="margin-top:6px">0 ₸</div><small class="edit-purchase-unit-hint purchase-row-cost muted"></small><div class="purchase-average-estimate muted" aria-live="polite" style="margin-top:8px;font-weight:600;white-space:pre-line"></div></div></div><button type="button" class="btn danger full" onclick="removeEditPurchaseItem(this)">Убрать товар</button>`;box.appendChild(wrap);updateEditPurchaseCalculator()}
+function addEditPurchaseItem(selected='',qty='',buy='',batch=false){const box=document.getElementById('editPurchaseItems');if(!box)return;const wrap=document.createElement('div');wrap.className='item edit-purchase-item';wrap.style.marginBottom='9px';wrap.dataset.priceMode=buy===''?'unit':'total';const safeBuy=buy===''?'':Math.max(0,Number(buy)||0);const safeQty=Math.max(0,Number(qty)||0)||'';wrap.innerHTML=`<div class="field"><label>Товар</label><input class="edit-purchase-product" type="hidden" value="${esc(String(selected))}"><details class="edit-purchase-picker"><summary onclick="toggleEditPurchasePicker(event,this)" class="btn full" style="display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left"><span class="edit-purchase-current">${esc(productNameById(selected,'Выбрать товар'))}</span><span aria-hidden="true">⌄</span></summary><input class="edit-purchase-q" type="search" autocomplete="off" placeholder="Название или артикул" aria-label="Поиск товара" oninput="filterEditPurchaseProducts(this)" style="margin:6px 0"><div class="edit-purchase-results" style="max-height: min(36vh, 272px);overflow:auto;overscroll-behavior:contain"></div></details></div><div class="two"><div class="field"><label>Количество</label><input class="edit-purchase-qty" type="number" min="1" value="${safeQty}" oninput="updateEditPurchaseCalculator()"></div><div class="field"><label>Цена товара</label><select class="purchase-price-mode" style="width:100%;font-size:14px;padding:10px 6px;margin-bottom:7px" onchange="changePurchasePriceMode(this)"><option value="unit" ${buy===''?'selected':''}>Цена за штуку ₸</option><option value="total" ${buy!==''?'selected':''}>Сумма за товар ₸</option></select><input class="purchase-price" type="number" inputmode="decimal" min="0" step="0.01" value="${safeBuy}" placeholder="Цена продавца" oninput="updateEditPurchaseCalculator()" aria-label="Цена товара"><div class="edit-purchase-row-total purchase-row-total" style="margin-top:6px">0 ₸</div><small class="edit-purchase-unit-hint purchase-row-cost muted"></small><div class="purchase-average-estimate muted" aria-live="polite" style="margin-top:8px;font-weight:600;white-space:pre-line"></div></div></div><button type="button" class="btn danger full" onclick="removeEditPurchaseItem(this)">Убрать товар</button>`;box.appendChild(wrap);if(!batch)updateEditPurchaseCalculator()}
 function removeEditPurchaseItem(btn){const box=btn.closest('#editPurchaseItems'),rows=box?.querySelectorAll('.edit-purchase-item');if(!rows?.length)return;if(rows.length<=1){const key=box.dataset.shipmentKey;if(key)return deletePurchaseShipment(encodeURIComponent(key));return}btn.closest('.edit-purchase-item')?.remove();updateEditPurchaseCalculator()}
 function toggleEditPurchasePicker(event,summary){
  event.preventDefault();const picker=summary.parentElement;picker.open=!picker.open;
  const input=picker.querySelector('.edit-purchase-q');
  if(picker.open){filterEditPurchaseProducts(input);input.focus({preventScroll:true});}
- else{input.value='';picker.querySelector('.edit-purchase-results').replaceChildren();}
+ else{delete input.picks;picker.querySelector('.multi-buy')?.remove();input.value='';picker.querySelector('.edit-purchase-results').replaceChildren();}
+}
+function editPurchaseChecks(row,input,results,products){
+ const picks=input.picks??=new Set();
+ const box=row.closest('#editPurchaseItems');
+ const used=()=>new Set(Array.from(box.querySelectorAll('.edit-purchase-product'),el=>el.value).filter(Boolean));
+ const busy=used();
+ let bar=row.querySelector('.multi-buy');
+ if(!bar){
+   bar=document.createElement('div');bar.className='multi-buy';bar.style.cssText='display:flex;gap:8px;margin:6px 0;align-items:center';
+   bar.innerHTML='<button type="button" class="btn">Снять выбор</button><button type="button" class="btn dark" style="flex:1"></button>';
+   results.before(bar);
+   bar.firstElementChild.onclick=()=>{picks.clear();filterEditPurchaseProducts(input)};
+   bar.lastElementChild.onclick=()=>{
+     const taken=used(),catalog=new Map(stockProducts().map(p=>[String(p.id),p]));
+     const items=Array.from(picks,id=>!taken.has(id)&&catalog.get(id)).filter(Boolean);
+     if(!items.length){picks.clear();filterEditPurchaseProducts(input);return}
+     bar.lastElementChild.disabled=true;
+     delete input.picks;bar.remove();results.replaceChildren();
+     for(const p of items.slice(1))addEditPurchaseItem(p.id,'','',true);
+     chooseEditPurchaseProduct(row,items[0]);
+   };
+ }
+ const count=()=>{
+   bar.lastElementChild.textContent='Добавить ('+picks.size+')';
+   bar.firstElementChild.disabled=bar.lastElementChild.disabled=!picks.size;
+ };
+ const fragment=document.createDocumentFragment();
+ for(const p of products){
+   const id=String(p.id),label=document.createElement('label'),check=document.createElement('input');
+   label.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 8px;margin:0 0 5px;border:1px solid #ddd;border-radius:12px;min-height:44px;box-sizing:border-box;color:inherit;font-size:16px;overflow-wrap:anywhere;cursor:pointer';
+   check.type='checkbox';check.style.cssText='width:20px;height:20px;flex:none;margin:0;accent-color:#08775b';
+   check.disabled=busy.has(id);check.checked=picks.has(id);
+   if(check.disabled)label.style.opacity='.55';
+   const paint=()=>label.style.background=check.checked?'#e6f6ef':'';
+   check.onchange=()=>{if(check.checked)picks.add(id);else picks.delete(id);paint();count()};
+   paint();label.append(check,stockProductPickerName(p)+(check.disabled?' · уже добавлен':''));fragment.append(label);
+ }
+ if(!products.length)fragment.append('Ничего не найдено');
+ results.replaceChildren(fragment);results.scrollTop=0;count();
 }
 function filterEditPurchaseProducts(input){
  const row=input.closest('.edit-purchase-item'),results=row?.querySelector('.edit-purchase-results');if(!results)return;
  const words=normalizeName(input.value).replace(/ё/g,'е').split(' ').filter(Boolean),selected=row.querySelector('.edit-purchase-product').value;
  const products=stockProducts().filter(p=>(!words.length||words.every(word=>purchaseSearchHay(p).replace(/ё/g,'е').includes(word))));
+ if(!selected)return editPurchaseChecks(row,input,results,products);
  const fragment=document.createDocumentFragment();
  for(const p of products){
   const button=document.createElement('button');button.type='button';button.className='btn full';
