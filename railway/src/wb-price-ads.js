@@ -32,7 +32,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
  }
  const records=m=>query('SELECT * FROM wb_price_ads WHERE market=$1',[m]);
  const managed=async(m,id)=>(await query('SELECT 1 FROM wb_price_ads WHERE market=$1 AND cid=$2',[m,id])).length>0;
- const read=async(m,n)=>(await query('SELECT * FROM wb_price_ads WHERE market=$1 AND nm=$2',[m,n]))[0];
+ const read=async(m,n)=>(await query('SELECT *,xmin::text AS version FROM wb_price_ads WHERE market=$1 AND nm=$2',[m,n]))[0];
  async function prices(m){
    const [row]=await query('SELECT payload,fetched_at FROM wb_price_snapshots WHERE market=$1',[m]);
    return {at:row?.fetched_at,items:new Map((row?.payload?.rows||[]).map(p=>[Number(p.remoteId),p]))};
@@ -119,6 +119,14 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
           ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,note='',retry=0
           WHERE wb_price_ads.cid IS NULL AND NOT wb_price_ads.creating RETURNING cid`,[m,n,lo,hi,id]);
          if(!bound.length)throw Object.assign(Error('Кампания уже привязана'),{status:409});
+       }else if(req.body.retryVersion!=null){
+         if(!refused(current?.note)||current.version!==req.body.retryVersion||
+            current.cid||current.creating||current.enabled||(await choices(m,n)).length)
+           throw Object.assign(Error('Обновите статус и проверьте доступные кампании WB'),{status:409});
+         const changed=await query(`UPDATE wb_price_ads SET enabled=true,lo=$3,hi=$4,note='',retry=0
+           WHERE market=$1 AND nm=$2 AND xmin::text=$5 AND cid IS NULL AND NOT creating AND NOT enabled RETURNING nm`,
+           [m,n,lo,hi,current.version]);
+         if(!changed.length)throw Object.assign(Error('Статус изменился. Обновите карточку'),{status:409});
        }else{
        if(!current?.cid&&refused(current?.note))throw Object.assign(Error(rejection),{status:409});
        await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled) VALUES($1,$2,$3,$4,true)
@@ -132,7 +140,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    const r=await read(m,n);
    const blocked=!r?.cid&&refused(r?.note);
    const available=r?.cid||r?.creating?[]:await choices(m,n).catch(()=>[]);
-   res.json({ok:true,blocked,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
+   res.json({ok:true,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);
