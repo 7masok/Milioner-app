@@ -62,3 +62,30 @@ test('Без группы in group dropdown filters singleton cards, persists an
  api.fixture.search('');api.priceSetGroup('123');assert.deepEqual(Array.from(api.fixture.visible(),x=>x.row.remoteId),['1']);
  api.priceSetGroup('__ungrouped__');api.priceSetGroup('');assert.equal(api.fixture.visible().length,3);assert.equal(api.fixture.state().groupFilter,'all');
 });
+
+test('Группа в ценах отличает одиночную карточку от отсутствия данных',()=>{
+ const source=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
+ const ctx={window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>null,querySelectorAll:()=>[]},KEY:'fixture'};
+ vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.badge=priceGroupBadge;priceUi.groupFilter="ungrouped";window.matches=priceMatchesGroup;})();'),ctx);
+ const row={market:'WB2',groupImtId:'123',groupName:'<Коты>',grouped:true,groupSize:2};
+ assert.match(ctx.window.badge(row),/Группа WB · &lt;Коты&gt; · карточек 2/);
+ assert.match(ctx.window.badge({...row,groupName:''}),/№ 123/);
+ const single={market:'WB',groupImtId:'234',groupSize:1};
+ assert.match(ctx.window.badge(single),/1 карточка/);
+ assert.equal(ctx.window.matches(single),true);
+ assert.equal(ctx.window.matches({market:'WB'}),false);
+ assert.match(ctx.window.badge({market:'WB'}),/нет данных/);
+ assert.equal(ctx.window.badge({market:'Kaspi'}),'');
+});
+
+test('Состав группы WB включает карточки, не подходящие для синхронизации остатков',async()=>{
+ const src=readFileSync(new URL('../src/wb-stock-sync.js',import.meta.url),'utf8');
+ const cards=[{nmID:1,imtID:55,vendorCode:'Котики',sizes:[{}]},{nmID:2,imtID:55,vendorCode:'Серебро',sizes:[]},{nmID:3,imtID:55,vendorCode:'',sizes:[{}]}];
+ const {wbCardGroupCard}=await import('../src/wb-card-groups.js');
+ const ctx={CONTENT_API:'',requestJson:async()=>({cards}),normalizeWbCard:x=>x,wbCardGroupCard};
+ vm.runInNewContext(src.slice(src.indexOf('async function catalog('),src.indexOf('export async function validateWbStockLinks')),ctx);
+ const group=[],links=await ctx.catalog('fixture',group);
+ assert.deepEqual(group.map(c=>c.nmId),['1','2','3']);
+ assert.equal(links.length,1);
+ assert.equal(links[0].vendorCode,'Котики');
+});

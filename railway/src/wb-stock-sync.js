@@ -52,12 +52,13 @@ function sharedAvailable(state){
   }
   return {products,amount};
 }
-async function catalog(token){
+async function catalog(token,groupCards=null){
   const cards=[];let cursor={};
   for(let page=0;page<20;page++){
     const body={settings:{sort:{ascending:true},cursor:{limit:100,...cursor},filter:{withPhoto:-1}}};
     const data=await requestJson(CONTENT_API+'/content/v2/get/cards/list',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:token},body:JSON.stringify(body)},'WB Content cards');
     const batch=Array.isArray(data?.cards)?data.cards:[];
+    if(groupCards)groupCards.push(...batch.map(wbCardGroupCard).filter(card=>card.nmId));
     cards.push(...batch.map(raw=>({...normalizeWbCard(raw),...wbCardGroupCard(raw)})).filter(card=>card.vendorCode&&card.sizes.length));
     if(!Array.isArray(data?.cards))throw new Error('WB catalog response is incomplete');
     if(!batch.length||batch.length<100)return cards;
@@ -71,9 +72,9 @@ export async function validateWbStockLinks(market) {
   const token=await credentialFor(id,id==='WB2'?config.wbToken2:config.wbToken);
   if(!token)return;
   const initial=await pool.query('SELECT payload FROM warehouse_state WHERE id=1');
-  const cards=await catalog(token);
+  const groupCards=[],cards=await catalog(token,groupCards);
   // Reuse the already permitted Content API crawl for the Prices tab group snapshot.
-  if(cards.length)await saveWbCardGroupSnapshot(id,cards).catch(error=>console.warn('WB card group snapshot failed',id,String(error?.message||error)));
+  if(groupCards.length)await saveWbCardGroupSnapshot(id,groupCards).catch(error=>console.warn('WB card group snapshot failed',id,String(error?.message||error)));
   // An empty successful response is not sufficient evidence to detach a shop.
   if(!cards.length)return;
   const initialState=await hydrateWarehouseProducts(pool, parse(initial.rows[0]?.payload));
