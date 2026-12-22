@@ -159,7 +159,7 @@ wbReturnsRouter.get('/wb-return-lookup',requireTrustedOrigin,asyncRoute(async(re
   `,[externalKey]);
   return res.json({
     ok:true,
-    order:{...publicRow,...variant,qty:Math.max(1,Number(row.qty)||1),deducted:Boolean(sold.rowCount),externalKey},
+    order:{...publicRow,...variant,nmId:wbReturnIdentity(row.rawJson).nmId,qty:Math.max(1,Number(row.qty)||1),deducted:Boolean(sold.rowCount),externalKey},
     matchedCode:code
   });
 }));

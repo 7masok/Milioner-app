@@ -37,6 +37,7 @@ export function pickupRows(report,now=Date.now()){
  }
  return [...rows.values()];
 }
+export async function pickupReport(response){return response.status===204?{report:[],count:0}:response.json()}
 async function sync(market){
  const now=Date.now();
  const lock=await pool.query(`INSERT INTO wb_pickup_cache(market,next_at) VALUES($1,$2)
@@ -55,7 +56,7 @@ async function sync(market){
    }
    throw Error('WB '+r.status+([401,403].includes(r.status)?' · проверьте доступ к Аналитике':''));
   }
-  const data=await r.json();
+  const data=await pickupReport(r);
   if(!Array.isArray(data.report))throw Error('Неполный ответ WB');
   const rows=pickupRows(data.report,now);
   const names=await pool.query('SELECT payload FROM wb_card_group_snapshots WHERE market=$1',[market]);
@@ -67,7 +68,7 @@ async function sync(market){
   console.info('WB_PICKUP_SYNC',config.storeProfile==='WB3'?'WB3':market,rows.length,rows.filter(x=>x.canCollect).length,JSON.stringify([...new Set(rows.map(x=>x.status.slice(0,65)))].slice(0,10)));
  }catch(e){
   const error=/^(WB \d+|Нет подключения|Неполный ответ)/.test(e.message)?e.message:'Ошибка загрузки отчёта';
-  console.warn('WB_PICKUP_SYNC',config.storeProfile==='WB3'?'WB3':market,error);
+  console.warn('WB_PICKUP_SYNC',config.storeProfile==='WB3'?'WB3':market,error,e.name,e.code||e.cause?.code||'');
   await pool.query('UPDATE wb_pickup_cache SET problem=$2,next_at=$3 WHERE market=$1',[market,error,now+retry]);
  }
 }
@@ -92,7 +93,8 @@ export function registerPickup(app){
   if(!markets().includes(market)||!/^([a-f0-9]{32})$/.test(ref)||confirm!==true||!['pickup','undo'].includes(action))return res.sendStatus(400);
   await ensure();
   if(action==='undo'){
-   await pool.query('DELETE FROM wb_pickup_receipts WHERE market=$1 AND ref=$2 AND EXISTS(SELECT 1 FROM wb_pickup_cache c WHERE c.market=$1 AND c.rows_json @> $3::jsonb)',[market,ref,JSON.stringify([{ref}])]);
+   const removed=await pool.query('DELETE FROM wb_pickup_receipts WHERE market=$1 AND ref=$2 AND EXISTS(SELECT 1 FROM wb_pickup_cache c WHERE c.market=$1 AND c.rows_json @> $3::jsonb)',[market,ref,JSON.stringify([{ref}])]);
+   if(!removed.rowCount)return res.status(409).json({ok:false,error:'Возврат больше не активен в WB.'});
   }else{
    const hit=await pool.query(`INSERT INTO wb_pickup_receipts(market,ref,picked,item)
    SELECT market,$2,$3,x FROM wb_pickup_cache CROSS JOIN LATERAL jsonb_array_elements(rows_json) x
