@@ -409,7 +409,10 @@ wbPriceProtectionRouter.post('/market-prices/protection',requireWritesEnabled,as
     return res.status(400).json({ok:false,error:'Выберите FBS, FBO или оба остатка для WB3'});
   if(typeof req.body?.weekGuard!=='boolean'&&req.body?.manualPriceLock===undefined&&req.body?.autoZeroEnabled===undefined&&req.body?.promoBlock===undefined&&req.body?.autoZeroStockSource===undefined)
     return res.status(400).json({ok:false,error:'Не выбрано изменение защиты'});
-  const result=await applyProtection(market,ids,req.body,actorFrom(req));
+  // Older installed clients may still send the former stock switch.
+  const input={...req.body};
+  if(typeof input.autoZeroEnabled==='boolean'&&input.weekGuard===undefined)input.weekGuard=input.autoZeroEnabled;
+  const result=await applyProtection(market,ids,input,actorFrom(req));
   return res.json({ok:true,market,remoteIds:result.applied,count:result.applied.length,protection:result.rows,
     limitation:'Блок поддерживает скидку продавца 0% через регулярные проверки WB. Скидки самой площадки отдельно.'});
 }));

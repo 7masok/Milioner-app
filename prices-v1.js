@@ -415,9 +415,8 @@ function priceInlineEditor(row,index){
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
       '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span>Зафиксировать цену</span></label>'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span>Не участвовать в акциях</span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard||row.autoZeroEnabled?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>'+(row.autoZeroEnabled&&!row.weekGuard?'Защита запаса · при нуле':'Запас меньше 7 дней · скидка 0% и пауза рекламы')+'</span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас меньше 7 дней · скидка 0% и пауза рекламы</span></label>'+
       '</div></details>'+
       pricePromoStopEditor(row,index)+
 
@@ -1054,11 +1053,10 @@ window.openWbStockGuard=async function(market=priceUi.market){
     if(wbStockGuardEditor!==editor||!loading?.isConnected)return;
     const source=current.source||current.defaultSource;
     showSheet('<h3>Учёт остатков · '+pEsc(current.store)+'</h3><div id="wbStockGuardForm">'+
-      '<div class="muted">Автостоп рекламы и включённая у товара защита от акций используют эти остатки.</div>'+
+      '<div class="muted">Для недельной защиты учитываются оба склада.</div>'+
       '<div class="price-protection-grid">'+
       '<label class="price-protection-toggle"><input id="wbStockGuardFbs" type="checkbox" '+(source!=='fbo'?'checked':'')+'> <b>Мой склад (FBS)</b></label>'+
       '<label class="price-protection-toggle"><input id="wbStockGuardFbo" type="checkbox" '+(source!=='fbs'?'checked':'')+'> <b>Склад ВБ (FBO)</b></label></div>'+
-      '<div class="muted">Если отмечены обе галочки, ноль должен подтвердиться на обоих складах.</div>'+
       (!current.source&&current.store==='WB3'?'<div class="muted">После сохранения выбранный вариант заменит отдельные настройки источника у товаров этого магазина.</div>':'')+
       '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="closeModal()">Закрыть</button>'+
       '<button class="btn dark" type="button" onclick="saveWbStockGuard(this)">Сохранить</button></div></div>');
@@ -1084,8 +1082,7 @@ window.openPriceBulkProtection=function(){
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;
   showSheet('<h3>Защита · '+ids.length+' товаров</h3>'+
     '<div class="price-protection-grid">'+
-      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',true)">🔒 Зафиксировать цену</button>'+
-      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',false)">Снять ручной замок</button>'+
+      (activeRows().some(row=>row.manualPriceLock&&priceSelection().has(priceSelectionId(row)))?'<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',false)">Снять ручной замок</button>':'')+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',true)">Блок скидок · 0%</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',false)">Снять блок скидок</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',true)">Скидка 0% и пауза рекламы · 7 дней</button>'+
