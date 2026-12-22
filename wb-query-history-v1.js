@@ -6,7 +6,7 @@ async function openWbQueryHistory(id){
  try{
   let data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id));if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;
   wbQueryView.data=data;paintWbQueryHistory();
-  const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=event=>{if(['wbQueryMinimum','wbQueryCarts','wbQueryAuto','wbQueryClickViews','wbQueryMinClicks'].includes(event.target?.id)&&wbQueryView){wbQueryView.dirty=true;const note=document.getElementById('wqSaveStatus');if(note){note.textContent='Не сохранено';note.style.color='#895400';}}};
+  const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=event=>{if(['wbQueryMinimum','wbQueryCarts','wbQueryAuto','wbQueryClickViews','wbQueryMinClicks','wbQueryImmunity'].includes(event.target?.id)&&wbQueryView){wbQueryView.dirty=true;const note=document.getElementById('wqSaveStatus');if(note){note.textContent='Не сохранено';note.style.color='#895400';}}};
   if(!data.tracked){data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id)+'/collect',{method:'POST',body:'{}'});if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;if(!wbQueryView.dirty){wbQueryView.data=data;paintWbQueryHistory();}}
  }catch(e){if(request===wbQueryRequest&&document.getElementById('wbQueryPanel')){if(wbQueryView.data){const note=document.createElement('div');note.className='ad-warning';note.textContent='Не удалось загрузить кластеры: '+e.message;document.getElementById('wbQueryPanel').prepend(note);}else document.getElementById('wbQueryPanel').textContent='Не удалось загрузить: '+e.message;}}
  finally{if(request===wbQueryRequest)scheduleWbQueryPoll(request);}
@@ -73,6 +73,8 @@ function paintWbQueryHistory(){
  <b>Корзина</b>
  <input id="wbQueryMinimum" aria-label="Показов для проверки корзин" type="number" inputmode="numeric" min="1" max="10000000" value="${r.basis==='clicks'?'':r.minSamples}">
  <input id="wbQueryCarts" aria-label="Минимум добавлений в корзину" type="number" inputmode="numeric" min="0" max="10000000" value="${r.mode==='counts'?r.minCarts:r.basis==='clicks'?'':Math.ceil(r.minSamples*r.minCartPercent/100)}">
+ <b>Иммунитет</b>
+ <input id="wbQueryImmunity" aria-label="Показов после заказа" type="number" inputmode="numeric" min="1" max="10000000" value="${r.immunityViews??1000}"><span>—</span>
  </div><div class="wqActions"><label class="wqToggle"><input id="wbQueryAuto" type="checkbox" ${r.autoExclude?'checked':''}> Автоисключение</label>
  <button type="button" class="btn dark" onclick="saveWbQueryHistory(this)">Сохранить</button></div></details>`+
  '<div id="wqSaveStatus" role="status" aria-live="polite" style="font-weight:600;margin:5px 0"></div>'+
@@ -93,7 +95,7 @@ function paintWbQueryResults(){
  if(brief)brief.textContent=r.mode==='counts'?'Клики '+n(r.minClicks)+' · Корзина '+n(r.minCarts):n(r.minSamples)+' '+basis+' · '+n(r.minCartPercent)+'%'+(r.clickEnabled?' · CTR':'')+(r.autoExclude?' · Авто':'');
  progress.innerHTML=(h.syncedAt?'Обновлено '+esc(new Date(h.syncedAt).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'Загрузка истории')+(h.pending?' · осталось периодов '+n(h.pending):'')+(h.error?'<br>'+esc(h.error):'');
  results.innerHTML='<div class="muted">'+n(data.total)+(data.allTotal!=null&&data.allTotal!==data.total?' из '+n(data.allTotal):'')+' запросов</div>'+
- data.rows.map((row,i)=>{const e=row.exclusion,state=e?.state,txt=state==='confirmed'?'Исключён':state==='pending'?'В очереди WB':state==='checking'?'Проверяем в WB':state==='error'?'Исключение не подтверждено':state==='cancelled'?'Исключение отменено':labels[row.state];return '<div class="item" style="margin-top:8px"><b>'+esc(row.query)+'</b><div class="muted">WB '+esc(row.nmId)+' · Расход '+n(row.spend)+' '+esc(row.currency||'')+'</div><div class="wqStats">'+[['Показы',row.views],['Клики',row.clicks],['Корзины',row.cartAdds],['Заказы',row.orders]].map(([label,value])=>'<span>'+label+'<b>'+n(value)+'</b></span>').join('')+'</div><div class="muted">'+[row.clickPercent==null?'':'CTR '+n(row.clickPercent)+'%',row.percent==null?'':'Корзины '+n(row.percent)+'% от '+basis].filter(Boolean).join(' · ')+'</div><div class="wqFoot"><div class="'+(['poor','poorClicks'].includes(row.state)?'warn':'muted')+'">'+txt+(row.state==='collecting'?' · '+n(row.samples)+' / '+(row.nextAt??r.minSamples)+' '+basis:'')+'</div>'+(e?.lastError?'<div class="muted">'+esc(e.lastError)+'</div>':'')+(!e||['error','cancelled'].includes(e.state)?'<button type="button" class="btn" style="margin-top:7px" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div></div>';}).join('')+(data.rows.length?'':'<div class="empty">'+(data.allTotal?'По выбранным условиям запросов нет.':'Запросов пока нет. Статистика поступает в фоне.')+'</div>')+
+ data.rows.map((row,i)=>{const e=row.exclusion,state=e?.state,txt=state==='confirmed'?'Исключён':state==='pending'?'В очереди WB':state==='checking'?'Проверяем в WB':state==='error'?'Исключение не подтверждено':row.state==='immune'?'<b style="color:#087355">🛡 Иммунитет · осталось '+n(row.remaining)+' показов</b>':labels[row.state];return '<div class="item" style="margin-top:8px"><b>'+esc(row.query)+'</b><div class="muted">WB '+esc(row.nmId)+' · Расход '+n(row.spend)+' '+esc(row.currency||'')+'</div><div class="wqStats">'+[['Показы',row.views],['Клики',row.clicks],['Корзины',row.cartAdds],['Заказы',row.orders]].map(([label,value])=>'<span>'+label+'<b>'+n(value)+'</b></span>').join('')+'</div><div class="muted">'+[row.sinceOrder==null?'':'После заказа '+n(row.sinceOrder)+' пок.',row.clickPercent==null?'':'CTR '+n(row.clickPercent)+'%',row.percent==null?'':'Корзины '+n(row.percent)+'% от '+basis].filter(Boolean).join(' · ')+'</div><div class="wqFoot"><div class="'+(['poor','poorClicks'].includes(row.state)?'warn':'muted')+'">'+txt+(row.state==='collecting'?' · '+n(row.samples)+' / '+(row.nextAt??r.minSamples)+' '+basis:'')+'</div>'+(e?.lastError?'<div class="muted">'+esc(e.lastError)+'</div>':'')+(!e||['error','cancelled'].includes(e.state)?'<button type="button" class="btn" style="margin-top:7px" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div></div>';}).join('')+(data.rows.length?'':'<div class="empty">'+(data.allTotal?'По выбранным условиям запросов нет.':'Запросов пока нет. Статистика поступает в фоне.')+'</div>')+
  (pages>1?'<div class="row" style="justify-content:space-between;margin-top:10px"><button type="button" class="btn" '+(page===1?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page-1)+')">Назад</button><span class="muted">'+page+' / '+pages+'</span><button type="button" class="btn" '+(page===pages?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page+1)+')">Дальше</button></div>':'');
 }
 async function reloadWbQueryHistory(silent=false){
@@ -111,13 +113,13 @@ function changeWbQueryList(key,value){
 }
 async function saveWbQueryHistory(button){
  const v=wbQueryView;if(!v)return;const rule={mode:'counts',basis:'views',autoExclude:document.getElementById('wbQueryAuto').checked};
- for(const [key,id,min] of [['clickMinViews','wbQueryClickViews',1],['minClicks','wbQueryMinClicks',0],['minSamples','wbQueryMinimum',1],['minCarts','wbQueryCarts',0]]){
+ for(const [key,id,min] of [['clickMinViews','wbQueryClickViews',1],['minClicks','wbQueryMinClicks',0],['minSamples','wbQueryMinimum',1],['minCarts','wbQueryCarts',0],['immunityViews','wbQueryImmunity',1]]){
    const el=document.getElementById(id),value=Number(el.value);
    if(!String(el.value).trim()||!Number.isSafeInteger(value)||value<min||value>10000000){el.focus();return alert(el.getAttribute('aria-label')+' — целое число от '+min+' до 10 000 000')}
    rule[key]=value;
  }
  if(rule.autoExclude&&!rule.minClicks&&!rule.minCarts)return alert('Укажите минимум кликов или корзин');
- if(rule.autoExclude&&(!v.data.rule.autoExclude||v.data.rule.mode!=='counts')&&!confirm('Применять пороги в штуках? Достаточно не пройти одну проверку. Запросы с заказами останутся.'))return;
+ if(rule.autoExclude&&(!v.data.rule.autoExclude||v.data.rule.mode!=='counts')&&!confirm('Применять пороги в штуках? Достаточно не пройти одну проверку. После заказа защита действует '+rule.immunityViews+' показов.'))return;
  if(v.saving)return;
  const settings=document.getElementById('wqSettings'),note=document.getElementById('wqSaveStatus');
  const controls=settings.querySelectorAll('input,select');
