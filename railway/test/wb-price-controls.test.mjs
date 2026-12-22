@@ -102,7 +102,8 @@ test('Prices UI isolates WB shops and exposes group and protection controls',()=
   assert.match(ui,/Повторно проверить в WB/);
   assert.match(ui,/manualPriceLock/);
   assert.match(ui,/promoBlock/);
-  assert.match(ui,/autoZeroEnabled/);
+  assert.doesNotMatch(ui,/autoZeroEnabled|Зафиксировать цену|при нуле/);
+  assert.match(ui,/Запас меньше 7 дней · скидка 0% и пауза рекламы/);
   assert.match(ui,/overrideProtection:true/);
 });
 
@@ -149,4 +150,24 @@ test('night scheduler source restores the previous window before any new raise',
   assert.match(prices,/CASE WHEN base_price IS NOT NULL AND base_price > 0 THEN 'restoring' ELSE \$3 END/);
   assert.match(sql,/NEW\.phase = 'raising'[\s\S]*NEW\.window_key IS DISTINCT FROM OLD\.window_key/);
   assert.match(sql,/NEW\.base_price := OLD\.base_price/);
+});
+
+test('weekly guard upgrade preserves opt-outs, other stores, locks and submitted discounts',async()=>{
+  const {PGlite}=await import('@electric-sql/pglite');
+  const db=new PGlite();
+  try{
+    await db.exec(read('../migrations/136_wb_price_controls.sql').split('CREATE INDEX')[0]);
+    await db.exec(`ALTER TABLE wb_price_protection ADD COLUMN week_guard boolean DEFAULT false;
+      CREATE TABLE wb_price_update_queue(market text,nm_id bigint,source text,status text,upload_id bigint,desired_discount int);
+      INSERT INTO wb_price_protection(market,nm_id,auto_zero_enabled,auto_zero_lock,manual_price_lock)
+      VALUES ('WB',1,true,true,false),('WB2',1,false,false,false),('WB',2,true,true,true),('WB',3,true,false,false);
+      INSERT INTO wb_price_update_queue SELECT market,nm_id,'protection','pending',CASE WHEN nm_id=3 THEN 5 ELSE 0 END,0 FROM wb_price_protection;`);
+    const sql=read('../migrations/166_wb_upgrade_week_guard.sql');
+    await db.exec(sql);await db.exec(sql);
+    const rows=(await db.query('SELECT * FROM wb_price_protection ORDER BY market,nm_id')).rows;
+    assert.deepEqual(rows.map(r=>r.week_guard),[true,true,true,false]);
+    assert.ok(rows.every(r=>!r.auto_zero_enabled&&!r.auto_zero_lock));
+    assert.ok(rows[1].manual_price_lock);
+    assert.deepEqual((await db.query('SELECT * FROM wb_price_update_queue ORDER BY market,nm_id')).rows.map(r=>r.market+'-'+r.nm_id),['WB-2','WB-3','WB2-1']);
+  }finally{await db.close()}
 });
