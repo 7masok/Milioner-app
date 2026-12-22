@@ -12,8 +12,31 @@ export async function replaceQueryWindow(db,job,rows,now){
  await db.query('DELETE FROM wb_query_stats WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[job.market,job.campaign_id,job.nm_id,job.date_from]);
  for(const r of rows)await db.query(`INSERT INTO wb_query_stats(market,campaign_id,nm_id,date_from,query,views,clicks,cart_adds,orders,spend,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[job.market,job.campaign_id,job.nm_id,job.date_from,r.query,r.views,r.clicks,r.cartAdds,r.orders,r.spend,r.currency]);
  await db.query('UPDATE wb_query_windows SET synced_at=$5,last_error=\'\',attempted_at=$5 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[job.market,job.campaign_id,job.nm_id,job.date_from,now]);
+ // The collector loads newest windows first. Older backfill is not new exposure.
+ if(Number(job.synced_at)===0)await db.query(`UPDATE wb_query_immunity b SET
+   views=b.views+s.views,clicks=b.clicks+s.clicks,cart_adds=b.cart_adds+s.cart_adds,
+   orders=b.orders+s.orders
+ FROM wb_query_stats s
+ WHERE s.market=$1 AND s.campaign_id=$2 AND s.nm_id=$3 AND s.date_from=$4
+ AND s.orders IS NOT NULL AND s.views IS NOT NULL
+ AND (b.market,b.campaign_id,b.nm_id,b.query)=(s.market,s.campaign_id,s.nm_id,s.query)
+ AND EXISTS(SELECT 1 FROM wb_query_windows w WHERE w.market=$1 AND w.campaign_id=$2
+ AND w.nm_id=$3 AND w.date_from>$4 AND w.synced_at>0)`,[job.market,job.campaign_id,job.nm_id,job.date_from]);
+ // Record the first complete snapshot showing each new order, in this transaction.
+ await db.query(`INSERT INTO wb_query_immunity AS b
+ SELECT market,campaign_id,nm_id,query,sum(orders),sum(views),
+   CASE WHEN count(clicks)=count(*) THEN sum(clicks) END,
+   CASE WHEN count(cart_adds)=count(*) THEN sum(cart_adds) END
+ FROM wb_query_stats WHERE market=$1 AND campaign_id=$2 AND nm_id=$3
+ GROUP BY market,campaign_id,nm_id,query
+ HAVING sum(orders)>0 AND count(orders)=count(*) AND count(views)=count(*)
+ ON CONFLICT(market,campaign_id,nm_id,query) DO UPDATE SET
+ orders=excluded.orders,views=excluded.views,clicks=excluded.clicks,cart_adds=excluded.cart_adds
+ WHERE excluded.orders>b.orders`,[job.market,job.campaign_id,job.nm_id]);
 }
 export const QUERY_TOTALS_SQL=`SELECT s.nm_id::text AS "nmId",s.query,
+ MAX(b.orders)::float8 AS "orderCount",MAX(b.views)::float8 AS "orderViews",
+ MAX(b.clicks)::float8 AS "orderClicks",MAX(b.cart_adds)::float8 AS "orderCarts",
  CASE WHEN COUNT(s.views)=COUNT(*) THEN SUM(s.views)::float8 END AS views,
  CASE WHEN COUNT(s.clicks)=COUNT(*) THEN SUM(s.clicks)::float8 END AS clicks,
  CASE WHEN COUNT(s.cart_adds)=COUNT(*) THEN SUM(s.cart_adds)::float8 END AS "cartAdds",
@@ -22,6 +45,7 @@ export const QUERY_TOTALS_SQL=`SELECT s.nm_id::text AS "nmId",s.query,
  CASE WHEN COUNT(DISTINCT s.currency)=1 THEN MIN(s.currency) ELSE '' END AS currency,
  MIN(s.date_from)::text AS "dateFrom",MAX(w.synced_at)::float8 AS "updatedAt"
  FROM wb_query_stats s JOIN wb_query_windows w USING(market,campaign_id,nm_id,date_from)
+ LEFT JOIN wb_query_immunity b USING(market,campaign_id,nm_id,query)
  WHERE s.market=$1 AND s.campaign_id=$2 GROUP BY s.nm_id,s.query`;
 export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.now,schedule=fn=>{const timer=setTimeout(fn,0);timer.unref();}}){
  const router=express.Router();router.use(noStore,requireConfiguredSession,requireTrustedOrigin);let busy=false,timer;
@@ -67,7 +91,7 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
  router.put('/:market/:id',requireTrustedOrigin,asyncRoute(async(req,res)=>{const m=marketId(req.params.market),id=identifier(req.params.id),rule=queryRule(req.body);await track(m,id);await db.query(`INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at) VALUES($1,$2,$3::jsonb,$4) ON CONFLICT(market,campaign_id) DO UPDATE SET rule=EXCLUDED.rule,updated_at=EXCLUDED.updated_at`,[m,id,JSON.stringify(rule),clock()]);if(!rule.autoExclude)await db.query("UPDATE wb_query_exclusions SET state='cancelled',updated_at=$3 WHERE market=$1 AND campaign_id=$2 AND source='auto' AND state='pending'",[m,id,clock()]);res.json(await list(m,id,req.query));}));
  router.post('/:market/:id/exclude',requireTrustedOrigin,asyncRoute(async(req,res)=>{const m=marketId(req.params.market),id=identifier(req.params.id),nm=identifier(req.body.nmId),query=String(req.body.query||'');await campaign(m,id);const exists=await db.query('SELECT 1 FROM wb_query_stats WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4 LIMIT 1',[m,id,nm,query]);if(!exists.rows.length)throw Object.assign(Error('Запрос не найден в сохранённой статистике'),{status:400});await queueExclusion(m,id,nm,query);res.json({ok:true,state:'pending'});}));
  async function queueExclusion(m,id,nm,query,source='manual'){
-  const conflict=source==='manual'?"DO UPDATE SET state='pending',source='manual',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.state IN ('error','cancelled')":"DO NOTHING";
+  const conflict=source==='manual'?"DO UPDATE SET state='pending',source='manual',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.state IN ('error','cancelled')":"DO UPDATE SET state='pending',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.state='cancelled' AND wb_query_exclusions.source='auto'";
   await db.query(`INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at) VALUES($1,$2,$3,$4,'pending',$5,$6) ON CONFLICT(market,campaign_id,nm_id,query) ${conflict}`,[m,id,nm,query,source,clock()]);
  }
 

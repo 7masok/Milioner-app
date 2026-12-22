@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {PGlite} from '@electric-sql/pglite';
 import {withGrowthAnalyticsPage} from '../src/growth-analytics-page.js';
-import {queryRule,queryVerdict,queryWindows,normalizeQueryStats} from '../src/wb-query-history-model.js';
+import {canAutoExclude,queryRule,queryVerdict,queryWindows,normalizeQueryStats} from '../src/wb-query-history-model.js';
 process.env.APP_ADMIN_TOKEN='query-tests-only';
 const {replaceQueryWindow,QUERY_TOTALS_SQL,createWbQueryHistory}=await import('../src/wb-query-history.js');
 const {createSessionToken}=await import('../src/auth.js');
 const express=(await import('express')).default;
 const migration=readFileSync(new URL('../migrations/153_wb_query_history.sql',import.meta.url),'utf8');
-async function fixture(){const db=new PGlite();await db.exec(migration);return db;}
+async function fixture(){const db=new PGlite();await db.exec(migration);await db.exec(readFileSync(new URL('../migrations/167_wb_query_immunity.sql',import.meta.url),'utf8'));return db;}
 const row=(query,views,carts)=>({query,views,clicks:views,cartAdds:carts,orders:0,spend:12,currency:'RUB'});
 async function window(db,market,from,to,rows,now=100){const job={market,campaign_id:1,nm_id:2,date_from:from};await db.query('INSERT INTO wb_query_windows(market,campaign_id,nm_id,date_from,date_to) VALUES($1,1,2,$2,$3) ON CONFLICT DO NOTHING',[market,from,to]);await db.exec('BEGIN');try{await replaceQueryWindow(db,job,rows,now);await db.exec('COMMIT');}catch(e){await db.exec('ROLLBACK');throw e;}}
 
@@ -192,7 +192,7 @@ test('compact query sheet keeps results visible and both thresholds visible',()=
  assert.match(html,/<details id="wqSettings" open>/);
  assert.doesNotMatch(html,/type="search"|Показы \/ клики|За всё время сбора/);
  assert.ok(html.indexOf('</details>')<html.indexOf('id="wbQueryResults"'));
- assert.deepEqual([...html.matchAll(/<input id="(.*?)" aria-label="[^"]+" type="number"/g)].map(m=>m[1]),['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts']);
+ assert.deepEqual([...html.matchAll(/<input id="(.*?)" aria-label="[^"]+" type="number"/g)].map(m=>m[1]),['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity']);
  assert.doesNotMatch(html,/type="radio"|Дополнительно/);
  assert.match(nodes.wbQueryResults.innerHTML,/котики/);
  assert.match(nodes.wbQueryResults.innerHTML,/Заказы<b>1/);
@@ -204,7 +204,7 @@ test('save feedback waits for the persisted rule, keeps edits on failures',async
  const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
  for(const mode of ['ok','bad','offline']){
  const button={},settings={open:true,querySelectorAll:()=>[]},note={style:{}},nodes={wqSettings:settings,wqSaveStatus:note};
- const values={Minimum:300,Carts:1,ClickViews:100,MinClicks:2,Auto:false};
+ const values={Immunity:1000,Minimum:300,Carts:1,ClickViews:100,MinClicks:2,Auto:false};
  for(const [k,value] of Object.entries(values))nodes['wbQuery'+k]={value,checked:value};
  let answer;
  const ctx={document:{getElementById:id=>nodes[id]},URLSearchParams,AbortSignal,view:{market:'WB2',id:2,data:{rule:{}}},button,adsApi:(_,req)=>new Promise((resolve,reject)=>{answer=()=>mode==='offline'?reject(Error('Нет сети')):resolve({rule:mode==='ok'?JSON.parse(req.body):{}})})};
@@ -229,4 +229,31 @@ test('count checks start independently and use absolute minima',()=>{
  assert.equal(check(null,0,0).state,'unknown');
  assert.equal(queryVerdict({views:100,clicks:0,cartAdds:0},{...rule,clickMinViews:200,minSamples:100}).state,'poor');
  assert.throws(()=>queryRule({...rule,minClicks:1.5}));
+});
+
+test('order immunity resets once per order and compares only new events across windows',async()=>{
+ const db=await fixture();
+ try{
+  const rule=queryRule({mode:'counts',clickMinViews:100,minClicks:1,minSamples:200,minCarts:1,autoExclude:true});
+  assert.equal(rule.immunityViews,1000);
+  assert.throws(()=>queryRule({immunityViews:0}));
+  const current=async()=> (await db.query(QUERY_TOTALS_SQL,['WB',1])).rows[0];
+  const update=async(views,orders)=>window(db,'WB','2026-10-01','2026-10-07',[{...row('нож',views,3),orders,clicks:18}]);
+  await update(413,1);
+  assert.equal(queryVerdict(await current(),rule).remaining,1000);
+  await update(713,1);await update(713,1);
+  await db.exec("INSERT INTO wb_query_windows(market,campaign_id,nm_id,date_from,date_to) VALUES('WB',1,2,'2026-09-24','2026-09-30')");
+  await replaceQueryWindow(db,{market:'WB',campaign_id:1,nm_id:2,date_from:'2026-09-24',synced_at:0},[row('нож',2000,10)],200);
+  assert.equal(queryVerdict(await current(),rule).remaining,700);
+  await update(913,2);
+  assert.equal(queryVerdict(await current(),rule).remaining,1000);
+  const next=async views=>window(db,'WB','2026-10-08','2026-10-14',[{...row('нож',views,0),clicks:1}]);
+  await next(999);
+  assert.equal(canAutoExclude(await current(),rule),false);
+  await next(1000);
+  assert.equal(queryVerdict(await current(),rule).state,'poor');
+  assert.equal(canAutoExclude(await current(),rule),true);
+  assert.equal(canAutoExclude(await current(),{...rule,immunityViews:1200}),false);
+  assert.equal(canAutoExclude({...await current(),orders:null},rule),false);
+ }finally{await db.close()}
 });
