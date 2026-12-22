@@ -1,3 +1,4 @@
+import {classify as documentStatus} from './wb-document-review.js';
 import { pool, transaction } from './db.js';
 import { pruneWarehouseBackups } from './warehouse-backups.js';
 import { hydrateWarehouseProducts, persistWarehouseProducts } from './warehouse-products.js';
@@ -52,12 +53,13 @@ function sharedAvailable(state){
   }
   return {products,amount};
 }
-async function catalog(token,groupCards=null){
+async function catalog(token,groupCards=null,observe=null){
   const cards=[];let cursor={};
   for(let page=0;page<20;page++){
     const body={settings:{sort:{ascending:true},cursor:{limit:100,...cursor},filter:{withPhoto:-1}}};
     const data=await requestJson(CONTENT_API+'/content/v2/get/cards/list',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:token},body:JSON.stringify(body)},'WB Content cards');
     const batch=Array.isArray(data?.cards)?data.cards:[];
+    if(observe)for(const card of batch)observe(card);
     if(groupCards)groupCards.push(...batch.map(wbCardGroupCard).filter(card=>card.nmId));
     cards.push(...batch.map(raw=>({...normalizeWbCard(raw),...wbCardGroupCard(raw)})).filter(card=>card.vendorCode&&card.sizes.length));
     if(!Array.isArray(data?.cards))throw new Error('WB catalog response is incomplete');
@@ -72,7 +74,15 @@ export async function validateWbStockLinks(market) {
   const token=await credentialFor(id,id==='WB2'?config.wbToken2:config.wbToken);
   if(!token)return;
   const initial=await pool.query('SELECT payload FROM warehouse_state WHERE id=1');
-  const groupCards=[],cards=await catalog(token,groupCards);
+  const audit=new Map();
+  const groupCards=[],cards=await catalog(token,groupCards,card=>{
+    if(!card?.nmID)return;
+    const d=card.documents,status=documentStatus(card);
+    audit.set(card.nmID,status==='unknown'&&!d?'noDocumentsField':status);
+  });
+  const counts={};
+  for(const status of audit.values())counts[status]=(counts[status]||0)+1;
+  console.info('WB_DOC_AUDIT '+JSON.stringify({market:config.storeProfile==='WB3'?'WB3':id==='WB'?'WB1':id,total:audit.size,counts}));
   // Reuse the already permitted Content API crawl for the Prices tab group snapshot.
   if(groupCards.length)await saveWbCardGroupSnapshot(id,groupCards).catch(error=>console.warn('WB card group snapshot failed',id,String(error?.message||error)));
   // An empty successful response is not sufficient evidence to detach a shop.
