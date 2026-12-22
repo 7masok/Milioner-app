@@ -81,13 +81,16 @@ export async function validateWbStockLinks(market) {
     if(status!=='unknown'||!d){audit.set(card.nmID,d?status:'noDocumentsField');return}
     const flag=d.excludeDocuments===false?'false':'missing';
     const items=Array.isArray(d.items)?'empty':d.items===null?'null':'missing';
-    const issues=d.issues?.length?'issues':'clear';
-    const verdict=d.overallVerdict?.status==='rejected'?'rejected':'other';
-    audit.set(card.nmID,[flag,items,issues,verdict].join('/'));
+    const issues=Array.isArray(d.issues)&&d.issues.length
+      ? [...new Set(d.issues.map(i=>/^[a-z_]{1,48}$/.test(i?.code)?i.code:'other_issue'))].sort().join('+'):'clear';
+    const verdict=/^[a-z_]{1,32}$/i.test(d.overallVerdict?.status||'')?d.overallVerdict.status:'other';
+    const missing=['brand','title','description','kizMarked','characteristics','sizes','dimensions'].filter(k=>card[k]==null);
+    if(card.needKiz&&!card.kizMarked)missing.push('needKiz');
+    audit.set(card.nmID,[flag,items,issues,verdict,missing.join('+')||'complete'].join('/'));
   });
   const counts={};
   for(const status of audit.values())counts[status]=(counts[status]||0)+1;
-  console.info('WB_DOC_AUDIT '+JSON.stringify({market:config.storeProfile==='WB3'?'WB3':id==='WB'?'WB1':id,total:audit.size,counts}));
+  console.info('WB_DOC_CODES '+JSON.stringify({market:config.storeProfile==='WB3'?'WB3':id==='WB'?'WB1':id,total:audit.size,counts}));
   // Reuse the already permitted Content API crawl for the Prices tab group snapshot.
   if(groupCards.length)await saveWbCardGroupSnapshot(id,groupCards).catch(error=>console.warn('WB card group snapshot failed',id,String(error?.message||error)));
   // An empty successful response is not sufficient evidence to detach a shop.
