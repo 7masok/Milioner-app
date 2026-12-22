@@ -42,3 +42,13 @@ test('Остановка при изменении полей после пер�
  },2,()=>{},async()=>{}),/Card changed/);
  assert.equal(writes,1);
 });
+test('WB может менять порядок, но значения должны сохраниться',async()=>{
+ for(const edit of [false,true]){
+  const c={...structuredClone(card),characteristics:[{id:2,value:['red']},{id:1,value:3}]};
+  const promise=runBatch(async path=>{
+   if(path==='cards/update'){c.characteristics.reverse();if(edit)c.characteristics[0].value=5;c.documents.excludeDocuments=true;return}
+   return {cards:[structuredClone(c)],cursor:{total:1}};
+  },1,()=>{},async()=>{});
+  if(edit)await assert.rejects(promise,/Card changed/);else assert.equal(await promise,1);
+ }
+});
