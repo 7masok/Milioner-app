@@ -2,7 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {catalog,contentClient,updateBody,classify} from './wb-document-review.js';
 
-function payload(card){
+export function payload(card){
  const d=card?.documents;
  if(!d||d.excludeDocuments!==false||('items' in d&&(!Array.isArray(d.items)||d.items.length))||
    (d.issues!==undefined&&(!Array.isArray(d.issues)||d.issues.some(i=>i?.code!=='document_missing'))))return;
@@ -12,7 +12,7 @@ function payload(card){
  if(![length,width,height,weightBrutto].every(Number.isFinite)||card.characteristics.some(x=>!x?.id||x.value==null))return;
  return updateBody(normalized);
 }
-function unchanged(a,b){
+export function unchanged(a,b){
  const fields=c=>Object.fromEntries(Object.entries(c).filter(([k])=>!['documents','updatedAt'].includes(k)));
  const sort=c=>({...fields(c),characteristics:[...c.characteristics].sort((x,y)=>x.id-y.id)});
  return isDeepStrictEqual(sort(a),sort(b));
