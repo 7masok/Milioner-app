@@ -14,7 +14,8 @@ function payload(card){
 }
 function unchanged(a,b){
  const fields=c=>Object.fromEntries(Object.entries(c).filter(([k])=>!['documents','updatedAt'].includes(k)));
- return isDeepStrictEqual(fields(a),fields(b));
+ const sort=c=>({...fields(c),characteristics:[...c.characteristics].sort((x,y)=>x.id-y.id)});
+ return isDeepStrictEqual(sort(a),sort(b));
 }
 export async function runBatch(call,expected,log,delay=sleep){
  let cards=await catalog(call);
@@ -27,7 +28,7 @@ export async function runBatch(call,expected,log,delay=sleep){
   const group=initial.splice(0,confirmed?100:1);
   const body=group.map(c=>{
    const current=cards.get(c.nmID);
-   if(!isDeepStrictEqual(c,current)||!payload(current))throw Error('Changed before submission');
+   if(!current||!unchanged(c,current)||!isDeepStrictEqual(c.documents,current.documents)||!payload(current))throw Error('Changed before submission');
    return payload(current);
   });
   await call('cards/update',body);
@@ -58,7 +59,8 @@ export async function launchOnce(){
  const markets=config.storeProfile==='WB3'?['WB3']:['WB1','WB2'];
  await Promise.all(markets.filter(m=>flag.split(',').includes(m)).map(async market=>{
   const log=data=>console.info('WB_ONCE_RESULT '+JSON.stringify({market,...data}));
-  const key='doc-dec22-'+market;
+  const check=flag.startsWith('check,');
+  const key=(check?'doc-check-dec22-':'doc-sorted-dec22-')+market;
   const client=await pool.connect();
   let id;
   try{
@@ -74,6 +76,22 @@ export async function launchOnce(){
      catch(e){if(path==='cards/update'||e.message!=='WB HTTP 429'||i>=2)throw e;await sleep(65000)}
     }
    };
+   if(check){
+    const a=await catalog(call),b=await catalog(call);
+    let reordered=0,different=0,marked=0;
+    for(const [nm,c] of a){
+     const other=b.get(nm);
+     if(other?.documents?.excludeDocuments===true)marked++;
+     if(!other||!unchanged(c,other))different++;
+     else if(!isDeepStrictEqual(c.characteristics,other.characteristics))reordered++;
+    }
+    log({marked,total:b.size,reordered,different});
+    const errors=await call('cards/error/list',{cursor:{limit:20},order:{ascending:false}});
+    const recent=(errors.data?.items||[]).filter(item=>Date.parse(item.updatedAt)>Date.parse('2026-12-22T08:04:00Z'));
+    log({recent:recent.length,reasons:recent.slice(0,3).map(item=>Object.values(item.errors||{}).flat().map(x=>String(x).split(':')[0].slice(0,100)).slice(0,2))});
+    await client.query('UPDATE sync_runs SET finished_at=$1,ok=1 WHERE id=$2',[Date.now(),id]);return;
+   }
+   if(!flag.startsWith('sorted,'))return;
    const count=await runBatch(call,({WB1:298,WB2:62,WB3:52})[market],log);
    await client.query('UPDATE sync_runs SET finished_at=$1,ok=1,items=$2 WHERE id=$3',[Date.now(),count,id]);
    log({done:count});
