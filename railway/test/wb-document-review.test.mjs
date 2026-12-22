@@ -18,3 +18,27 @@ test('Stop on concurrent edits and verify WB result',async()=>{
  assert.deepEqual(await applyReviewed(call,rows),[{nmID:1,verified:true}]);
  assert.equal(writes,1);
 });
+
+import {runBatch} from '../src/wb-doc-once.js';
+test('Разовая отметка после подтверждения продавца, сначала одна, пропустить вложения и иные ошибки',async()=>{
+ const cards=[1,2,3,4,5].map(nmID=>({...structuredClone(card),nmID,documents:{excludeDocuments:false,issues:[{code:'document_missing'}]}}));
+ cards[2].documents.items=[{id:1}];cards[3].documents.issues=[{code:'unknown'}];cards[4].documents.excludeDocuments=true;
+ const batches=[];
+ const call=async(path,body)=>{
+ if(path!=='cards/update')return {cards:structuredClone(cards),cursor:{total:5}};
+ batches.push(body.length);
+ for(const c of body)cards[c.nmID-1].documents=c.documents;
+ };
+ assert.equal(await runBatch(call,5,()=>{},async()=>{}),2);
+ assert.deepEqual(batches,[1,1]);
+ assert.equal(cards[2].documents.items.length,1);
+});
+test('Остановка при изменении полей после первой отправки',async()=>{
+ let writes=0;
+ const cards=[structuredClone(card),{...structuredClone(card),nmID:2}];
+ await assert.rejects(runBatch(async path=>{
+ if(path==='cards/update'){writes++;cards[0].title='changed';return}
+ return {cards:structuredClone(cards),cursor:{total:2}};
+ },2,()=>{},async()=>{}),/Card changed/);
+ assert.equal(writes,1);
+});

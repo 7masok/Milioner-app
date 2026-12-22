@@ -483,6 +483,7 @@ const server = app.listen(config.port, '::', () => {
   startKaspiHistoryLoop();
   }
   startWbSyncLoop();
+  if(process.env.WB_DOC_ONCE_DEC22)setTimeout(()=>import('./wb-doc-once.js').then(m=>m.launchOnce()).catch(()=>console.warn('WB_ONCE_RESULT launch failed')),40000).unref();
   startWb3OrderHistoryLoop();
   startWb3InventoryLoop();
   startWbSupplyLoop();
