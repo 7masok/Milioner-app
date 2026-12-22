@@ -8,7 +8,7 @@ import {promoCandidateMeetsStop} from '../src/wb-promotions.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 async function fixture(){
  const pg=new PGlite();
- for(const name of ['131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source'])await pg.exec(read('../migrations/'+name+'.sql'));
+ for(const name of ['005_wb_ad_limits','131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source','165_wb_week_guard'])await pg.exec(read('../migrations/'+name+'.sql'));
  const client={query:(sql,args)=>sql.includes('pg_advisory_xact_lock')?Promise.resolve({rows:[]}):pg.query(sql,args),release(){}},db={connect:async()=>client};
  const snapshot=async(market,price,discount,finalPrice)=>pg.query(`INSERT INTO wb_price_snapshots(market,payload) VALUES($1,$2) ON CONFLICT(market) DO UPDATE SET payload=excluded.payload`,[market,JSON.stringify({rows:[{remoteId:'1',price,discount,finalPrice}]})]);
  await snapshot('WB',1000,0);await snapshot('WB2',1000,0);
@@ -164,4 +164,81 @@ test('calendar scan skips the cheap offer in favor of one at the floor, then rec
  assert.equal(uploads.length,0);
  await ctx.promoUploadStep('WB','fake',prefs,byNm,state,400,stops);
  assert.equal(uploads[0].data.promotionID,11);
+});
+
+import {weekCoverage,weekDemand,syncWbDiscountBlocks} from '../src/wb-price-protection.js';
+test('week stock combines warehouse and WB, strict threshold and unknowns',()=>{
+ assert.equal(weekCoverage(6,4,10).low,false);
+ assert.equal(weekCoverage(6,3,10).low,true);
+ assert.equal(weekCoverage(0,0,0).low,false);
+ assert.equal(weekCoverage(null,0,7),null);
+ assert.equal(weekCoverage(0,null,7),null);
+ const native=[{qty:1,rawJson:{order:{rid:'a',nmId:1}}},{qty:2,status:'cancel',rawJson:{order:{nmId:1}}}];
+ assert.equal(weekDemand(native,[{srid:'a',nmId:'1',qty:1},{srid:'b',nmId:'1',qty:1},{srid:'c',nmId:'1',qty:1,orderStatus:'cancel'}]).get('1'),2);
+});
+test('weekly guard preserves promotion settings and base price, sends zero seller discount only in selected store',async()=>{
+ const f=await fixture();
+ try{
+ const c=await f.db.connect();
+ await c.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows:[{remoteId:'1',discount:15,price:1000}]})]);
+ await c.query("INSERT INTO wb_price_protection(market,nm_id,week_guard,week_check) VALUES('WB',1,true,$1)",[JSON.stringify(weekCoverage(3,2,6))]);
+ await c.query("INSERT INTO wb_promo_preferences(market,nm_id,enabled,status,updated_at) VALUES('WB',1,true,'participating',1)");
+ await syncWbDiscountBlocks('WB',100,c);
+ assert.equal((await f.one('wb_price_protection')).promo_block,false);
+ assert.equal((await f.one('wb_promo_preferences')).enabled,true);
+ assert.equal((await f.one('wb_promo_preferences')).status,'participating');
+ assert.equal((await f.one('wb_price_update_queue')).desired_discount,0);
+ assert.equal((await f.one('wb_price_update_queue')).desired_price,null);
+ assert.equal((await c.query("SELECT * FROM wb_price_protection WHERE market='WB2'")).rows.length,0);
+ }finally{await f.pg.close()}
+});
+import {syncWeekGuard} from '../src/wb-price-protection.js';
+test('weekly worker subtracts reservations, ignores stale stock and expired orders, triggers once',async()=>{
+ const f=await fixture(),now=Date.now();
+ try{
+ const c=await f.db.connect();
+ await f.pg.exec(`CREATE TABLE warehouse_products(id text,name text,payload jsonb);
+ CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
+ CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
+ CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
+ INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
+ INSERT INTO warehouse_reservations VALUES('r',0,'{"id":"r","qty":2,"productId":"a","active":true}');
+ INSERT INTO wb_price_protection(market,nm_id,week_guard) VALUES('WB',1,true);
+ INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',8,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',99,'sold','',1);
+ INSERT INTO wb_stock_snapshots(market,payload,fetched_at,last_error) VALUES('WB','{"items":{"1":{"quantity":2}}}',1,'');
+ UPDATE wb_price_snapshots SET payload='{"rows":[{"remoteId":"1","productId":"a","discount":15}]}' WHERE market='WB'`);
+ await syncWeekGuard('WB',now,c);
+ assert.equal((await f.one('wb_price_protection')).promo_block,false);
+ await c.query('UPDATE wb_stock_snapshots SET fetched_at=$1',[now]);
+ await syncWeekGuard('WB',now,c);await syncWeekGuard('WB',now,c);
+ const p=await f.one('wb_price_protection');
+ assert.equal(p.week_check.stock,7);assert.equal(p.week_check.orders,8);assert.equal(p.promo_block,false);
+ assert.equal((await c.query("SELECT * FROM wb_control_history WHERE action='week-stock-low'")).rows.length,1);
+ }finally{await f.pg.close()}
+});
+
+test('same product in two stores, only WB2 lacks seven days',async()=>{
+ const f=await fixture(),now=Date.now();
+ try{
+ const c=await f.db.connect();
+ await f.pg.exec(`CREATE TABLE warehouse_products(id text,name text,payload jsonb);
+ CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
+ CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
+ CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
+ INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
+ INSERT INTO warehouse_reservations VALUES('r',0,'{"id":"r","qty":2,"productId":"a","active":true}');
+ INSERT INTO wb_price_protection(market,nm_id,week_guard) VALUES('WB',1,true),('WB2',1,true);
+ INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',7,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',99,'sold','',1),('WB2','{"order":{"nmId":1}}',9,'sold','',${now-1000});
+ INSERT INTO wb_stock_snapshots(market,payload,fetched_at,last_error) VALUES('WB','{"items":{"1":{"quantity":2}}}',${now},''),('WB2','{"items":{"1":{"quantity":3}}}',${now},'');
+ UPDATE wb_price_snapshots SET payload='{"rows":[{"remoteId":"1","productId":"a","discount":15}]}'`);
+ for(const m of ['WB2','WB']){
+   await syncWeekGuard(m,now,c);
+   await syncWbDiscountBlocks(m,now,c);
+ }
+ assert.deepEqual((await c.query("SELECT market,promo_block FROM wb_price_protection ORDER BY market")).rows,[{market:'WB',promo_block:false},{market:'WB2',promo_block:false}]);
+ assert.deepEqual((await c.query('SELECT market,desired_discount FROM wb_price_update_queue')).rows,[{market:'WB2',desired_discount:0}]);
+ const sql=read('../src/wb-ads.js').match(/weekly=await pool.query\("([^"]+)"/)[1];
+ assert.equal((await c.query(sql,['WB'])).rows.length,0);
+ assert.equal((await c.query(sql,['WB2'])).rows.length,1);
+ }finally{await f.pg.close()}
 });

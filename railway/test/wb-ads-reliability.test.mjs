@@ -365,3 +365,18 @@ test('the next stats slot picks campaigns not checked in the preceding batch', a
  assert.equal(ids.length,50);
  assert.deepEqual(ids.slice(0,10),[51,52,53,54,55,56,57,58,59,60]);
 });
+
+import {applyWeekAdGuard} from '../src/wb-ad-inventory.js';
+test('weekly price guard pauses all exact campaigns, blocks starts and leaves unrelated items alone',async()=>{
+ const rows=[1,2,3,4,5].map(id=>({...campaign(id,id===5?11:9,0),nmIds:id===3?[44]:id===4?[11,44]:[11]}));
+ const inv=applyWeekAdGuard(new Map(rows.map(r=>[r.id,{known:true,available:4}])),rows,new Set(['11']));
+ assert.match(stockBlock(inv.get(5)),/7 дней/);
+ assert.equal(stockBlock(inv.get(3)),'');
+ const h=harness([limit(5,{scheduleEnabled:true,startTime:'00:00'})]);
+ h.context.weekInv=inv;
+ vm.runInContext('inventoryFor=async()=>weekInv',h.context);
+ await h.api.enforce('WB',{day:h.api.localDate(),campaigns:rows});
+ assert.equal(h.calls.length,2);
+ for(const id of [1,2])assert.ok(h.calls.some(x=>x.endsWith('/pause?id='+id)));
+ assert.equal(h.queries.filter(q=>q.sql.includes('week_paused=wb_ad_limits')&&q.args[3]).length,2);
+});
