@@ -140,6 +140,7 @@ function updatePriceBulkTools(indexed=priceVisibleRows()){
   const isWb=priceIsWbMarket(),selection=priceSelection(),visibleIds=indexed.filter(({row})=>!row.error).map(({row})=>priceSelectionId(row)).filter(Boolean),
     selectedVisible=visibleIds.filter(id=>selection.has(id)).length;
   if(tools){tools.hidden=!priceCanSelect();tools.classList.toggle('kaspi',priceUi.market==='Kaspi');}
+  const docs=document.getElementById('priceBulkDocuments');if(docs)docs.hidden=!isWb;
   if(night)night.hidden=true;
   for(const button of [enable,disable,protection,stop])if(button)button.hidden=!isWb;
   if(price)price.textContent=isWb?'Цена / скидка':'Изменить цену';
@@ -896,6 +897,75 @@ window.removeInlinePromoStop=async function(index){
   }catch(error){alert(priceErrorText(error))}
 };
 
+function documentSelection(){
+ const selected=priceSelection();
+ return priceVisibleRows().filter(({row})=>row.market===priceUi.market&&selected.has(priceSelectionId(row))).map(({row})=>({id:String(row.remoteId),name:row.name||row.sku||row.remoteId}));
+}
+window.openPriceDocuments=async function(){
+ if(!priceIsWbMarket())return;
+ const market=priceUi.market,label=window.WB3_ONLY?'WB3':market==='WB'?'WB1':market;
+ const rows=documentSelection(),ids=[...new Set(rows.map(x=>x.id))];
+ showSheet('<h3>Документы · '+label+'</h3><div id="wbDocsDialog" role="status">Проверяю статус…</div>');
+ const box=document.getElementById('wbDocsDialog');
+ const active=()=>box.isConnected&&document.getElementById('modal')?.classList.contains('open')&&priceUi.market===market;
+ async function request(action){
+  const response=await fetch(MILLIONER_API+'/api/market-prices/document-mark',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({market,accountLabel:label,action,...(action==='start'?{remoteIds:ids,confirm:true}:{})})});
+  const data=await response.json();
+  if(!data.ok||!response.ok)throw Error(data.error||'Нет связи с сервером');
+  return data.job;
+ }
+ const details=(title,list)=>list.length?'<details style="margin:10px 0"><summary>'+title+' · '+list.length+'</summary><div style="max-height:24vh;overflow:auto">'+list.map(x=>'<div class="item">'+pEsc(x)+'</div>').join('')+'</div></details>':'';
+ function renderJob(j){
+  const done=j.verified.length+j.already.length+j.skipped.length;
+  const sent=new Set(j.sent);
+  box.innerHTML='<b>'+pEsc(j.stage)+'</b><progress style="width:100%;display:block;margin:12px 0" max="'+j.total+'" value="'+done+'"></progress>'+
+   '<div>Проверено '+done+' из '+j.total+'</div><div>Новых отметок подтверждено · '+j.verified.length+'</div><div>Уже стояли · '+j.already.length+'</div>'+
+   details('Пропущены',j.skipped.map(x=>x.nm+' · '+x.reason))+details('Отправлены, не подтверждены',j.remaining.filter(id=>sent.has(id)))+
+   details('Не отправлены',j.remaining.filter(id=>!sent.has(id)))+
+   (j.running?'<p class="muted">Можно закрыть окно. Для проверки снова нажмите «Документы не требуются».</p>':'<button type="button" class="btn" id="docsDone">Закрыть</button>');
+  if(!j.running){
+   for(const id of [...j.verified,...j.already])priceSelection(market).delete(String(id));
+   box.querySelector('#docsDone').onclick=()=>{closeModal();paintPrices()};
+   paintPrices();
+  }
+ }
+ async function watch(job){
+  if(!active())return;
+  renderJob(job);
+  if(!job.running)return;
+  setTimeout(async()=>{
+   if(!active())return;
+   try{
+    const next=await request('status');
+    if(next?.run!==job.run)throw Error('Нет статуса этой задачи. Проверьте отметки перед новым запуском.');
+    watch(next);
+   }catch(e){box.textContent='Не удалось обновить статус. Откройте окно повторно. '+e.message}
+  },4000);
+ }
+ try{
+  const last=await request('status');
+  if(!active())return;
+  if(last?.running||(!ids.length&&last))return watch(last);
+  if(!ids.length){box.textContent='Отметьте товары галочками или нажмите «Выбрать все».';return}
+  box.innerHTML='<b>Документы не требуются · '+ids.length+'</b>'+details('Проверить список',rows.map(x=>x.name+' · '+x.id))+
+   '<p class="muted">Только отмеченные товары в текущем фильтре. Карточки с документами или готовой отметкой пропустим.</p>'+
+   '<label style="display:flex;gap:10px;align-items:flex-start;margin:14px 0"><input type="checkbox" style="width:22px;height:22px;flex:none" id="docsConfirm">Подтверждаю, что для этих товаров документы не требуются и я их не прикреплял</label>'+
+   '<button type="button" class="btn dark" style="width:100%" id="docsStart" disabled>Поставить галочку · '+ids.length+'</button>'+
+   (last?'<button type="button" class="btn" id="docsLast" style="width:100%;margin-top:8px">Последний результат</button>':'');
+  const confirm=box.querySelector('#docsConfirm'),start=box.querySelector('#docsStart');
+  if(last)box.querySelector('#docsLast').onclick=()=>watch(last);
+  confirm.onchange=()=>{start.disabled=!confirm.checked};
+  start.onclick=async()=>{
+   if(!active()||!confirm.checked||start.disabled)return;
+   const now=new Set(documentSelection().map(x=>x.id));
+   if(now.size!==ids.length||ids.some(id=>!now.has(id))){box.textContent='Выбор изменился. Откройте окно заново.';return}
+   start.disabled=true;
+   box.textContent='Запускаю проверку…';
+   try{watch(await request('start'))}catch(e){box.textContent=e.message+' Откройте окно снова для проверки статуса.'}
+  };
+ }catch(e){box.textContent='Проверка недоступна. '+e.message}
+};
 let priceBulkStopContext=null;
 window.openPriceBulkPromoStop=function(){
  if(!priceIsWbMarket())return;

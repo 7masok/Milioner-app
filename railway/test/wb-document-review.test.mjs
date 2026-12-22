@@ -65,3 +65,50 @@ test('Котики WB1 — одна запись, пропуск похожег�
  c.documents.items=[{id:5}];await assert.rejects(go(),/eligible/);delete c.documents.items;
  assert.equal(await go(),1);assert.equal(await go(),0);assert.equal(writes,1);
 });
+
+import {documentIds,processSelection,registerDocuments} from '../src/wb-documents-bulk.js';
+import {scopeValue} from '../src/unified-warehouse-model.js';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+test('Выборка, готовая отметка, вложение, пропуск, контроль партии',async()=>{
+ const cards=Array.from({length:7},(_,i)=>({...structuredClone(card),nmID:i+1}));
+ cards[1].documents.excludeDocuments=true;cards[2].documents.items=[{id:1}];
+ const job={already:[],sent:[],verified:[],skipped:[]},updates=[];
+ const call=async(path,body)=>{
+  if(path==='cards/update'){
+   updates.push(body.map(c=>c.nmID));
+   for(const c of body)cards[c.nmID-1].documents=c.documents;
+   return {};
+  }
+  return {cards:structuredClone(cards),cursor:{total:cards.length}};
+ };
+ await processSelection(call,documentIds(['1','1','2','3','5','7','8']),job,async()=>{});
+ assert.deepEqual(updates,[[1],[5,7]]);assert.deepEqual(job.verified,[1,5,7]);assert.deepEqual(job.already,[2]);
+ assert.deepEqual(job.skipped.map(s=>s.nm),[3,8]);assert.equal(documentIds(['0']),null);
+ cards[0].documents.excludeDocuments=false;cards[4].documents.excludeDocuments=false;
+ const failed={already:[],sent:[],verified:[],skipped:[]};
+ await assert.rejects(processSelection(call,[1,5],failed,async()=>{cards[0].title='changed'}),/changed/);
+ assert.deepEqual(failed.sent,[1]);
+});
+test('Кабинет WB3 сохраняет метку при маршрутизации. Запуск требует явного подтверждения',()=>{
+ const data=scopeValue({market:'WB3',accountLabel:'WB3',remoteIds:['12']},false);
+ assert.equal(data.market,'WB');assert.equal(data.accountLabel,'WB3');
+ let handler;registerDocuments({post(...args){handler=args.at(-1)}});
+ const res={status(code){assert.equal(code,400);return this},json(data){assert.equal(data.ok,false)}};
+ handler({body:{market:'WB',accountLabel:'WB1',action:'start',remoteIds:['1']}},res);
+ handler({body:{market:'WB2',accountLabel:'WB1',action:'status'}},res);
+});
+test('Видимый выбор учитывает поиск, скрытие, ошибки и кабинет',()=>{
+ const source=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
+ const ctx={window:{},KEY:'fixture',localStorage:{getItem:()=>null},document:{getElementById:()=>null,querySelectorAll:()=>[]}};
+ vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,`window.select=(market,rows)=>{
+ priceUi.market=market;priceUi.q='кот';priceCache.set(market,{rows});
+ priceSelected[market]=new Set(['1','2','3','4','5']);
+ priceUi.hidden[market]=[priceRowKey(rows[1])];
+ return documentSelection().map(x=>x.id).join(',')};})();`),ctx);
+ for(const market of ['WB','WB2','WB3']){
+ const rows=Array.from({length:6},(_,i)=>({remoteId:String(i+1),market,name:'Кот'}));
+ rows[2].error='missing';rows[3].name='Дом';rows[4].market='Kaspi';
+ assert.equal(ctx.window.select(market,rows),'1');
+ }
+});

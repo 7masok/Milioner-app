@@ -56,6 +56,7 @@ import { aiAssistantRouter } from './ai-assistant.js';
 import { pricesRouter, startWbPriceSyncLoop } from './prices.js';
 import { wbPromotionsRouter, startWbPromotionLoop } from './wb-promotions.js';
 import { wbPriceProtectionRouter } from './wb-price-protection.js';
+import {registerDocuments} from './wb-documents-bulk.js';
 import { wbCardGroupsRouter } from './wb-card-groups.js';
 import { wbHourlyOrdersRouter, logWbHourlyOrders } from './wb-hourly-orders.js';
 import { registerDeveloperGuideRoutes } from './developer-guide.js';
@@ -390,6 +391,7 @@ app.use('/api', pricesRouter);
 app.use('/api', ozonProtectionRouter);
 app.use('/api', wbPromotionsRouter);
 app.use('/api', wbPriceProtectionRouter);
+registerDocuments(app);
 app.use('/api', wbCardGroupsRouter);
 app.use('/api', wbHourlyOrdersRouter);
 app.use('/api', aiAssistantRouter);
@@ -483,7 +485,6 @@ const server = app.listen(config.port, '::', () => {
   startKaspiHistoryLoop();
   }
   startWbSyncLoop();
-  if(process.env.WB_DOC_ONCE_DEC22)setTimeout(()=>import('./wb-doc-once.js').then(m=>m.launchOnce()).catch(()=>console.warn('WB_ONCE_RESULT launch failed')),40000).unref();
   startWb3OrderHistoryLoop();
   startWb3InventoryLoop();
   startWbSupplyLoop();
