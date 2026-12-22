@@ -52,7 +52,8 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    const [row]=await query('SELECT payload,fetched_at FROM wb_price_snapshots WHERE market=$1',[m]);
    return {at:row?.fetched_at,items:new Map((row?.payload?.rows||[]).map(p=>[Number(p.remoteId),p]))};
  }
- async function apply(r,p,at){
+ const duplicateKey=list=>list.map(c=>c.id).sort((a,b)=>a-b).join(',');
+ async function apply(r,p,at,confirmed){
    const m=r.market,n=Number(r.nm),args=[m,n];
    const update=(sql,...values)=>query('UPDATE wb_price_ads SET '+sql+' WHERE market=$1 AND nm=$2',args.concat(values));
    const call=(path,method='GET',body)=>api(m,path,method,body);
@@ -65,6 +66,11 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
          await update('enabled=false,creating=false,retry=0');return;
        }
        if(r.creating)return;
+       const duplicate=duplicateKey(await choices(m,n));
+       if(duplicate&&duplicate!==confirmed){
+         await update('enabled=false,retry=0,note=$3','Уже есть реклама. Выберите кампанию или подтвердите создание новой.');
+         return;
+       }
        const claimed=await query('UPDATE wb_price_ads SET creating=true,note=$3 WHERE market=$1 AND nm=$2 AND NOT creating AND cid IS NULL AND enabled RETURNING nm',[m,n,'Ожидаем подтверждения создания от WB']);
        if(!claimed.length)return;
        try{
@@ -150,6 +156,11 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
      }else{
        const {lo,hi}=bounds(req.body);
        const current=await read(m,n);
+       if(!current?.cid&&req.body.campaignId==null&&!current?.creating){
+         const duplicates=duplicateKey(await choices(m,n));
+         if(duplicates&&(req.body.retryVersion!=null||duplicates!==req.body.confirmDuplicate))
+           throw Object.assign(Error('У товара уже есть реклама. Обновите список и подтвердите выбор.'),{status:409});
+       }
        if(req.body.manualCpm===true){
          if(current?.cid||current?.creating||current?.enabled||req.body.campaignId!=null||
              (current?.version||null)!==req.body.version)throw Object.assign(Error('Обновите статус кампании'),{status:409});
@@ -159,12 +170,20 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
          if(!changed.length)throw Object.assign(Error('Обновите карточку'),{status:409});
        }else if(req.body.campaignId!=null){
          const id=Number(req.body.campaignId);
-         if(current?.cid||current?.creating||!Number.isSafeInteger(id)||id<=0||
-            !(await choices(m,n)).some(c=>c.id===id)||await managed(m,id))
+         const list=await choices(m,n),target=list.find(c=>c.id===id&&!c.blocked);
+         const old=Number(current?.cid);
+         if(current?.creating||!Number.isSafeInteger(id)||id<=0||!target||await managed(m,id))
            throw Object.assign(Error('Кампания недоступна для привязки. Обновите список.'),{status:409});
-         const bound=await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled,cid) VALUES($1,$2,$3,$4,true,$5)
-          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,note='',retry=0
-          WHERE wb_price_ads.cid IS NULL AND NOT wb_price_ads.creating RETURNING cid`,[m,n,lo,hi,id]);
+         if(old&&(req.body.replaceId!==old||req.body.version!==current.version||current.running||
+           !list.some(c=>c.id===old&&!c.active)))
+           throw Object.assign(Error('Проверьте статус старой кампании. Для замены она должна быть остановлена в WB.'),{status:409});
+         const bound=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,cid,manual_cpm,running,note)
+          VALUES($1,$2,$3,$4,true,$5,$6,$7,CASE WHEN $7 THEN 'Запущена' ELSE '' END)
+          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,note=excluded.note,retry=0,
+            manual_cpm=$6,running=$7,bid='',funding=''
+          WHERE NOT a.creating AND (a.cid IS NULL AND $8::bigint IS NULL OR
+            a.cid=$8 AND a.xmin::text=$9 AND NOT a.running) RETURNING cid`,
+          [m,n,lo,hi,id,!!target.manual,!!target.active,old||null,current?.version||null]);
          if(!bound.length)throw Object.assign(Error('Кампания уже привязана'),{status:409});
        }else if(req.body.retryVersion!=null){
          if(!refused(current?.note)||current.version!==req.body.retryVersion||
@@ -181,12 +200,16 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        }
      }
      const row=await read(m,n);
-     if(row)await apply(row,p,at);
+     if(row)await apply(row,p,at,req.body.confirmDuplicate);
    });
    const r=await read(m,n);
    const blocked=!r?.cid&&refused(r?.note);
-   const available=r?.cid||r?.creating?[]:await choices(m,n).catch(()=>[]);
-   res.json({ok:true,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
+   const list=r?.creating?[]:await choices(m,n).catch(()=>null);
+   const available=(list||[]).filter(c=>!c.blocked&&c.id!==Number(r?.cid));
+   const unavailable=(list||[]).filter(c=>c.blocked&&c.id!==Number(r?.cid)).map(c=>'№ '+c.id+' · '+c.blocked);
+   const duplicate=!r?.cid&&list?duplicateKey(list):'';
+   const canReplace=!r?.running&&list?.some(c=>c.id===Number(r?.cid)&&!c.active);
+   res.json({ok:true,unavailable,duplicate,canReplace,listUnavailable:!list,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);

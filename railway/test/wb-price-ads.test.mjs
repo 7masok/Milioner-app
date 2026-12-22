@@ -110,3 +110,32 @@ test('manual CPM after legacy refusal: exact zone minima, manual funding only',a
  }finally{await db.close()}
 });
 
+
+test('existing WB ads require duplicate confirmation and stopped binding can switch to active manual CPM without a start',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[p]}),Date.now()]);
+  const other={id:7,active:true,manual:true},old={id:8,manual:true};
+  const calls=[];
+  const svc=priceAds({db,choices:async()=>[other,old],api:async(m,path)=>calls.push(path),check:async()=> 'Нет остатка'});
+  let result;
+  const save=body=>svc.handle({method:'PUT',params:{market:'WB2',nm:'42'},body:{enabled:true,min:300,max:350,...body}},{json:x=>result=x});
+  await assert.rejects(save({manualCpm:true,version:null}),/уже есть/);
+  await assert.rejects(save({confirmDuplicate:'7'}),/уже есть/);
+  await save({campaignId:8});
+  assert.ok(result.canReplace);
+  const change={campaignId:7,replaceId:8,version:result.version};
+  await assert.rejects(save({...change,version:'old'}),/статус/);
+  other.blocked=true;
+  await assert.rejects(save(change),/недоступна/);
+  other.blocked=false;old.active=true;
+  await assert.rejects(save(change),/статус/);
+  old.active=false;
+  await save(change);
+  assert.equal(Number(result.id),7);
+  assert.ok(result.manual&&result.running);
+  assert.equal(result.note,'Запущена');
+  assert.deepEqual(calls,[]);
+ }finally{await db.close()}
+});

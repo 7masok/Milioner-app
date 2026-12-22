@@ -296,13 +296,22 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
 
 
      let picker;
-     if(!r.id&&r.available?.length){
+     if((!r.id||r.canReplace)&&r.available?.length){
        picker=document.createElement('select');
        picker.style.cssText='width:100%;margin:8px 0;padding:10px;border:1px solid #ddd;border-radius:10px;background:white';
        picker.setAttribute('aria-label','Кампания WB для этого товара');
-       picker.add(new Option('Создать с ручной ставкой',''));
-       for(const c of r.available)picker.add(new Option(c.name+' · № '+c.id,String(c.id)));
+       picker.add(new Option(r.id?'Текущая № '+r.id+' · сменить':'Выберите кампанию',''));
+       for(const c of r.available)picker.add(new Option(c.name+' · № '+c.id+(c.active?' · активна':''),String(c.id)));
+       if(!r.id)picker.add(new Option('Создать ещё одну','new'));
        this.querySelector('.rule-fields').append(picker);
+     }
+     const hint=r.listUnavailable?'Список рекламы WB пока недоступен':
+       r.id&&!r.canReplace&&r.available?.length?'Для замены дождитесь статуса «На паузе» или «Готова к запуску» в сводке WB.':
+       r.unavailable?.length?'Недоступны для привязки: '+r.unavailable.join(', '):'';
+     if(hint){
+       const note=document.createElement('div');
+       note.className='muted';note.textContent=hint;
+       this.querySelector('.rule-fields').append(note);
      }
      const swap=document.createElement('button');
      swap.type='button';swap.className='btn';swap.textContent='Поменять местами';
@@ -347,9 +356,11 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        clear();result();button.style.display="";
        this.querySelector('.rule-fields').hidden=!toggle.checked;
        button.hidden=!toggle.checked&&!r.enabled;
-       if(toggle.checked&&picker?.value){
-         button.textContent='Привязать и включить по цене';
-         notice('Ставка изменится на минимум WB. Если цена в диапазоне, реклама сможет запуститься с текущим бюджетом.','wait');
+       if(toggle.checked&&!r.id&&r.listUnavailable){button.hidden=true;return}
+       if(toggle.checked&&!r.id&&picker&&!picker.value){button.hidden=true;return notice('Есть реклама. Выберите кампанию.','wait')}
+       if(toggle.checked&&Number(picker?.value)>0){
+         button.textContent=r.id?'Заменить привязку':'Привязать и включить по цене';
+         notice('Вне диапазона — пауза. При автозапуске ставка изменится на минимум WB. Если цена в диапазоне, реклама сможет запуститься с текущим бюджетом.','wait');
          return;
        }
        if(!r.id){
@@ -369,9 +380,13 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      swap.onclick=()=>{[lo.value,hi.value]=[hi.value,lo.value];lo.oninput()};
      button.onclick=()=>{
        if(toggle.checked&&!validate()){msg.scrollIntoView({block:'nearest'});return}
+       const chosen=Number(picker?.value)||0;
+       if(toggle.checked&&!r.id&&picker&&!picker.value)return;
+       if(toggle.checked&&r.id&&chosen&&!confirm('Заменить № '+r.id+' на № '+chosen+'? Старая кампания останется в WB. Новая будет управляться по цене.'))return;
+       if(toggle.checked&&!r.id&&!chosen&&r.duplicate&&!confirm('У товара уже есть реклама № '+r.duplicate+'. Создать ещё одну кампанию?'))return;
        button.disabled=true;
        this.previousId=r.id;
-       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&picker?.value?{campaignId:Number(picker.value)}:!r.id&&toggle.checked?{manualCpm:true,version:r.version}:{})});
+       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&chosen?{campaignId:chosen,...(r.id?{replaceId:Number(r.id),version:r.version}:{})}:!r.id&&toggle.checked?{manualCpm:true,version:r.version,...(r.duplicate?{confirmDuplicate:r.duplicate}:{})}:{})});
      };
    }catch(e){
      this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
