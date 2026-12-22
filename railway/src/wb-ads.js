@@ -444,7 +444,7 @@ async function fetchCampaigns(marketName, previous) {
       nameSource: label ? (customName ? 'wb' : label.apiName ? 'default' : 'missing') : prior.nameSource,
       status: Number(row?.status ?? row?.statusId ?? 0),
       paymentType: String(row?.settings?.payment_type || row?.payment_type || row?.paymentType || ''),
-      bidType: String(row?.bid_type || row?.bidType || ''),
+      bidType: String(row?.bid_type || row?.settings?.bid_type || row?.bidType || ''),
       // Never carry yesterday's totals into a new day when WB statistics are
       // temporarily unavailable. Otherwise an auto-resumed campaign is paused
       // again immediately using yesterday's spend.
@@ -652,14 +652,20 @@ const priceControl=priceAds({
  },
  choices:async(m,n)=>{
    const snap=await storedSnapshot(m);
-   if(!snap?.listAt||Date.now()-snap.listAt>70*60000)return [];
-   const candidates=snap.campaigns.filter(c=>[4,11].includes(Number(c.status))&&c.bidType==='unified'&&c.paymentType==='cpm'&&c.nmIds?.length===1&&Number(c.nmIds[0])===n);
+   if(!snap?.listAt||Date.now()-snap.listAt>70*60000||!Array.isArray(snap.campaigns))
+     throw Object.assign(Error('Дождитесь обновления списка рекламы WB'),{status:409});
+   const candidates=snap.campaigns.filter(c=>[4,9,11].includes(Number(c.status))&&c.nmIds?.some(id=>Number(id)===n));
    if(!candidates.length)return [];
-   const excluded=new Set(await wbCampaignGroups.experiments.managedIds(m));
+   const tests=new Set(Array.from(await wbCampaignGroups.experiments.managedIds(m),Number)),excluded=new Set();
    for(const r of await priceControl.records(m))if(r.cid)excluded.add(Number(r.cid));
    const limits=await rules(m);
-   return candidates.filter(c=>!excluded.has(Number(c.id))&&!limits.get(Number(c.id))?.scheduleEnabled&&!limits.get(Number(c.id))?.manualPaused)
-     .map(c=>({id:Number(c.id),name:c.name}));
+   return candidates.map(c=>{
+     const id=Number(c.id),rule=limits.get(id)||{};
+     return {id,name:c.name,active:Number(c.status)===9,manual:c.bidType==='manual',
+       blocked:tests.has(id)?'участвует в тесте':rule.manualPaused?'ручной стоп':rule.scheduleEnabled?'расписание':
+         excluded.has(id)?'уже привязана':c.nmIds.length!==1?'несколько товаров':
+         !['manual','unified'].includes(c.bidType)||c.paymentType!=='cpm'?'нужна CPM':''};
+   });
  },
  api:async(m,path,method,body)=>{
    const token=await tokenFor(m);
