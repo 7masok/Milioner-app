@@ -112,3 +112,43 @@ test('Видимый выбор учитывает поиск, скрытие, �
  assert.equal(ctx.window.select(market,rows),'1');
  }
 });
+
+import {advance,newJob,publicJob} from '../src/wb-documents-bulk.js';
+test('Сохранение перед отправкой, потеря ответа и восстановление после перезапуска',async()=>{
+ const cards=[1,2,3].map(nmID=>({...structuredClone(card),nmID}));
+ cards[2].documents.excludeDocuments=true;
+ let saved,job=newJob('WB1',[1,2,3]);
+ const save=async()=>{saved=JSON.stringify(job)};
+ const requests=[];
+ const call=async(path,body)=>{
+  if(path!=='cards/update')return {cards:structuredClone(cards),cursor:{total:3}};
+  assert.deepEqual(JSON.parse(saved).checking,body.map(x=>x.nmID));
+  for(const c of body){cards[c.nmID-1].documents=c.documents;requests.push(c.nmID)}
+  if(requests.length===1)throw Error('network');
+ };
+ await assert.rejects(advance(call,job,save),/network/);
+ job=JSON.parse(saved);
+ assert.deepEqual(publicJob(job).remaining,[1,2]);
+ await advance(call,job,save);
+ job=JSON.parse(saved);
+ await advance(call,job,save);
+ assert.deepEqual(requests,[1,2]);assert.deepEqual(job.verified,[1,2]);
+ assert.deepEqual(job.already,[3]);assert.equal(job.running,false);
+ assert.equal(publicJob(job).hashes,undefined);
+});
+test('Неподтверждённая запись не дублируется и не открывает следующую партию',async()=>{
+ const cards=[1,2].map(nmID=>({...structuredClone(card),nmID}));
+ const job=newJob('WB2',[1,2]);let writes=0;
+ const call=async path=>path==='cards/update'?++writes:{cards,cursor:{total:2}};
+ for(let i=0;i<12&&job.running;i++)await advance(call,job,async()=>{});
+ assert.equal(writes,1);assert.equal(job.running,false);
+ assert.deepEqual(publicJob(job).remaining,[1,2]);
+});
+test('После отказа 429 запись снова доступна для отправки',async()=>{
+ const job=newJob('WB3',[1]);
+ await assert.rejects(advance(async path=>{
+  if(path==='cards/update')throw Error('WB HTTP 429');
+  return {cards:[card],cursor:{total:1}};
+ },job,async()=>{}),/429/);
+ assert.deepEqual(job.sent,[]);assert.deepEqual(job.checking,[]);
+});

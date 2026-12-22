@@ -30,7 +30,11 @@ export function contentClient(token){
   await wait(Math.max(0,6100-(Date.now()-last)));last=Date.now();
   const r=await fetch('https://content-api.wildberries.ru/content/v2/'+path,{method:'POST',redirect:'error',
    headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
-  if(!r.ok)throw Error('WB HTTP '+r.status);
+  if(!r.ok){
+   const raw=r.headers.get('Retry-After')||r.headers.get('X-RateLimit-Retry');
+   const ms=Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now();
+   throw Object.assign(Error('WB HTTP '+r.status),{retryMs:ms>0?ms:0});
+  }
   const data=await r.json();
   if(data.error)throw Error('WB rejected request');
   return data;

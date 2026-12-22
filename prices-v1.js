@@ -918,12 +918,15 @@ window.openPriceDocuments=async function(){
  const details=(title,list)=>list.length?'<details style="margin:10px 0"><summary>'+title+' · '+list.length+'</summary><div style="max-height:24vh;overflow:auto">'+list.map(x=>'<div class="item">'+pEsc(x)+'</div>').join('')+'</div></details>':'';
  function renderJob(j){
   const done=j.verified.length+j.already.length+j.skipped.length;
+  const opened=new Set([...box.querySelectorAll('details[open]')].map(x=>x.querySelector('summary').textContent.split(' · ')[0]));
   const sent=new Set(j.sent);
   box.innerHTML='<b>'+pEsc(j.stage)+'</b><progress style="width:100%;display:block;margin:12px 0" max="'+j.total+'" value="'+done+'"></progress>'+
-   '<div>Проверено '+done+' из '+j.total+'</div><div>Новых отметок подтверждено · '+j.verified.length+'</div><div>Уже стояли · '+j.already.length+'</div>'+
-   details('Пропущены',j.skipped.map(x=>x.nm+' · '+x.reason))+details('Отправлены, не подтверждены',j.remaining.filter(id=>sent.has(id)))+
-   details('Не отправлены',j.remaining.filter(id=>!sent.has(id)))+
-   (j.running?'<p class="muted">Можно закрыть окно. Для проверки снова нажмите «Документы не требуются».</p>':'<button type="button" class="btn" id="docsDone">Закрыть</button>');
+   '<div>С отметкой WB · '+(j.verified.length+j.already.length)+' из '+j.total+'</div><div>Новых отметок подтверждено · '+j.verified.length+'</div><div>Уже стояли · '+j.already.length+'</div>'+
+   details('Пропущены',j.skipped.map(x=>x.nm+' · '+x.reason))+details('Ждут подтверждения WB',j.remaining.filter(id=>sent.has(id)))+
+   details(j.running?'В очереди':'Не отправлены',j.remaining.filter(id=>!sent.has(id)))+
+   (j.running?'<p class="muted">Задание сохранено. Можно закрыть приложение. Результат будет здесь после обработки.</p><button id="docsHide" type="button" class="btn dark" style="width:100%">Закрыть и продолжить в фоне</button>':'<button type="button" class="btn" id="docsDone">Закрыть</button>');
+  for(const el of box.querySelectorAll('details'))el.open=opened.has(el.querySelector('summary').textContent.split(' · ')[0]);
+  if(j.running)box.querySelector('#docsHide').onclick=()=>closeModal();
   if(!j.running){
    for(const id of [...j.verified,...j.already])priceSelection(market).delete(String(id));
    box.querySelector('#docsDone').onclick=()=>{closeModal();paintPrices()};
@@ -934,24 +937,29 @@ window.openPriceDocuments=async function(){
   if(!active())return;
   renderJob(job);
   if(!job.running)return;
-  setTimeout(async()=>{
+  async function refresh(){
    if(!active())return;
    try{
     const next=await request('status');
-    if(next?.run!==job.run)throw Error('Нет статуса этой задачи. Проверьте отметки перед новым запуском.');
+    if(!next){box.textContent='Нет сохранённой задачи для этого кабинета.';return}
     watch(next);
-   }catch(e){box.textContent='Не удалось обновить статус. Откройте окно повторно. '+e.message}
-  },4000);
+   }catch(e){
+    if(!active())return;
+    renderJob({...job,stage:'Нет связи. Обновлю статус автоматически…'});
+    setTimeout(refresh,10000);
+   }
+  }
+  setTimeout(refresh,5000);
  }
  try{
   const last=await request('status');
   if(!active())return;
   if(last?.running||(!ids.length&&last))return watch(last);
   if(!ids.length){box.textContent='Отметьте товары галочками или нажмите «Выбрать все».';return}
-  box.innerHTML='<b>Документы не требуются · '+ids.length+'</b>'+details('Проверить список',rows.map(x=>x.name+' · '+x.id))+
-   '<p class="muted">Только отмеченные товары в текущем фильтре. Карточки с документами или готовой отметкой пропустим.</p>'+
+  box.innerHTML=(last?'<p class="muted">Предыдущая задача · с отметкой '+(last.already.length+last.verified.length)+' из '+last.total+'</p>':'')+'<b>Выбрано товаров · '+ids.length+'</b>'+details('Проверить список',rows.map(x=>x.name+' · '+x.id))+
+   '<p class="muted">Только отмеченные товары в текущем фильтре. Сервер проверит отмеченные товары и сам продолжит в фоне. Готовые отметки и вложения пропустим.</p>'+
    '<label style="display:flex;gap:10px;align-items:flex-start;margin:14px 0"><input type="checkbox" style="width:22px;height:22px;flex:none" id="docsConfirm">Подтверждаю, что для этих товаров документы не требуются и я их не прикреплял</label>'+
-   '<button type="button" class="btn dark" style="width:100%" id="docsStart" disabled>Поставить галочку · '+ids.length+'</button>'+
+   '<button type="button" class="btn dark" style="width:100%" id="docsStart" disabled>Отправить в очередь · '+ids.length+'</button>'+
    (last?'<button type="button" class="btn" id="docsLast" style="width:100%;margin-top:8px">Последний результат</button>':'');
   const confirm=box.querySelector('#docsConfirm'),start=box.querySelector('#docsStart');
   if(last)box.querySelector('#docsLast').onclick=()=>watch(last);
@@ -962,7 +970,11 @@ window.openPriceDocuments=async function(){
    if(now.size!==ids.length||ids.some(id=>!now.has(id))){box.textContent='Выбор изменился. Откройте окно заново.';return}
    start.disabled=true;
    box.textContent='Запускаю проверку…';
-   try{watch(await request('start'))}catch(e){box.textContent=e.message+' Откройте окно снова для проверки статуса.'}
+   try{watch(await request('start'))}catch(e){
+    const latest=await request('status').catch(()=>null);
+    if(latest&&(latest.running||latest.run!==last?.run))return watch(latest);
+    box.textContent=e.message+' Откройте окно снова для проверки статуса.'
+   }
   };
  }catch(e){box.textContent='Проверка недоступна. '+e.message}
 };

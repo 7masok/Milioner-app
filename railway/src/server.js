@@ -56,7 +56,7 @@ import { aiAssistantRouter } from './ai-assistant.js';
 import { pricesRouter, startWbPriceSyncLoop } from './prices.js';
 import { wbPromotionsRouter, startWbPromotionLoop } from './wb-promotions.js';
 import { wbPriceProtectionRouter } from './wb-price-protection.js';
-import {registerDocuments} from './wb-documents-bulk.js';
+import {registerDocuments,resumeDocuments} from './wb-documents-bulk.js';
 import { wbCardGroupsRouter } from './wb-card-groups.js';
 import { wbHourlyOrdersRouter, logWbHourlyOrders } from './wb-hourly-orders.js';
 import { registerDeveloperGuideRoutes } from './developer-guide.js';
@@ -485,6 +485,7 @@ const server = app.listen(config.port, '::', () => {
   startKaspiHistoryLoop();
   }
   startWbSyncLoop();
+  resumeDocuments();
   startWb3OrderHistoryLoop();
   startWb3InventoryLoop();
   startWbSupplyLoop();
