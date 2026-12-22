@@ -181,7 +181,7 @@ test('opening the panel starts collection automatically but does not overwrite e
  }
 });
 
-test('compact query sheet keeps results visible and CTR fields conditional',()=>{
+test('compact query sheet keeps results visible and both thresholds visible',()=>{
  const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
  for(const clickEnabled of [false,true]){
  const nodes={wbQueryPanel:{},wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
@@ -189,10 +189,11 @@ test('compact query sheet keeps results visible and CTR fields conditional',()=>
  const ctx={document:{getElementById:id=>nodes[id]},esc:String,view:{data:{rule,total:1,rows:[{query:'котики',nmId:123,state:'good',views:120,clicks:4,orders:1,cartAdds:3}]}}};
  vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryHistory()',ctx);
  const html=nodes.wbQueryPanel.innerHTML;
- assert.match(html,/<details id="wqSettings" >/);
- assert.ok(html.indexOf('id="wbQuerySearch"')<html.indexOf('<details'));
+ assert.match(html,/<details id="wqSettings" open>/);
+ assert.doesNotMatch(html,/type="search"|Показы \/ клики|За всё время сбора/);
  assert.ok(html.indexOf('</details>')<html.indexOf('id="wbQueryResults"'));
- assert.equal(html.includes('id="wqCtr" hidden'),!clickEnabled);
+ assert.deepEqual([...html.matchAll(/<input id="(.*?)" aria-label="[^"]+" type="number"/g)].map(m=>m[1]),['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts']);
+ assert.doesNotMatch(html,/type="radio"|Дополнительно/);
  assert.match(nodes.wbQueryResults.innerHTML,/котики/);
  assert.match(nodes.wbQueryResults.innerHTML,/Заказы<b>1/);
  assert.match(nodes.wqBrief.textContent,/100 показов/);
@@ -203,15 +204,29 @@ test('save feedback waits for the persisted rule, keeps edits on failures',async
  const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
  for(const mode of ['ok','bad','offline']){
  const button={},settings={open:true,querySelectorAll:()=>[]},note={style:{}},nodes={wqSettings:settings,wqSaveStatus:note};
- const values={Basis:'views',Minimum:100,Percent:1,ClickViews:100,ClickPercent:2,Auto:false,ClickEnabled:false};
+ const values={Minimum:300,Carts:1,ClickViews:100,MinClicks:2,Auto:false};
  for(const [k,value] of Object.entries(values))nodes['wbQuery'+k]={value,checked:value};
  let answer;
  const ctx={document:{getElementById:id=>nodes[id]},URLSearchParams,AbortSignal,view:{market:'WB2',id:2,data:{rule:{}}},button,adsApi:(_,req)=>new Promise((resolve,reject)=>{answer=()=>mode==='offline'?reject(Error('Нет сети')):resolve({rule:mode==='ok'?JSON.parse(req.body):{}})})};
  const promise=vm.runInNewContext(src+'\nwbQueryView=view;scheduleWbQueryPoll=()=>{};saveWbQueryHistory(button)',ctx);
  assert.equal(button.disabled,true);assert.match(note.textContent,/Сохраняю/);
- answer();await promise;
- assert.equal(button.disabled,false);assert.equal(settings.open,mode!=='ok');assert.equal(ctx.view.dirty,mode!=='ok');
+ answer();await promise;if(mode==='ok'){assert.equal(ctx.view.data.rule.basis,'views');assert.equal(ctx.view.data.rule.minClicks,2);assert.equal(ctx.view.data.rule.minCarts,1);}
+ assert.equal(button.disabled,false);assert.equal(settings.open,true);assert.equal(ctx.view.dirty,mode!=='ok');
  assert.match(note.textContent,mode==='ok'?/✓ Сохранено/:/не подтверждено/);
- assert.equal(nodes.wbQueryClickPercent.value,2);
+ assert.equal(nodes.wbQueryMinClicks.value,2);
  }
+});
+
+test('count checks start independently and use absolute minima',()=>{
+ const rule=queryRule({mode:'counts',clickMinViews:100,minClicks:2,minSamples:300,minCarts:1,autoExclude:true});
+ const check=(views,clicks,cartAdds)=>queryVerdict({views,clicks,cartAdds},rule);
+ assert.equal(check(99,0,0).state,'collecting');
+ assert.equal(check(100,1,0).state,'poorClicks');
+ assert.equal(check(180,2,0).nextAt,300);
+ assert.equal(check(299,2,0).state,'collecting');
+ assert.equal(check(300,2,0).state,'poor');
+ assert.equal(check(1000,2,1).state,'good');
+ assert.equal(check(null,0,0).state,'unknown');
+ assert.equal(queryVerdict({views:100,clicks:0,cartAdds:0},{...rule,clickMinViews:200,minSamples:100}).state,'poor');
+ assert.throws(()=>queryRule({...rule,minClicks:1.5}));
 });
