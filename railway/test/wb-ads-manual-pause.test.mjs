@@ -47,3 +47,11 @@ test('advertising money formatting is isolated and selected WB cabinet persists'
   assert.match(ui, /localStorage\.getItem\('adsSelectedMarket'\)/);
   assert.match(ui, /localStorage\.setItem\('adsSelectedMarket',adsMarket\)/);
 });
+
+test('Стоп uses reversible pause and price edits or experiment preparation cannot lift it',()=>{
+ assert.match(ui,/changeAdsCampaignState\(\$\{id\},'pause',this\)[^>]+>Стоп<\/button>/);
+ assert.match(ui,/Ручной стоп/);
+ assert.doesNotMatch(readFileSync(new URL('../src/wb-price-ads.js',import.meta.url),'utf8'),/SET manual_paused=false/i);
+ assert.doesNotMatch(source,/DO UPDATE SET manual_paused=FALSE,schedule_enabled=FALSE/i);
+ assert.match(source,/if\(action==='start'\)\{\s*const managed=[\s\S]*?SET manual_paused=false/);
+});

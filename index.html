@@ -883,7 +883,7 @@ function drawAdsDashboard(){
   const managedByTest=(data.groups||[]).some(g=>g.test?.enabled&&g.test.plan?.campaignIds?.some(cid=>Number(cid)===id));
   const autoLabel=adsAutoStartLabel(row,day,managedByTest);
   const startControl=`<button type="button" class="btn dark" ${row.startBlocked?'disabled':''} aria-label="Возобновить и разрешить автозапуск" onclick="changeAdsCampaignState(${id},'start',this)">Возобновить</button>`;
-  const pauseControl=`<button type="button" class="btn ${status===9?'dark':''}" onclick="changeAdsCampaignState(${id},'pause',this)" aria-label="${status===9?'Временно остановить':'Запретить автозапуск'}">${status===9?'Пауза':'Запретить автозапуск'}</button>`;
+  const pauseControl=`<button type="button" class="btn" style="color:#a71919;border-color:#ecc2c2" onclick="changeAdsCampaignState(${id},'pause',this)" aria-label="${status===9?'Временно остановить':'Запретить автозапуск'}">Стоп</button>`;
   const controls=status===9?pauseControl:canResume?startControl+(rule.manualPaused?'':pauseControl):'';
   const budget=showBudget?(data.day===day?wbAdsMoneyText(todaySpend)+' / '+wbAdsMoneyText(limit):'— / '+wbAdsMoneyText(limit)):'';
   const stockRows=(inv.products||[]).map(p=>{
@@ -895,7 +895,7 @@ function drawAdsDashboard(){
    <div class="wb-ad-line">
     <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc(row.name||('Кампания '+id))}"
       onclick="adsToggleCard(${id})" ontouchstart="adsSwipeBegin(event,${id})" ontouchend="adsSwipeEnd(event,${id})">
-     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${adsStatusLabel(status)}</small></span>
+     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small></span>
      ${wbAdMetric('Расход',metric.complete?wbAdsMoneyText(spend):'—',metric.complete?wbAdShortNumber(spend)+' ₸':'—')}
      ${wbAdMetric('Клики',metric.complete?adsNumber(clicks):'—',metric.complete?wbAdShortNumber(clicks):'—')}
      ${wbAdMetric('Заказы',metric.complete?adsNumber(orders):'—',metric.complete?wbAdShortNumber(orders):'—')}
@@ -1130,7 +1130,7 @@ async function saveAdsLimit(id){
 async function changeAdsCampaignState(id,action,button){
  if(action==='stop'&&!confirm('Завершить навсегда? Возобновить эту кампанию в WB будет нельзя. Для временной остановки используйте паузу.'))return;
  const selected=adsMarket,message=document.getElementById('adsAction_'+id),old=button.textContent;button.disabled=true;button.textContent='Отправляю…';
- try{await adsApi('/api/promotion/actions/'+selected+'/'+id,{method:'POST',body:JSON.stringify({action})});if(selected===adsMarket)await renderAds()}
+ try{const response=await adsApi('/api/promotion/actions/'+selected+'/'+id,{method:'POST',body:JSON.stringify({action})});if(selected===adsMarket){await renderAds();if(response?.message)alert(response.message)}}
  catch(error){button.disabled=false;button.textContent=old;if(message)message.textContent=(action==='pause'?'Пауза не подтверждена WB. Обновите статус; если запрет сохранён, сервер повторит остановку. ':'')+String(error.message||error)}
 }
 

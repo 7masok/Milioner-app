@@ -646,7 +646,10 @@ async function publicSnapshot(marketName) {
 }
 
 const priceControl=priceAds({
- db:pool,profile:config.storeProfile,status:setStoredCampaignStatus,
+ db:pool,profile:config.storeProfile,status:async(m,id,status)=>{
+   await setStoredCampaignStatus(m,id,status);
+   if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false WHERE market=$1 AND campaign_id=$2 AND week_paused AND NOT manual_paused',[m,id]);
+ },
  choices:async(m,n)=>{
    const snap=await storedSnapshot(m);
    if(!snap?.listAt||Date.now()-snap.listAt>70*60000)return [];
@@ -665,7 +668,9 @@ const priceControl=priceAds({
  },
  check:async(m,id,n,p)=>{
    const snap=await storedSnapshot(m),row=snap?.campaigns?.find(c=>Number(c.id)===id);
-   if(row)return experimentStartBlock(m,id,n,true);
+   if(row)return experimentStartBlock(m,id,n,true,true);
+   const pending=await priceWeekBlock(m,n,false);
+   if(pending)return pending;
    const rule=(await rules(m)).get(id)||{};
    if(rule.manualPaused||rule.stockPaused||rule.enabled||rule.scheduleEnabled)return 'Проверьте защиту кампании в «Рекламе»';
    const stock=await inventoryFor(m,[{id,nmIds:[n],vendorCodes:[p.sku]}]);
@@ -787,8 +792,15 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
   }
 
   if(await priceControl.managed(marketName,id)){
-    if(action==='start')return res.status(409).json({error:'Запуск по диапазону доступен в разделе «Цены»'});
-    await pool.query('UPDATE wb_price_ads SET enabled=false WHERE market=$1 AND cid=$2',[marketName,id]);
+    if(action==='start'){
+      const managed=(await priceControl.records(marketName)).find(r=>Number(r.cid)===id);
+      if(!managed?.enabled)return res.status(409).json({error:'Сначала включите рекламу по цене в разделе «Цены»'});
+      const released=await pool.query(`UPDATE wb_ad_limits SET manual_paused=false,updated_at=$3
+        WHERE market=$1 AND campaign_id=$2 AND manual_paused RETURNING campaign_id`,[marketName,id,Date.now()]);
+      return res.json({ok:true,action,market:marketName,campaignId:id,status:currentStatus,
+        message:(released.rowCount?'Ручной стоп снят. ':'')+'Склад проверит диапазон цены, запас и лимиты перед запуском.'});
+    }
+    if(action==='stop')await pool.query('UPDATE wb_price_ads SET enabled=false WHERE market=$1 AND cid=$2',[marketName,id]);
   }
   await wbCampaignGroups.experiments.manualAction(marketName,id,action);
   if (action === 'start') {
@@ -913,6 +925,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
     if (allowStarts && !stockReason && !overLimit(rule) && rule.autoPaused && String(rule.autoPausedDay || '') !== day && !rule.scheduleEnabled) {
       if ([4, 11].includes(Number(row.status))) {
         try {
+          if((await rules(marketName)).get(Number(row.id))?.manualPaused)continue;
           await request(ADVERT_API + '/adv/v0/start?id=' + encodeURIComponent(row.id), token);
           await pool.query(
             "UPDATE wb_ad_limits SET auto_paused=FALSE,auto_paused_day='',last_action_at=$3,last_action_type='auto_start',last_action_error='' WHERE market=$1 AND campaign_id=$2",
@@ -945,6 +958,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
       if (rule.autoPaused && String(rule.autoPausedDay || '') === day) continue;
       try {
         if ([4, 11].includes(Number(row.status))) {
+          if((await rules(marketName)).get(Number(row.id))?.manualPaused)continue;
           await request(ADVERT_API + '/adv/v0/start?id=' + encodeURIComponent(row.id), token);
           await setStoredCampaignStatus(marketName, row.id, 9);
         }
@@ -984,11 +998,22 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
   }
 }
 
-async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false){
+async function priceWeekBlock(m,n,paused){
+ const pref=(await pool.query('SELECT week_guard,week_check FROM wb_price_protection WHERE market=$1 AND nm_id=$2',[m,n])).rows[0];
+ if(!pref?.week_guard)return paused?'Недельная защита отключена. Проверьте остаток перед возобновлением.':'';
+ const check=pref.week_check,age=Date.now()-Number(check?.checkedAt);
+ if(!check||!Number.isFinite(age)||age<0||age>20*60000)return 'Ждём свежей проверки недельного запаса';
+ if(check.low!==false||!(check.stock>0))return 'Пауза до пополнения запаса на 7 дней';
+ return '';
+}
+async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false,byPrice=false){
  const snap=await storedSnapshot(m),row=snap?.campaigns?.find(r=>Number(r.id)===id),rule=(await rules(m)).get(id)||{};
  if(expectedNmId&&(!Array.isArray(row?.nmIds)||row.nmIds.length!==1||String(row.nmIds[0])!==String(expectedNmId)))return 'Состав кампании изменился. Остановите тест и проверьте артикул.';
  if(rule.manualPaused)return 'Ручная пауза: возобновите кампанию вручную и снова поставьте на паузу в WB перед тестом.';
- if(rule.weekPaused)return 'Недельная защита. Возобновите кампанию вручную после пополнения.';
+ if(byPrice){
+   const reason=await priceWeekBlock(m,expectedNmId,rule.weekPaused);
+   if(reason)return reason;
+ }else if(rule.weekPaused)return 'Недельная защита. Автозапуск доступен только по диапазону цены.';
  if(rule.stockPaused&&!autoPrepare)return 'Автозапуск заблокирован защитой остатков.';
  const capped=rule.enabled&&Number(rule.dailyLimit)>0;
  if(autoPrepare&&!capped){if(!(snap?.listAt||snap?.updatedAt)||Date.now()-Number(snap.listAt||snap.updatedAt)>70*60*1000)return 'Ожидаем актуального состава кампании WB.';}
@@ -1003,7 +1028,7 @@ async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false){
   if(snap?.day!==localDate()||!(fresh||fallback))return 'Для проверки лимита нужны свежие данные расхода WB за сегодня. Повтор автоматически.';
  }
  const stock=(await inventoryFor(m,row?[row]:[])).get(id),reason=stockBlock(stock,rule);if(reason)return reason;
- if(rule.stockPaused&&(!stock?.known||!(stock.available>0)||stock.allRisky))return 'Автозапуск заблокирован защитой остатков.';
+ if(rule.stockPaused&&(!stock?.known||!(stock.available>0)||(stock.allRisky&&!(byPrice&&rule.weekPaused))))return 'Автозапуск заблокирован защитой остатков.';
  if(!autoPrepare&&(!rule.enabled||Number(rule.dailyLimit)<=0))return 'Задайте каждой кампании дневной лимит и включите остановку по лимиту.';
  if(rule.scheduleEnabled)return 'Отключите отдельный ежедневный запуск кампании: расписанием управляет тест.';
  if(rule.autoPausedDay===localDate()&&rule.autoPaused)return 'Дневной лимит уже достигнут.';
@@ -1028,13 +1053,13 @@ async function experimentStatuses(m,ids){
 }
 const wbCampaignGroups=createWbAdGroups({db:pool,snapshot:storedSnapshot,experimentIO:{
  validate:async(m,ids,plan)=>{if((await priceControl.records(m)).some(r=>r.cid&&ids.map(Number).includes(Number(r.cid))))throw Object.assign(Error('Кампанией управляет диапазон цены'),{status:409});const snap=await storedSnapshot(m),rows=ids.map(id=>snap?.campaigns?.find(r=>Number(r.id)===id)),nms=rows.map(r=>r?.nmIds);if(nms.some(n=>!Array.isArray(n)||n.length!==1)||new Set(nms.map(n=>String(n[0]))).size!==1){const e=new Error('Для теста выберите кампании одного и того же артикула WB, по одному товару в каждой.');e.status=409;throw e;}for(const id of plan?.autoPrepare?[]:ids){const reason=await experimentStartBlock(m,id);if(reason){const e=new Error(reason);e.status=409;throw e;}}return {nmId:nms[0][0]};},
- prepare:async(c,m,ids)=>{for(const id of ids)await c.query(`INSERT INTO wb_ad_limits(market,campaign_id,updated_at) VALUES($1,$2,$3) ON CONFLICT(market,campaign_id) DO UPDATE SET manual_paused=FALSE,schedule_enabled=FALSE,updated_at=$3`,[m,id,Date.now()]);},
+ prepare:async(c,m,ids)=>{for(const id of ids)await c.query(`INSERT INTO wb_ad_limits(market,campaign_id,updated_at) VALUES($1,$2,$3) ON CONFLICT(market,campaign_id) DO UPDATE SET schedule_enabled=FALSE,updated_at=$3`,[m,id,Date.now()]);},
  finish:async(m,ids)=>{for(const id of ids)await pool.query("UPDATE wb_ad_limits SET manual_paused=TRUE,auto_paused=FALSE,auto_paused_day='',updated_at=$3 WHERE market=$1 AND campaign_id=$2",[m,id,Date.now()]);},
  forMarket:(m,plan)=>({
   protocol:'count-v1',
   read:ids=>experimentStatuses(m,ids),
   gate:id=>experimentStartBlock(m,id,plan.nmId,plan.autoPrepare===true),
-  action:async(id,action)=>{await request(ADVERT_API+'/adv/v0/'+action+'?id='+encodeURIComponent(id),await tokenFor(m));}
+  action:async(id,action)=>{if(action==='start'&&(await rules(m)).get(Number(id))?.manualPaused)throw Error('Ручной стоп');await request(ADVERT_API+'/adv/v0/'+action+'?id='+encodeURIComponent(id),await tokenFor(m));}
  })
 }});
 wbAdsRouter.use('/promotion/groups',wbCampaignGroups.router);

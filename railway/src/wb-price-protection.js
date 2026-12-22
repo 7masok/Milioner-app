@@ -225,7 +225,8 @@ async function applyProtection(market,ids,input,actor){
     for(const nmId of ids){
       const row=byNm.get(nmId);if(!row)continue;
       if(typeof input.weekGuard==='boolean'){
-        await client.query('INSERT INTO wb_price_protection(market,nm_id,week_guard,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(market,nm_id) DO UPDATE SET week_guard=excluded.week_guard,week_check=NULL,updated_at=excluded.updated_at',[market,nmId,input.weekGuard,now]);
+        await client.query('INSERT INTO wb_price_protection(market,nm_id,week_guard,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(market,nm_id) DO UPDATE SET week_guard=excluded.week_guard,auto_zero_enabled=false,auto_zero_lock=false,week_check=CASE WHEN excluded.week_guard THEN wb_price_protection.week_check END,updated_at=excluded.updated_at',[market,nmId,input.weekGuard,now]);
+        if(!input.weekGuard)await releaseWeekDiscount(client,market,nmId);
         await history(client,market,nmId,'week-stock-setting',actor,{enabled:input.weekGuard},now);
         applied.push(String(nmId));continue;
       }
@@ -541,7 +542,7 @@ wbPriceProtectionRouter.post('/market-prices/promo-stop/bulk',requireWritesEnabl
 export function weekCoverage(own,fbo,orders,days=7){
   if(![own,fbo,orders].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
   const stock=own+fbo;
-  return {own,fbo,stock,orders,days,low:orders>0&&stock*days<7*orders};
+  return {own,fbo,stock,orders,days,low:stock===0||stock*days<7*orders};
 }
 export function weekDemand(native,archive){
   const totals=new Map();
@@ -551,6 +552,13 @@ export function weekDemand(native,archive){
     if(id&&Number.isSafeInteger(qty)&&qty>0)totals.set(id,(totals.get(id)||0)+qty);
   }
   return totals;
+}
+async function releaseWeekDiscount(client,market,id){
+  await client.query(`DELETE FROM wb_price_update_queue q USING wb_price_protection p
+    WHERE q.market=$1 AND q.nm_id=$2 AND q.market=p.market AND q.nm_id=p.nm_id
+      AND NOT p.promo_block AND NOT p.manual_price_lock AND NOT p.auto_zero_lock
+      AND q.source='protection' AND q.desired_price IS NULL AND q.desired_discount=0
+      AND q.status IN ('pending','held') AND COALESCE(q.upload_id,0)=0`,[market,id]);
 }
 // Called under the same market lock as the regular discount queue.
 export async function syncWeekGuard(market,now,client){
@@ -577,8 +585,9 @@ export async function syncWeekGuard(market,now,client){
       const amounts=[...ids].map(pid=>inv.amount(pid));
       const own=amounts.includes(null)?null:amounts.reduce((a,b)=>a+b,0);
       const check=weekCoverage(own,fbo(id,now),demand.get(id)||0,days);
-      if(check ? !p.week_check||Object.keys(check).some(k=>check[k]!==p.week_check[k]) : p.week_check)
-        await client.query('UPDATE wb_price_protection SET week_check=$3::jsonb WHERE market=$1 AND nm_id=$2',[market,id,check?JSON.stringify(check):null]);
+      if(check ? !p.week_check||!p.week_check.checkedAt||now-p.week_check.checkedAt>=300000||Object.keys(check).some(k=>check[k]!==p.week_check[k]) : p.week_check)
+        await client.query('UPDATE wb_price_protection SET week_check=$3::jsonb WHERE market=$1 AND nm_id=$2',[market,id,check?JSON.stringify({...check,checkedAt:now}):null]);
+      if(p.week_check?.low&&!check?.low)await releaseWeekDiscount(client,market,id);
       if(check?.low&&!p.week_check?.low)await history(client,market,id,'week-stock-low','system',check,now);
     }
     await client.query('COMMIT');

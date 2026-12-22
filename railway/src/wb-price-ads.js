@@ -109,9 +109,9 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
          await update("note=$3,retry=$4",'Ожидаем ручного пополнения в WB',Date.now()+300000);
          return;
        }
-       const refreshed=await prices(m);
-       if(priceReason(await read(m,n),refreshed.items.get(n),refreshed.at)||await check(m,id,n,p))return;
      }
+     const refreshed=await prices(m),currentRule=await read(m,n);
+     if(!currentRule||Number(currentRule.cid)!==id||priceReason(currentRule,refreshed.items.get(n),refreshed.at)||await check(m,id,n,p))return;
      await call('/adv/v0/start?id='+id);
      await update("running=true,bid=$3,note='Запущена',retry=0",bid);
      await status(m,id,9);
@@ -181,7 +181,6 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        }
      }
      const row=await read(m,n);
-     if(row?.enabled&&row.cid)await query('UPDATE wb_ad_limits SET manual_paused=false WHERE market=$1 AND campaign_id=$2 AND manual_paused=true',[m,row.cid]);
      if(row)await apply(row,p,at);
    });
    const r=await read(m,n);
