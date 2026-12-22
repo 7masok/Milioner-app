@@ -67,6 +67,11 @@ window.deletePurchaseShipment=function(encodedKey){
 
   if(!confirm(`Удалить закупку «${label}»?\n\n${rows.length} поз. · ${totalQty} шт.${warning}\n\nДействие сохранится в облаке.`))return;
 
+  const commit=()=>{
+  if(typeof requireWarehouseEditReady==='function'&&!requireWarehouseEditReady())return;
+  const currentRows=purchaseShipmentRows(encodedKey);
+  const currentReason=purchaseDeletionBlockReason(currentRows);
+  if(currentReason)return alert(currentReason);
   const ids=new Set(rows.map(x=>String(x.id||'')));
   const rollbackByProduct=new Map();
   for(const x of received){
@@ -92,6 +97,9 @@ window.deletePurchaseShipment=function(encodedKey){
   alert(receivedQty
     ? `Закупка удалена. Приход ${receivedQty} шт. безопасно откатан.`
     : 'Закупка удалена. Остатки не изменялись.');
+  };
+  if(window.localWarehouseBackups?.guardPurchaseMutation)return window.localWarehouseBackups.guardPurchaseMutation(encodedKey,commit);
+  commit();
 };
 
 openPurchaseShipment=function(encodedKey){
