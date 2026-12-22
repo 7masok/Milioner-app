@@ -14,7 +14,8 @@ function payload(card){
 }
 function unchanged(a,b){
  const fields=c=>Object.fromEntries(Object.entries(c).filter(([k])=>!['documents','updatedAt'].includes(k)));
- return isDeepStrictEqual(fields(a),fields(b));
+ const sort=c=>({...fields(c),characteristics:[...c.characteristics].sort((x,y)=>x.id-y.id)});
+ return isDeepStrictEqual(sort(a),sort(b));
 }
 export async function runBatch(call,expected,log,delay=sleep){
  let cards=await catalog(call);
@@ -27,7 +28,7 @@ export async function runBatch(call,expected,log,delay=sleep){
   const group=initial.splice(0,confirmed?100:1);
   const body=group.map(c=>{
    const current=cards.get(c.nmID);
-   if(!isDeepStrictEqual(c,current)||!payload(current))throw Error('Changed before submission');
+   if(!current||!unchanged(c,current)||!isDeepStrictEqual(c.documents,current.documents)||!payload(current))throw Error('Changed before submission');
    return payload(current);
   });
   await call('cards/update',body);
@@ -49,38 +50,62 @@ export async function runBatch(call,expected,log,delay=sleep){
  }
  return confirmed;
 }
+const sku='Котики';
+export async function oneCard(call,log,delay=sleep){
+ const find=async()=>{
+  const result=await call('get/cards/list',{settings:{cursor:{limit:100},filter:{withPhoto:-1,textSearch:sku}}});
+  if(!Array.isArray(result.cards)||result.cards.length>=100)throw Error('Incomplete search');
+  const found=result.cards.filter(c=>c.vendorCode===sku);
+  if(found.length!==1)throw Error('No unique match');
+  return found[0];
+ };
+ const before=await find();
+ const marked=c=>c.documents?.excludeDocuments===true;
+ log({nmID:before.nmID,marked:marked(before),eligible:!!payload(before)});
+ if(marked(before))return 0;
+ if(!payload(before))throw Error('Not eligible');
+ const current=await find();
+ if(!payload(current)||!unchanged(before,current)||!isDeepStrictEqual(before.documents,current.documents))throw Error('Changed before submission');
+ await call('cards/update',[payload(current)]);
+ log({submitted:1});
+ for(let i=0;i<7;i++){
+  await delay(i?30000:12000);
+  const after=await find();
+  const same=unchanged(current,after);
+  log({nmID:after.nmID,marked:marked(after),same,attempt:i+1});
+  if(!same){
+   log({differences:Object.keys(current).filter(k=>!['updatedAt','documents'].includes(k)&&!isDeepStrictEqual(current[k],after[k]))});
+   throw Error('Changed fields');
+  }
+  if(marked(after))return 1;
+  if(i===1||i===5){
+   const list=await call('cards/error/list',{cursor:{limit:50},order:{ascending:false}});
+   const item=list.data?.items?.find(x=>x.errors?.[sku]);
+   if(item)log({errorAt:item.updatedAt,reason:String(item.errors[sku]).slice(0,240)});
+  }
+ }
+ throw Error('Unconfirmed');
+}
 export async function launchOnce(){
  const {config}=await import('./config.js');
+ if(config.storeProfile==='WB3'||!config.writesEnabled||process.env.WB_DOC_ONCE_DEC22!=='WB1-KOTIKI'||Date.now()>Date.parse('2026-12-22T09:00:00Z'))return;
  const {pool}=await import('./db.js');
  const {credentialFor}=await import('./connections.js');
- const flag=process.env.WB_DOC_ONCE_DEC22;
- if(!flag||!config.writesEnabled||Date.now()>Date.parse('2026-12-22T09:00:00Z'))return;
- const markets=config.storeProfile==='WB3'?['WB3']:['WB1','WB2'];
- await Promise.all(markets.filter(m=>flag.split(',').includes(m)).map(async market=>{
-  const log=data=>console.info('WB_ONCE_RESULT '+JSON.stringify({market,...data}));
-  const key='doc-dec22-'+market;
-  const client=await pool.connect();
-  let id;
-  try{
-   if(!(await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok',[key])).rows[0].ok)return;
-   if((await client.query('SELECT 1 FROM sync_runs WHERE market=$1 LIMIT 1',[key])).rowCount)return;
-   const second=market==='WB2';
-   const token=await credentialFor(second?'WB2':'WB',second?config.wbToken2:config.wbToken);
-   const request=contentClient(token);
-   id=(await client.query('INSERT INTO sync_runs(market,started_at) VALUES($1,$2) RETURNING id',[key,Date.now()])).rows[0].id;
-   const call=async(path,body)=>{
-    for(let i=0;;i++){
-     try{return await request(path,body)}
-     catch(e){if(path==='cards/update'||e.message!=='WB HTTP 429'||i>=2)throw e;await sleep(65000)}
-    }
-   };
-   const count=await runBatch(call,({WB1:298,WB2:62,WB3:52})[market],log);
-   await client.query('UPDATE sync_runs SET finished_at=$1,ok=1,items=$2 WHERE id=$3',[Date.now(),count,id]);
-   log({done:count});
-  }catch(e){
-   const reason=/^(WB HTTP \d+|WB rejected request|Inventory changed|Changed before submission|Card changed|Unconfirmed|Missing Content access|Incomplete catalog|Unstable catalog|Incomplete cursor)$/.test(e.message)?e.message:e.name;
-   log({stopped:reason});
-   if(id)await client.query('UPDATE sync_runs SET finished_at=$1,error=$2 WHERE id=$3',[Date.now(),reason,id]);
-  }finally{client.release(true)}
- }));
+ const key='WB1-KOTIKI-doc-20261222';
+ const log=data=>console.info('WB_KOTIKI_RESULT '+JSON.stringify(data));
+ const client=await pool.connect();
+ let id;
+ try{
+  if(!(await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok',[key])).rows[0].ok)return;
+  if((await client.query('SELECT 1 FROM sync_runs WHERE market=$1 LIMIT 1',[key])).rowCount)return;
+  const request=contentClient(await credentialFor('WB',config.wbToken));
+  id=(await client.query('INSERT INTO sync_runs(market,started_at) VALUES($1,$2) RETURNING id',[key,Date.now()])).rows[0].id;
+  const count=await oneCard(request,log);
+  await client.query('UPDATE sync_runs SET finished_at=$1,ok=1,items=$2 WHERE id=$3',[Date.now(),count,id]);
+  log({done:count});
+ }catch(e){
+  const reason=/^(WB HTTP \d+|WB rejected request|Incomplete search|No unique match|Not eligible|Changed before submission|Changed fields|Unconfirmed|Missing Content access)$/.test(e.message)?e.message:e.name;
+  log({stopped:reason});
+  if(id)await client.query('UPDATE sync_runs SET finished_at=$1,error=$2 WHERE id=$3',[Date.now(),reason,id]);
+ }finally{client.release(true)}
 }
