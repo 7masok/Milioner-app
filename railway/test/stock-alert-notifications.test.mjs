@@ -111,3 +111,49 @@ test('Новые предупреждения выше прежних после
   assert.doesNotMatch(f.sheet,/Товар закончился в продаже/);
  }
 });
+
+function weekFixture(){
+ const f=notificationFixture();
+ f.ctx.marketplaceLifecycleStage=(m,status)=>status==='CANCELLED'?'cancelled':'new';
+ f.ctx.purchaseWarehouseQty=x=>x.status==='at_warehouse'?x.qty-(x.warehouseWrittenOffQty||0):0;
+ const order={productId:'a',creationDate:Date.now()-60000,qty:2};
+ f.state.products[0].stock=3;
+ f.state.reservations=[{productId:'a',qty:1,active:true}];
+ f.state.purchases=[{productId:'a',status:'at_warehouse',qty:3,warehouseWrittenOffQty:1},{productId:'a',status:'to_me',qty:99}];
+ f.state.kaspiOrderFeed=[order,{...order,status:'CANCELLED',qty:50},{...order,creationDate:Date.now()-8*86400000,qty:20}];
+ f.state.wbOrderFeed=[{...order,market:'WB2'},{...order,market:'WB3',fulfillment:'FBO',qty:80}];
+ return f;
+}
+test('recount uses the last seven days across shops, excludes transit, cancelled and stale orders, and includes reservations',()=>{
+ const f=weekFixture();
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.ozonOrderFeed=[{market:'Ozon',productId:'a',qty:3,creationDate:Date.now()-500}];
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 1/);
+ assert.match(f.sheet,/4 дн\./);
+ assert.match(f.sheet,/Свободно <b>4 шт/);
+ assert.match(f.sheet,/За 7 дней <b>7 шт/);
+ assert.match(f.sheet,/Не хватает <b>3 шт/);
+ assert.match(f.sheet,/Посчитал/);
+ assert.doesNotMatch(f.sheet,/Выставить со склада/);
+});
+test('count acknowledgement changes settings only and new shortage or stockout brings it back',()=>{
+ const f=weekFixture();
+ f.state.products[0].stock=2;
+ const physical=()=>JSON.stringify([f.state.products,f.state.purchases,f.state.reservations]);
+ const before=physical();
+ f.window.confirmWeekCount('a',2,2,1);
+ assert.equal(physical(),before);
+ assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.products[0].stock=5;
+ f.window.openStockAlerts('recount');
+ f.state.products[0].stock=2;
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 1/);
+ f.window.confirmWeekCount('a',2,2,1);
+ f.state.products[0].stock=0;
+ f.state.purchases=[];
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Нет запаса/);
+});
