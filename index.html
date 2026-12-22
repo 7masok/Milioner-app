@@ -679,7 +679,7 @@ function log(type,pid,qty,extra=''){const movement={id:id(),date:Date.now(),type
  const ADS_PERIOD_VALUES=new Set(['today','yesterday','7','30','custom']);
  let adsPeriod=ADS_PERIOD_VALUES.has(localStorage.getItem('adsSelectedPeriod'))?localStorage.getItem('adsSelectedPeriod'):'today';
  let adsCustomFrom=localStorage.getItem('adsCustomFrom')||'',adsCustomTo=localStorage.getItem('adsCustomTo')||'';
- function adsIsoDateOffset(offset=0){const date=new Date(Date.now()+Number(offset||0)*86400000),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Qyzylorda',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date),part=type=>parts.find(x=>x.type===type)?.value||'';return part('year')+'-'+part('month')+'-'+part('day')}
+ function adsIsoDateOffset(offset=0){const date=new Date(Date.now()+Number(offset||0)*86400000),parts=(adsIsoDateOffset.formatter??=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Qyzylorda',year:'numeric',month:'2-digit',day:'2-digit'})).formatToParts(date),part=type=>parts.find(x=>x.type===type)?.value||'';return part('year')+'-'+part('month')+'-'+part('day')}
  function adsHistoryBounds(){const today=adsIsoDateOffset(0),from=/^\d{4}-\d{2}-\d{2}$/.test(String(adsDashboardData?.historyFrom||''))?String(adsDashboardData.historyFrom):adsIsoDateOffset(-29),to=/^\d{4}-\d{2}-\d{2}$/.test(String(adsDashboardData?.historyTo||''))?String(adsDashboardData.historyTo):today;return {from,to:to>today?today:to}}
  function adsNormalizeCustomRange(){const bounds=adsHistoryBounds();let from=/^\d{4}-\d{2}-\d{2}$/.test(adsCustomFrom)?adsCustomFrom:bounds.from,to=/^\d{4}-\d{2}-\d{2}$/.test(adsCustomTo)?adsCustomTo:bounds.to;if(from<bounds.from)from=bounds.from;if(to>bounds.to)to=bounds.to;if(from>to)from=to;adsCustomFrom=from;adsCustomTo=to;localStorage.setItem('adsCustomFrom',from);localStorage.setItem('adsCustomTo',to);return {from,to,bounds}}
  function adsPeriodRange(){const today=adsIsoDateOffset(0);if(adsPeriod==='yesterday'){const day=adsIsoDateOffset(-1);return {key:'yesterday',from:day,to:day,title:'Вчера'}}if(adsPeriod==='7')return {key:'7',from:adsIsoDateOffset(-6),to:today,title:'7 дней'};if(adsPeriod==='30')return {key:'30',from:adsIsoDateOffset(-29),to:today,title:'30 дней'};if(adsPeriod==='custom'){const value=adsNormalizeCustomRange();return {key:'custom',from:value.from,to:value.to,title:value.from===value.to?value.from:value.from+' — '+value.to}}return {key:'today',from:today,to:today,title:'Сегодня'}}
@@ -823,7 +823,7 @@ function wbAdShortNumber(value){return value>=10000?wbAdCompactNumber.format(val
 let adsDashboardData=null,adsDashboardFilter='all',adsDashboardQuery='',adsTargetDrr=Number(localStorage.getItem('adsTargetDrr'))||15;
 document.getElementById('adsTargetInput').value=adsTargetDrr;
 function wbAdsMoneyText(value){const n=Number(value);return (Number.isFinite(n)?Math.round(n):0).toLocaleString('ru-RU')+' ₸'}
-function adsNumber(value,digits=0){const n=Number(value);return Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:digits}):'—'}
+function adsNumber(value,digits=0){const n=Number(value);const formats=adsNumber.formats??=[];return Number.isFinite(n)?(formats[digits]??=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:digits})).format(n):'—'}
 function adsErrorText(value){const text=String(value||'');if(/rate limit|too many requests|\b429\b|X-RateLimit-Retry/i.test(text))return 'Wildberries временно ограничил частоту запросов. Приложение повторит попытку автоматически.';if(/advert has no budget|no budget/i.test(text))return 'WB отклонил запуск: у кампании нет бюджета. Пополните бюджет этой кампании в кабинете WB и нажмите «Возобновить». Лимит в складе не пополняет WB. Автопроверка — раз в 30 минут.';return text.slice(0,220)}
 const adsExpandedCards=new Set((()=>{try{const saved=JSON.parse(localStorage.getItem('adsExpandedCards')||'[]');return Array.isArray(saved)?saved:[]}catch{return []}})());
 function adsCardKey(id){return adsMarket+':'+id}
@@ -833,8 +833,8 @@ function adsToggleAll(open){for(const group of adsDashboardData?.groups||[]){con
 let adsSwipeStart=null;
 function adsSwipeBegin(event,id){const touch=event.touches?.[0];if(touch)adsSwipeStart={id,x:touch.clientX,y:touch.clientY}}
 function adsSwipeEnd(event,id){const touch=event.changedTouches?.[0],start=adsSwipeStart;adsSwipeStart=null;if(!touch||!start||start.id!==id)return;const dx=touch.clientX-start.x,dy=touch.clientY-start.y;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.5)adsToggleCard(id,dx>0)}
-function adsAdvice(row){
- const inv=row.inventory||{},metric=adsMetricsForRow(row),s=metric.spend,r=metric.revenue,orders=metric.orders,clicks=metric.clicks;
+function adsAdvice(row,metric=adsMetricsForRow(row)){
+ const inv=row.inventory||{},s=metric.spend,r=metric.revenue,orders=metric.orders,clicks=metric.clicks;
  if(row.rule?.manualPaused)return {key:'paused',title:Number(row.status)===9?'Пауза ожидает подтверждения WB':'Вы остановили вручную',text:'Настройки сохранены. Автозапуск заблокирован до вашего возобновления.'};
  if(inv.status==='empty')return {key:'risk',title:'Нет товара — реклама на паузу',text:'Пополните свободный остаток. Запуск заблокирован.'};
  if(inv.fboUnconfirmed)return {key:'wait',title:'Ждём подтверждения остатков FBO WB',text:'На своём складе нет свободного остатка.'};
@@ -865,7 +865,7 @@ function drawAdsDashboard(){
  const data=adsDashboardData;if(!data)return;
  adsSyncPeriodControls();
  const all=data.campaigns||[],range=adsPeriodRange(),periodRows=all.map(row=>adsMetricsForRow(row)),periodComplete=periodRows.every(row=>row.complete),sum=key=>periodRows.reduce((n,row)=>n+(Number(row[key])||0),0),spend=sum('spend'),revenue=sum('revenue'),orders=sum('orders'),clicks=sum('clicks');
- const classified=all.map(row=>({row,advice:adsAdvice(row)}));
+ const classified=all.map((row,i)=>({row,metric:periodRows[i],advice:adsAdvice(row,periodRows[i])}));
  const counts=key=>classified.filter(x=>x.advice.key===key).length;
  const kpi=(label,value,detail='')=>'<div class="ad-kpi"><span>'+label+'</span><strong>'+value+'</strong>'+(detail?'<small>'+detail+'</small>':'')+'</div>';
  document.getElementById('adsSummary').innerHTML='<div class="ad-kpis">'+kpi('Расход · '+range.title,periodComplete?wbAdsMoneyText(spend):'—')+kpi('Выручка заказов',periodComplete?wbAdsMoneyText(revenue):'—')+kpi('Заказов',periodComplete?adsNumber(orders,0):'—')+kpi('ДРР',periodComplete&&revenue?adsNumber(spend/revenue*100)+'%':'—')+kpi('Цена заказа',periodComplete&&orders?wbAdsMoneyText(spend/orders):'—')+kpi('Цена клика',periodComplete&&clicks?wbAdsMoneyText(spend/clicks):'—')+'</div>'+(!periodComplete?'<div class="ad-warning">История выбранного периода ещё не заполнена полностью.</div>':'');
@@ -875,9 +875,9 @@ function drawAdsDashboard(){
  const rank={risk:0,review:1,growth:2,paused:3,wait:4};
  const groupedNames=new Map((data.groups||[]).flatMap(g=>(g.campaignIds||[]).map(id=>[Number(id),g.name])));
  const rows=classified.filter(x=>(adsDashboardFilter==='all'||x.advice.key===adsDashboardFilter)&&[x.row.name,groupedNames.get(Number(x.row.id))||'',...(x.row.vendorCodes||[]),x.row.id].join(' ').toLowerCase().includes(adsDashboardQuery.toLowerCase())).sort((a,b)=>rank[a.advice.key]-rank[b.advice.key]);
- const cards=new Map(rows.map(({row,advice})=>{
+ const cards=new Map(rows.map(({row,advice,metric})=>{
   const id=Number(row.id),rule=row.rule||{},inv=row.inventory||{},status=Number(row.status),limit=Number(rule.dailyLimit)||0;
-  const metric=adsMetricsForRow(row),{spend,revenue,orders,clicks,views,cartAdds}=metric;
+  const {spend,revenue,orders,clicks,views,cartAdds}=metric;
   const day=adsIsoDateOffset(),todaySpend=Number(row.todaySpend)||0,showBudget=rule.enabled&&limit>0;
   const expanded=adsExpandedCards.has(adsCardKey(id)),canResume=[4,11].includes(status);
   const managedByTest=(data.groups||[]).some(g=>g.test?.enabled&&g.test.plan?.campaignIds?.some(cid=>Number(cid)===id));
@@ -961,12 +961,12 @@ async function openAdsLinkAudit(period){
 let wbAdGroupEditor=null;
 const wbAdOpenGroups=new Set((()=>{try{const saved=JSON.parse(localStorage.getItem('wbAdOpenGroups')||'[]');return Array.isArray(saved)?saved:[]}catch{return []}})());
 function rememberWbAdOpenGroups(){try{localStorage.setItem('wbAdOpenGroups',JSON.stringify([...wbAdOpenGroups]));}catch{}}
-function wbAdGroupMetric(rows){const values=rows.map(x=>adsMetricsForRow(x.row||x));const complete=values.length>0&&values.every(v=>v.complete);return {complete,spend:values.reduce((n,v)=>n+v.spend,0),cartAdds:values.reduce((n,v)=>n+v.cartAdds,0)};}
+function wbAdGroupMetric(rows){const values=rows.map(x=>x.metric??adsMetricsForRow(x.row||x));const complete=values.length>0&&values.every(v=>v.complete);return {complete,spend:values.reduce((n,v)=>n+v.spend,0),cartAdds:values.reduce((n,v)=>n+v.cartAdds,0)};}
 function wbAdGroupedCards(rows,cards,groups,includeFree=true){
- const ids=new Set(rows.map(x=>Number(x.row.id))),assigned=new Set(groups.flatMap(g=>g.campaignIds.map(Number)));let html='';
+ const ids=new Map(rows.map(x=>[Number(x.row.id),x])),assigned=new Set(groups.flatMap(g=>g.campaignIds.map(Number)));let html='';
  for(const g of groups){const visible=g.campaignIds.map(Number).filter(id=>ids.has(id));if(!visible.length&&(adsDashboardQuery||adsDashboardFilter!=='all'))continue;
-  const key=adsMarket+':'+g.id,open=wbAdOpenGroups.has(key),metric=wbAdGroupMetric(rows.filter(x=>visible.includes(Number(x.row.id)))),comparison=visible.map(id=>{const row=rows.find(x=>Number(x.row.id)===id).row,m=adsMetricsForRow(row);return '<div class="wb-ad-compare-row"><span>'+esc(row.name||('Кампания '+id))+'<small>'+esc(row.paymentType==='cpc'?'За клики':row.paymentType==='cpm'?'За показы':'Модель оплаты не указана')+'</small></span><b>'+(m.complete?wbAdsMoneyText(m.spend):'—')+'</b><b>'+(m.complete?adsNumber(m.cartAdds,0):'—')+'</b><b>'+(m.complete&&m.cartAdds>0?wbAdsMoneyText(m.spend/m.cartAdds):'—')+'</b><b>'+(m.complete?adsNumber(Number(m.orders)||0,0):'—')+'</b></div>';}).join('');
-  html+='<section class="wb-ad-group"><div class="wb-ad-line"><button type="button" class="wb-ad-group-toggle" aria-expanded="'+open+'" onclick="toggleWbAdGroup(\''+g.id+'\')">'
+  const key=adsMarket+':'+g.id,open=wbAdOpenGroups.has(key),metric=wbAdGroupMetric(visible.map(id=>ids.get(id))),comparison=visible.map(id=>{const {row,metric}=ids.get(id),m=metric??adsMetricsForRow(row);return '<div class="wb-ad-compare-row"><span>'+esc(row.name||('Кампания '+id))+'<small>'+esc(row.paymentType==='cpc'?'За клики':row.paymentType==='cpm'?'За показы':'Модель оплаты не указана')+'</small></span><b>'+(m.complete?wbAdsMoneyText(m.spend):'—')+'</b><b>'+(m.complete?adsNumber(m.cartAdds,0):'—')+'</b><b>'+(m.complete&&m.cartAdds>0?wbAdsMoneyText(m.spend/m.cartAdds):'—')+'</b><b>'+(m.complete?adsNumber(Number(m.orders)||0,0):'—')+'</b></div>';}).join('');
+  html+='<section class="wb-ad-group"><div class="wb-ad-line"><button type="button" class="wb-ad-group-toggle" aria-expanded="'+open+'" onclick="toggleWbAdGroup(\''+g.id+'\',this)">'
    +'<span class="wb-ad-name"'+(metric.complete?'':' title="Статистика группы неполная"')+'><b>'+esc(g.name)+'</b><small class="wb-ad-status">'+visible.length+' из '+g.campaignIds.length+' кампаний</small></span>'
    +wbAdMetric('Расход',metric.complete?wbAdsMoneyText(metric.spend):'—',metric.complete?wbAdShortNumber(metric.spend)+' ₸':'—')
    +wbAdMetric('Корзины',metric.complete?adsNumber(metric.cartAdds):'—',metric.complete?wbAdShortNumber(metric.cartAdds):'—')
@@ -982,7 +982,13 @@ function wbAdGroupedCards(rows,cards,groups,includeFree=true){
  const free=rows.filter(x=>!assigned.has(Number(x.row.id)));if(groups.length&&free.length)html+='<h3 style="margin:12px 0">Без группы</h3>';html+=free.map(x=>cards.get(Number(x.row.id))).join('');
  return html||'<div class="empty">Нет кампаний по выбранному фильтру.</div>';
 }
-function toggleWbAdGroup(id){const key=adsMarket+':'+id;if(wbAdOpenGroups.has(key))wbAdOpenGroups.delete(key);else wbAdOpenGroups.add(key);rememberWbAdOpenGroups();drawAdsDashboard();}
+function toggleWbAdGroup(id,button){const key=adsMarket+':'+id;if(wbAdOpenGroups.has(key))wbAdOpenGroups.delete(key);else wbAdOpenGroups.add(key);rememberWbAdOpenGroups();const body=button?.closest('.wb-ad-group')?.querySelector('.wb-ad-group-body');
+ if(!body)return drawAdsDashboard();
+ const open=wbAdOpenGroups.has(key);
+ body.hidden=!open;
+ button.setAttribute('aria-expanded',String(open));
+ button.querySelector('.ad-chevron').textContent=open?'⌃':'⌄';
+}
 function openWbAdGroupEditor(id=''){
  const groups=adsDashboardData?.groups||[],group=groups.find(g=>g.id===id),campaigns=[...(adsDashboardData?.campaigns||[])];if(id&&!group)return;
  for(const cid of group?.campaignIds||[])if(!campaigns.some(c=>Number(c.id)===Number(cid)))campaigns.push({id:Number(cid),name:'Кампания '+cid+' · нет в текущем списке WB'});
@@ -1118,7 +1124,7 @@ async function renderAds(){
   }
   const data=await adsApi('/api/promotion/campaigns?market='+encodeURIComponent(selected));
   if(selected!==adsMarket)return;
-  adsDashboardData=data;adsSyncPeriodControls();drawAdsDashboard();
+  adsDashboardData=data;drawAdsDashboard();
  }
  catch(error){if(selected===adsMarket)document.getElementById(selected==='Kaspi'?'adsKaspiStatus':'adsSummary').textContent='Не удалось обновить: '+adsErrorText(error.message||error)}finally{adsRenderInFlight=false}
 }

@@ -86,7 +86,7 @@ function paintWbQueryHistory(){
 }
 function paintWbQueryResults(){
  const view=wbQueryView,progress=document.getElementById('wbQueryProgress'),results=document.getElementById('wbQueryResults');if(!progress||!results||!view?.data)return;
- const data=view.data,r=data.rule,h=data.history||{},n=x=>x===null||x===undefined?'—':Number(x).toLocaleString('ru-RU',{maximumFractionDigits:2}),basis=r.basis==='views'?'показов':'кликов';
+ const data=view.data,r=data.rule,h=data.history||{},numbers=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}),n=x=>x===null||x===undefined?'—':numbers.format(Number(x)),basis=r.basis==='views'?'показов':'кликов';
  const labels={collecting:'Копим данные',poor:'Мало корзин',poorClicks:'Мало кликов',good:'Норма',unknown:'Нет данных для оценки'};
  const page=data.page||1,pages=data.pages||1;view.page=page;
  const brief=document.getElementById('wqBrief');
