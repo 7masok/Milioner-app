@@ -1,3 +1,4 @@
+import {campaignReady,configureCampaign,pendingCampaigns,syncSetupArticles} from './wb-campaign-setup.js';
 import { priceAds } from './wb-price-ads.js';
 import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
 import express from 'express';
@@ -553,6 +554,7 @@ async function saveSnapshot(marketName, value) {
      SET payload=EXCLUDED.payload,updated_at=EXCLUDED.updated_at,last_error='',next_attempt_at=0`,
     [marketName, JSON.stringify(value), now],
   );
+  await syncSetupArticles(pool,marketName,value.campaigns||[]).catch(e=>console.warn('WB setup articles',marketName,e.message));
   return { ...value, updatedAt: now, lastError: '', nextAttemptAt: 0 };
 }
 
@@ -673,6 +675,7 @@ const priceControl=priceAds({
    return request(ADVERT_API+path,token,{method,body});
  },
  check:async(m,id,n,p)=>{
+   if(!await campaignReady(pool,m,id))return 'Ожидаем настройки новой кампании';
    const snap=await storedSnapshot(m),row=snap?.campaigns?.find(c=>Number(c.id)===id);
    if(row)return experimentStartBlock(m,id,n,true,true);
    const pending=await priceWeekBlock(m,n,false);
@@ -686,6 +689,26 @@ const priceControl=priceAds({
 const pricePath='/promotion/price-rule/:market/:nm';
 wbAdsRouter.get(pricePath,asyncRoute(priceControl.handle));
 wbAdsRouter.put(pricePath,requireTrustedOrigin,requireWritesEnabled,asyncRoute(priceControl.handle));
+
+function setupMarket(raw){
+ const m=market(raw);
+ if(!['WB','WB2'].includes(m)||config.storeProfile==='WB3'&&m!=='WB')throw Object.assign(Error('Неверный кабинет'),{status:400});
+ return m;
+}
+wbAdsRouter.get('/promotion/setup/:market',requireTrustedOrigin,asyncRoute(async(req,res)=>{
+ const m=setupMarket(req.params.market),items=await pendingCampaigns(pool,m);
+ if(items.length){
+  const linked=new Set((await priceControl.records(m)).filter(r=>r.enabled).map(r=>Number(r.cid)));
+  for(const item of items)item.byPrice=linked.has(Number(item.id));
+ }
+ res.set('Cache-Control','no-store').json({ok:true,items});
+}));
+wbAdsRouter.put('/promotion/setup/:market/:id',requireTrustedOrigin,requireWritesEnabled,asyncRoute(async(req,res)=>{
+ const m=setupMarket(req.params.market),id=Number(req.params.id);
+ const byPrice=(await priceControl.records(m)).some(r=>r.enabled&&Number(r.cid)===id);
+ await configureCampaign(pool,m,id,req.body||{},byPrice);
+ res.json({ok:true});
+}));
 
 wbAdsRouter.get('/promotion/campaigns', asyncRoute(async (req, res) => {
   // Important: this browser-facing route never calls WB. It only reads Railway/Postgres.
@@ -797,6 +820,7 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
     throw error;
   }
 
+  if(action==='start'&&!await campaignReady(pool,marketName,id))return res.status(409).json({error:'Сначала настройте кампанию'});
   if(await priceControl.managed(marketName,id)){
     if(action==='start'){
       const managed=(await priceControl.records(marketName)).find(r=>Number(r.cid)===id);
@@ -931,6 +955,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
     if (allowStarts && !stockReason && !overLimit(rule) && rule.autoPaused && String(rule.autoPausedDay || '') !== day && !rule.scheduleEnabled) {
       if ([4, 11].includes(Number(row.status))) {
         try {
+          if(!await campaignReady(pool,marketName,row.id))continue;
           if((await rules(marketName)).get(Number(row.id))?.manualPaused)continue;
           await request(ADVERT_API + '/adv/v0/start?id=' + encodeURIComponent(row.id), token);
           await pool.query(
@@ -964,6 +989,7 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
       if (rule.autoPaused && String(rule.autoPausedDay || '') === day) continue;
       try {
         if ([4, 11].includes(Number(row.status))) {
+          if(!await campaignReady(pool,marketName,row.id))continue;
           if((await rules(marketName)).get(Number(row.id))?.manualPaused)continue;
           await request(ADVERT_API + '/adv/v0/start?id=' + encodeURIComponent(row.id), token);
           await setStoredCampaignStatus(marketName, row.id, 9);
@@ -1064,7 +1090,7 @@ const wbCampaignGroups=createWbAdGroups({db:pool,snapshot:storedSnapshot,experim
  forMarket:(m,plan)=>({
   protocol:'count-v1',
   read:ids=>experimentStatuses(m,ids),
-  gate:id=>experimentStartBlock(m,id,plan.nmId,plan.autoPrepare===true),
+  gate:async id=>await campaignReady(pool,m,id)?experimentStartBlock(m,id,plan.nmId,plan.autoPrepare===true):'Сначала настройте кампанию',
   action:async(id,action)=>{if(action==='start'&&(await rules(m)).get(Number(id))?.manualPaused)throw Error('Ручной стоп');await request(ADVERT_API+'/adv/v0/'+action+'?id='+encodeURIComponent(id),await tokenFor(m));}
  })
 }});
