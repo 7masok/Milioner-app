@@ -5,6 +5,11 @@ export function queryRule(value={}){
  const basis=value.basis??'views',minSamples=Number(value.minSamples??100),minCartPercent=Number(value.minCartPercent??1);
  const clickMinViews=Number(value.clickMinViews??100),minClickPercent=Number(value.minClickPercent??1);
  const validCount=n=>Number.isSafeInteger(n)&&n>=1&&n<=10000000;
+ if(value.mode==='counts'){
+  if(![value.clickMinViews,value.minSamples].every(validCount)||![value.minClicks,value.minCarts].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000))
+   throw Object.assign(Error('Показы от 1, клики и корзины от 0. Только целые числа до 10 000 000.'),{status:400});
+  return {mode:'counts',basis:'views',clickMinViews,minSamples,minClicks:value.minClicks,minCarts:value.minCarts,autoExclude:value.autoExclude===true};
+ }
  const validPercent=n=>Number.isFinite(n)&&n>=0&&n<=100;
  if(!['views','clicks'].includes(basis)||!validCount(minSamples)||!validPercent(minCartPercent)||!validCount(clickMinViews)||!validPercent(minClickPercent))throw Object.assign(Error('Пороги количества — целые числа от 1 до 10 000 000. Проценты — от 0 до 100.'),{status:400});
  return {basis,minSamples,minCartPercent,clickEnabled:value.clickEnabled===true,clickMinViews,minClickPercent,autoExclude:value.autoExclude===true};
@@ -13,6 +18,13 @@ export function queryVerdict(row,rule){
  const samples=row[rule.basis]??null,carts=row.cartAdds;
  const percent=samples>0&&carts!=null?Number(carts)/samples*100:null;
  const clickPercent=row.views>0&&row.clicks!=null?Number(row.clicks)/row.views*100:null;
+ if(rule.mode==='counts'){
+  const checks=[[rule.clickMinViews,rule.minClicks,row.clicks,'poorClicks'],[rule.minSamples,rule.minCarts,carts,'poor']].filter(x=>x[1]>0);
+  const failed=checks.find(([v,min,count])=>samples>=v&&count!=null&&count<min);
+  const nextAt=checks.filter(([v])=>v>samples).sort((a,b)=>a[0]-b[0])[0]?.[0];
+  const state=failed?failed[3]:samples==null||!checks.length?'unknown':nextAt?'collecting':checks.some(x=>x[2]==null)?'unknown':'good';
+  return {state,percent,samples,clickPercent,nextAt};
+ }
  let state='unknown';
  if(rule.clickEnabled&&row.views>=rule.clickMinViews&&clickPercent!=null&&clickPercent<rule.minClickPercent)state='poorClicks';
  else if(samples!=null&&carts!=null)state=samples<rule.minSamples?'collecting':percent<rule.minCartPercent?'poor':'good';
