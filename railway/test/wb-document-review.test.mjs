@@ -42,3 +42,26 @@ test('Остановка при изменении полей после пер�
  },2,()=>{},async()=>{}),/Card changed/);
  assert.equal(writes,1);
 });
+test('WB может менять порядок, но значения должны сохраниться',async()=>{
+ for(const edit of [false,true]){
+  const c={...structuredClone(card),characteristics:[{id:2,value:['red']},{id:1,value:3}]};
+  const promise=runBatch(async path=>{
+   if(path==='cards/update'){c.characteristics.reverse();if(edit)c.characteristics[0].value=5;c.documents.excludeDocuments=true;return}
+   return {cards:[structuredClone(c)],cursor:{total:1}};
+  },1,()=>{},async()=>{});
+  if(edit)await assert.rejects(promise,/Card changed/);else assert.equal(await promise,1);
+ }
+});
+import {oneCard} from '../src/wb-doc-once.js';
+test('Котики WB1 — одна запись, пропуск похожего артикула, дублей и вложений',async()=>{
+ const c={...structuredClone(card),vendorCode:'Котики',documents:{excludeDocuments:false}};
+ const cards=[{...c,nmID:2,vendorCode:'Котики серебро'},c];
+ let writes=0;
+ const go=()=>oneCard(async(path,body)=>{
+  if(path!=='cards/update')return {cards:structuredClone(cards)};
+  assert.deepEqual(body.map(x=>x.nmID),[1]);writes++;c.documents=body[0].documents;
+ },()=>{},async()=>{});
+ cards.push({...c,nmID:3});await assert.rejects(go(),/unique/);cards.pop();
+ c.documents.items=[{id:5}];await assert.rejects(go(),/eligible/);delete c.documents.items;
+ assert.equal(await go(),1);assert.equal(await go(),0);assert.equal(writes,1);
+});
