@@ -17,7 +17,7 @@ function harness(configured = []) {
     Date, Intl, URL, AbortController, setTimeout, clearTimeout, setInterval,
     express: { Router: () => ({ get() {}, put() {}, post() {}, use() {} }) },
     pool: { query: async (sql, args) => { queries.push({ sql, args }); return { rows: configured }; } },
-    priceAds, readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
+    campaignReady:async()=>true,syncSetupArticles:async()=>{},priceAds, readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
   });
   vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/export /g, '') + '\nglobalThis.api = { enforce, fetchCampaigns, setStoredCampaignStatus, localDate, requestInterval, campaignName, campaignApiName, campaignPeriodMetrics, experimentStartBlock, saveBulkAdsLimits, saveWbCampaignName, storedSnapshot, saveSnapshot };', context);
   context.mockRequest = async url => { calls.push(url); return {}; };
@@ -394,4 +394,11 @@ test('weekly pause resumes only via price controller with fresh restored stock a
  assert.ok(await check(false));
  rule.manualPaused=true;assert.match(await check(),/Ручная/);
  rule.manualPaused=false;rule.week_check.checkedAt=1;assert.match(await check(),/свежей/);
+});
+
+test('mandatory setup prevents scheduled starts before configuration',async()=>{
+ const h=harness([limit(1,{scheduleEnabled:true,startTime:'00:00'})]);
+ h.context.campaignReady=async()=>false;
+ await h.api.enforce('WB',{day:h.api.localDate(),campaigns:[campaign(1,11,0)]});
+ assert.deepEqual(h.calls,[]);
 });
