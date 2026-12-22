@@ -78,7 +78,12 @@ export async function validateWbStockLinks(market) {
   const groupCards=[],cards=await catalog(token,groupCards,card=>{
     if(!card?.nmID)return;
     const d=card.documents,status=documentStatus(card);
-    audit.set(card.nmID,status==='unknown'&&!d?'noDocumentsField':status);
+    if(status!=='unknown'||!d){audit.set(card.nmID,d?status:'noDocumentsField');return}
+    const flag=d.excludeDocuments===false?'false':'missing';
+    const items=Array.isArray(d.items)?'empty':d.items===null?'null':'missing';
+    const issues=d.issues?.length?'issues':'clear';
+    const verdict=d.overallVerdict?.status==='rejected'?'rejected':'other';
+    audit.set(card.nmID,[flag,items,issues,verdict].join('/'));
   });
   const counts={};
   for(const status of audit.values())counts[status]=(counts[status]||0)+1;
