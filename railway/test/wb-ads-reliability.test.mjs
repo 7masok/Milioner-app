@@ -380,3 +380,18 @@ test('weekly price guard pauses all exact campaigns, blocks starts and leaves un
  for(const id of [1,2])assert.ok(h.calls.some(x=>x.endsWith('/pause?id='+id)));
  assert.equal(h.queries.filter(q=>q.sql.includes('week_paused=wb_ad_limits')&&q.args[3]).length,2);
 });
+
+test('weekly pause resumes only via price controller with fresh restored stock and no manual pause',async()=>{
+ const rule=limit(1,{enabled:false,weekPaused:true,stockPaused:true,week_guard:true});
+ const h=harness([rule]);
+ vm.runInContext("storedSnapshot=async()=>({listAt:Date.now(),campaigns:[{id:1,status:11,nmIds:[42]}]});inventoryFor=async()=>new Map([[1,{known:true,allEmpty:false,available:30,allRisky:false}]])",h.context);
+ const check=(price=true)=>h.api.experimentStartBlock('WB2',1,42,true,price);
+ assert.match(await check(),/свежей/);
+ rule.week_check={checkedAt:Date.now(),stock:2,low:true};
+ assert.match(await check(),/пополнения/);
+ rule.week_check={checkedAt:Date.now(),stock:30,low:false};
+ assert.equal(await check(),'');
+ assert.ok(await check(false));
+ rule.manualPaused=true;assert.match(await check(),/Ручная/);
+ rule.manualPaused=false;rule.week_check.checkedAt=1;assert.match(await check(),/свежей/);
+});

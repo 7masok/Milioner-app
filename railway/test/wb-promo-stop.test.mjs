@@ -170,7 +170,7 @@ import {weekCoverage,weekDemand,syncWbDiscountBlocks} from '../src/wb-price-prot
 test('week stock combines warehouse and WB, strict threshold and unknowns',()=>{
  assert.equal(weekCoverage(6,4,10).low,false);
  assert.equal(weekCoverage(6,3,10).low,true);
- assert.equal(weekCoverage(0,0,0).low,false);
+ assert.equal(weekCoverage(0,0,0).low,true);assert.equal(weekCoverage(1,0,0).low,false);
  assert.equal(weekCoverage(null,0,7),null);
  assert.equal(weekCoverage(0,null,7),null);
  const native=[{qty:1,rawJson:{order:{rid:'a',nmId:1}}},{qty:2,status:'cancel',rawJson:{order:{nmId:1}}}];
@@ -240,5 +240,12 @@ test('same product in two stores, only WB2 lacks seven days',async()=>{
  const sql=read('../src/wb-ads.js').match(/weekly=await pool.query\("([^"]+)"/)[1];
  assert.equal((await c.query(sql,['WB'])).rows.length,0);
  assert.equal((await c.query(sql,['WB2'])).rows.length,1);
+ await c.query("UPDATE warehouse_products SET payload=$1",[JSON.stringify({id:'a',stock:45})]);
+ await syncWeekGuard('WB2',now+1000,c);
+ await syncWbDiscountBlocks('WB2',now+1000,c);
+ assert.equal((await c.query(sql,['WB2'])).rows.length,0);
+ assert.equal((await c.query("SELECT * FROM wb_price_update_queue WHERE market='WB2'")).rows.length,0);
+ const pref=(await c.query("SELECT * FROM wb_price_protection WHERE market='WB2'")).rows[0];
+ assert.equal(pref.week_guard,true);assert.equal(pref.week_check.low,false);
  }finally{await f.pg.close()}
 });
