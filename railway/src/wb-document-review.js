@@ -36,7 +36,7 @@ export function contentClient(token){
   return data;
  };
 }
-async function catalog(call){
+export async function catalog(call){
  const cards=new Map();
  let cursor={limit:100};
  for(;;){
