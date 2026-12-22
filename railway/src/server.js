@@ -105,6 +105,7 @@ const frontendFiles = Object.freeze([
   'kaspi-campaign-workbench.js',
   'save-conflict-v1.js',
   'purchase-delete-v1.js',
+  'local-backups-v1.js',
   'purchase-plan-ignore-v1.js',
   'purchase-arrival-sort-v1.js',
   'purchase-pdf-v1.js',

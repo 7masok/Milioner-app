@@ -34,3 +34,12 @@ test('removing the last item in the existing editor offers full shipment deletio
 test('both editors visibly offer full deletion even when the shipment has one item',()=>{
  for(const name of ['openEditPurchaseShipment','openCorrectReceivedPurchaseShipment']){const start=html.indexOf('function '+name+'('),end=html.indexOf('\nfunction ',start+10);assert.match(html.slice(start,end),/deletePurchaseShipment\('\$\{key\}'\).*?Удалить поставку полностью/)}
 });
+test('local checkpoint is awaited before removing an entire shipment; failure does not delete',async()=>{
+ const f=fixture();let release;const waiting=new Promise(resolve=>{release=resolve});
+ f.ctx.localWarehouseBackups={guardPurchaseMutation:async(_key,commit)=>{await waiting;commit()}};
+ const pending=f.ctx.deletePurchaseShipment('shipment');
+ assert.equal(f.state.purchases.length,2);assert.equal(f.saves,0);
+ release();await pending;assert.equal(f.state.purchases.length,1);assert.equal(f.saves,1);
+ const blocked=fixture();blocked.ctx.localWarehouseBackups={guardPurchaseMutation:async()=>false};
+ await blocked.ctx.deletePurchaseShipment('shipment');assert.equal(blocked.state.purchases.length,2);assert.equal(blocked.saves,0);
+});
