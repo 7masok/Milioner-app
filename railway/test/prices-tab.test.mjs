@@ -240,13 +240,13 @@ test('Inline price editor stays compact and avoids explanatory blocks',()=>{
 });
 
 
-test('WB inline promotion actions change the discount through the workbench',()=>{
+test('WB inline editor keeps discount and removes redundant promotion actions',()=>{
   const inline=ui.slice(ui.indexOf('function priceInlineEditor'),ui.indexOf('function priceCard'));
   const wb=inline.slice(inline.indexOf("if((row.market==='WB'||row.market==='WB2'||row.market==='WB3'))"),inline.indexOf("if(row.market==='Ozon')"));
   const kaspi=inline.slice(inline.indexOf("if(row.market==='Kaspi')"),inline.indexOf("if((row.market==='WB'"));
   assert.doesNotMatch(wb,/id="priceNightEnabled"/);
-  assert.match(wb,/openPriceWorkbench\(\\'enter/);
-  assert.match(wb,/openPriceWorkbench\(\\'exit/);
+  assert.doesNotMatch(wb,/openPriceWorkbench\(\\'enter/);
+  assert.doesNotMatch(wb,/openPriceWorkbench\(\\'exit/);
   assert.doesNotMatch(wb,/onchange="togglePricePromo/);
   assert.doesNotMatch(kaspi,/price-promo-toggle/);
   assert.match(html,/\.price-inline-actions\.wb\{grid-template-columns:auto 1fr auto\}/);
@@ -327,20 +327,20 @@ test('WB price rows expose persisted promotion state without browser calls to WB
 });
 
 
-test('WB promotion state is visible on every collapsed card',()=>{
+test('WB shows meaningful promotion states only',()=>{
   assert.match(ui,/В акции/);
   assert.match(ui,/Подбирает условия акции/);
-  assert.match(ui,/Участие проверяйте в WB/);
+  assert.doesNotMatch(ui,/Участие проверяйте в WB/);
   assert.match(ui,/price-promo-badge/);
   assert.match(html,/\.price-promo-badge\.off/);
   assert.match(html,/\.price-promo-badge\.waiting/);
 });
 
-test('WB bulk promotion controls can select all visible rows and enable or disable them together',()=>{
+test('WB bulk selection keeps price controls without promotion buttons',()=>{
   assert.match(html,/id="priceBulkTools"/);
   assert.match(html,/id="priceSelectAll"/);
-  assert.match(html,/id="priceBulkEnablePromo"/);
-  assert.match(html,/id="priceBulkDisablePromo"/);
+  assert.doesNotMatch(html,/id="priceBulkEnablePromo"/);
+  assert.doesNotMatch(html,/id="priceBulkDisablePromo"/);
   assert.match(html,/class="price-bulk-selection"/);
   assert.match(html,/class="price-bulk-actions"/);
   assert.match(html,/\.price-bulk-actions\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\);gap:10px\}/);
@@ -422,4 +422,11 @@ test('WB night price schedule is persisted, bulk-configurable and reuses the 15-
 test('Saving an unchanged WB price after toggling promotions closes quietly',()=>{
   assert.match(ui,/if\(!priceChanged&&!discountChanged&&!stopSettings\)\{priceExpanded=null;paintPrices\(\);return;\}/);
   assert.doesNotMatch(ui,/throw new Error\('Цена и скидка не изменились'\)/);
+});
+
+test('compact WB editor hides campaign rename and keeps price protection',()=>{
+ assert.doesNotMatch(ui,/Переименовать в WB|renameToSku/);
+ assert.match(ui,/priceEditDiscount/);
+ assert.match(ui,/priceStopPercent/);
+ assert.match(ui,/weekGuard/);
 });

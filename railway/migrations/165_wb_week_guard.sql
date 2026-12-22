@@ -1,0 +1,3 @@
+ALTER TABLE wb_price_protection ADD COLUMN IF NOT EXISTS week_guard BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE wb_price_protection ADD COLUMN IF NOT EXISTS week_check JSONB;
+ALTER TABLE wb_ad_limits ADD COLUMN IF NOT EXISTS week_paused BOOLEAN NOT NULL DEFAULT false;

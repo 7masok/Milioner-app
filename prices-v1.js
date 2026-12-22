@@ -135,22 +135,22 @@ function updatePriceGroupTools(){
 }
 function updatePriceBulkTools(indexed=priceVisibleRows()){
   const tools=document.getElementById('priceBulkTools'),all=document.getElementById('priceSelectAll'),count=document.getElementById('priceSelectedCount'),
-    enable=document.getElementById('priceBulkEnablePromo'),disable=document.getElementById('priceBulkDisablePromo'),night=document.getElementById('priceBulkNight'),
+    night=document.getElementById('priceBulkNight'),
     protection=document.getElementById('priceBulkProtection'),stop=document.getElementById('priceBulkPromoStop'),price=document.getElementById('priceBulkPrice');
   const isWb=priceIsWbMarket(),selection=priceSelection(),visibleIds=indexed.filter(({row})=>!row.error).map(({row})=>priceSelectionId(row)).filter(Boolean),
     selectedVisible=visibleIds.filter(id=>selection.has(id)).length;
   if(tools){tools.hidden=!priceCanSelect();tools.classList.toggle('kaspi',priceUi.market==='Kaspi');}
   const docs=document.getElementById('priceBulkDocuments');if(docs)docs.hidden=!isWb;
   if(night)night.hidden=true;
-  for(const button of [enable,disable,protection,stop])if(button)button.hidden=!isWb;
+  for(const button of [protection,stop])if(button)button.hidden=!isWb;
   if(price)price.textContent=isWb?'Цена / скидка':'Изменить цену';
   if(all){
     all.checked=Boolean(visibleIds.length)&&selectedVisible===visibleIds.length;
     all.indeterminate=selectedVisible>0&&selectedVisible<visibleIds.length;
   }
   if(count)count.textContent=selection.size?'Выбрано '+selection.size:'';
-  if(enable)enable.disabled=!selection.size;
-  if(disable)disable.disabled=!selection.size;
+
+
   if(night)night.disabled=!selection.size;
   if(protection)protection.disabled=!selection.size;
   if(stop)stop.disabled=!selection.size;
@@ -270,31 +270,31 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      const r=await res.json();
      if(!res.ok||!r.ok)throw Error(r.error||'Не удалось загрузить настройки рекламы');
      this.innerHTML=`<label class="price-protection-toggle"><input type="checkbox" ${r.enabled?'checked':''}> Реклама по цене</label>
-       <div class="muted">${!r.id||r.manual?'Показы · ручная ставка · минимум WB для поиска и рекомендаций':'Показы · единая ставка WB'}</div>
+
        <div class="rule-fields" ${r.enabled?'':'hidden'}>
-       <div class="price-inline-fields" style="margin:10px 0">
+       <div class="price-inline-fields" style="margin:4px 0">
        <div class="field"><label for="adFrom">От, ₽</label><input id="adFrom" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.min||''}"></div>
        <div class="field"><label for="adTo">До, ₽</label><input id="adTo" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.max||''}"></div>
-       </div><div class="muted">Цена продавца после скидки, включая границы. Вне диапазона — пауза. Пополните бюджет самостоятельно в WB. При наличии бюджета реклама запустится по цене.</div></div>
+       </div><div class="muted">Вне диапазона — пауза. Бюджет пополняется в WB.</div></div>
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
-     if(r.id&&this.dataset?.sku?.trim()){
-       const name=[...this.dataset.sku.trim()].slice(0,100).join('');
-       const rename=document.createElement('button');
-       rename.type='button';rename.className='btn';rename.style.marginTop='8px';
-       rename.textContent='Переименовать в WB → '+name;
-       rename.onclick=async()=>{
-         rename.disabled=true;
-         try{
-           const response=await fetch(this.url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({renameToSku:true,id:Number(r.id),name})});
-           const data=await response.json();
-           if(!response.ok||!data.ok||data.name!==name||data.id!==Number(r.id))throw Error(data.error||'Нет подтверждения WB');
-           rename.textContent='✓ В WB · '+data.name+' · № '+data.id;
-         }catch(e){rename.textContent='Переименование не подтверждено · '+e.message;rename.disabled=false}
-       };
-       this.append(rename);
-     }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
      let picker;
      if(!r.id&&r.available?.length){
        picker=document.createElement('select');
@@ -310,7 +310,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      msg.after(swap);
      const notice=(text,kind='ok')=>{
        msg.setAttribute('role',kind==='error'?'alert':'status');
-       msg.style.cssText='margin:8px 0;padding:10px 12px;border-radius:10px;font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line;'+
+       msg.style.cssText='margin:4px 0;padding:5px 8px;border-radius:8px;font-size:12px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line;'+
          ({ok:'background:#e7f7ef;color:#08613e',error:'background:#fff0ef;color:#a5221b',wait:'background:#fff4d9;color:#784500'}[kind]);
        msg.textContent=text;msg.hidden=!text;
      };
@@ -393,22 +393,23 @@ function priceInlineEditor(row,index){
     const priceDisabled=row.canEditPrice===false;
     const ordinary=pNum(row.nightBasePrice)||pNum(row.confirmedPrice)||pNum(row.price);
     return '<div class="price-inline-editor" onclick="event.stopPropagation()">'+
-      '<div class="price-mode-title">Обычная цена</div><div class="price-inline-fields"><div class="field"><label>До скидки, '+pEsc(row.currency||'RUB')+'</label><input id="priceEditCurrent" type="number" min="1" step="1" inputmode="decimal" value="'+pEsc(ordinary||'')+'" '+(priceDisabled?'disabled':'')+' oninput="priceInlinePreview()"></div>'+
+      '<div class="price-inline-fields"><div class="field"><label>Цена, ₽</label><input id="priceEditCurrent" type="number" min="1" step="1" inputmode="decimal" value="'+pEsc(ordinary||'')+'" '+(priceDisabled?'disabled':'')+' oninput="priceInlinePreview()"></div>'+
       '<div class="field"><label>Скидка, %</label><input id="priceEditDiscount" type="number" min="0" max="99" step="1" inputmode="numeric" value="'+pEsc(Math.round(pNum(row.discount)))+'" oninput="priceInlinePreview()"></div></div>'+
       '<div id="priceInlineTotal" class="muted">После скидки: '+pMoney(ordinary*(1-pNum(row.discount)/100),row.currency)+'</div>'+
       '<div id="priceInlineProfit">'+priceProfitHtml(row,ordinary*(1-pNum(row.discount)/100))+'</div>'+
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
       '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span><b>Зафиксировать цену продавца</b><br><span class="muted">Блокирует наши автоматические изменения цены и скидки.</span></span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span><b>Не участвовать в акциях</b><br><span class="muted">Поддерживает скидку продавца 0%. Склад регулярно проверяет WB и убирает появившуюся скидку.</span></span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.autoZeroEnabled?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'autoZeroEnabled\',this.checked)"> <span><b>Защита при нулевом остатке</b><br><span class="muted">При подтверждённом нуле удерживает скидку продавца на 0%.</span></span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.manualPriceLock?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'manualPriceLock\',this.checked)"> <span>Зафиксировать цену</span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span>Не участвовать в акциях</span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас меньше недели · скидка 0% и пауза рекламы</span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.autoZeroEnabled?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'autoZeroEnabled\',this.checked)"> <span>Нет остатка · скидка 0%</span></label>'+
         (row.autoZeroStockSourceSelectable?'<label class="field">Какой остаток проверять<select onchange="togglePriceProtection('+Number(index)+',\'autoZeroStockSource\',this.value)">'+
           [['fbs','FBS · склад продавца'],['fbo','FBO · склады WB'],['both','FBS и FBO']].map(([value,label])=>
             '<option value="'+value+'" '+(row.autoZeroStockSource===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>':'')+
       '</div></details>'+
       pricePromoStopEditor(row,index)+
-      '<div class="price-inline-actions"><button type="button" class="btn" onclick="openPriceWorkbench(\'enter\','+Number(index)+')">В акцию</button><button type="button" class="btn" onclick="openPriceWorkbench(\'exit\','+Number(index)+')">Выйти из акции</button></div>'+
+
       '<div class="price-inline-actions wb"><button type="button" class="btn dark" onclick="submitPriceEdit('+Number(index)+')">Сохранить</button><button type="button" class="btn price-hide-action" onclick="hidePriceRow('+Number(index)+')">Скрыть</button></div>'+
       '</div>';
   }
@@ -434,7 +435,7 @@ function priceCard(row,index){
     lines='<span>Цена сейчас: <b>'+pRange(row.confirmedPrice??row.price,row.confirmedPriceMax??row.priceMax,row.currency)+'</b></span>'+
       '<span>Скидка: <b>'+pNum(row.confirmedDiscount??row.discount)+'%'+'</b></span>'+
       '<span>После скидки: <b>'+pRange(pNum(row.confirmedPrice??row.price)*(1-pNum(row.confirmedDiscount??row.discount)/100),pNum(row.confirmedPriceMax??row.priceMax)*(1-pNum(row.confirmedDiscount??row.discount)/100),row.currency)+'</b></span>'+
-      (pNum(row.clubFinalPrice)>0?'<span>WB Клуб: <b>'+pMoney(row.clubFinalPrice,row.currency)+'</b></span>':'')+
+      (pNum(row.clubFinalPrice)>0&&Math.round(row.clubFinalPrice*100)!==Math.round(pNum(row.confirmedPrice??row.price)*(100-pNum(row.confirmedDiscount??row.discount)))?'<span>WB Клуб: <b>'+pMoney(row.clubFinalPrice,row.currency)+'</b></span>':'')+
       '<span class="price-stock-line">Мой склад: <b>'+(row.ownStockKnown?Number(row.ownAvailable||0):'—')+'</b></span>'+
       '<span class="price-stock-line">WB: <b>'+(row.wbStockKnown?Number(row.wbAvailable||0):'—')+'</b></span>';
   }else if(row.market==='Ozon'){
@@ -451,14 +452,16 @@ function priceCard(row,index){
     :row.syncState==='sent'
       ?'<div class="price-sync-state sent">Отправлено в WB · ждём проверки</div>'
       :'';
-  const promo=(row.market==='WB'||row.market==='WB2'||row.market==='WB3')
+  const promo=row.promoEnabled&&(row.market==='WB'||row.market==='WB2'||row.market==='WB3')
     ?'<span class="price-promo-badge '+(row.promoEnabled&&row.promoStatus==='participating'?'active':row.promoEnabled?'waiting':'off')+'"> · '+(
       row.promoEnabled&&row.promoStatus==='participating'?'В акции':
       row.promoEnabled&&row.promoStatus==='auto_only'?'Автоакции вручную':
-      row.promoEnabled?'Подбирает условия акции':'Участие проверяйте в WB')+'</span>'
+      'Подбирает условия акции')+'</span>'
     :'';
   const night=row.nightPricePhase==='restoring'?'<span class="muted"> · Возвращаем обычную цену</span>':'';
-  const discountBlock=row.promoBlocked?'<span class="price-lock-badge"> · Скидки заблокированы · 0%</span>':'';
+  const wc=row.weekCheck;
+  const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · '+(wc?'Запас '+wc.own+' + '+wc.fbo+' шт. · '+(wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов за 7 дней')+(wc.low?' · меньше недели':''):'Запас на неделю · ждём данные')+'</span>':'';
+  const discountBlock=weekLabel+(row.promoBlocked?'<span class="price-lock-badge"> · Скидки заблокированы · 0%</span>':'');
   const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · Стоп сработал · возврат '+pMoney(row.promoStop.basePrice,row.currency)+'</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп ниже '+pMoney(row.promoStop.minPrice,row.currency)+'</span>':'';
   const protection=row.priceProtected?'<span class="price-lock-badge"> · 🔒 '+pEsc(row.protectionReason||'Защита цены')+'</span>':'';
   const group=priceGroupBadge(row);
@@ -468,8 +471,8 @@ function priceCard(row,index){
   return '<div class="item price-item '+(!linked?'unlinked':'')+(expanded?' expanded':'')+(selected?' selected':'')+'" data-price-row="'+index+'">'+selectBox+
     '<button type="button" class="price-card-toggle" onclick="openPriceEditor('+index+')" aria-expanded="'+(expanded?'true':'false')+'">'+
       '<div class="price-item-head"><div class="grow"><div class="name">'+pEsc(row.name||row.sku||'Товар')+'</div>'+group+
-      '<div class="muted">'+pEsc(account?(row.account+' · '):'')+pEsc(row.sku?('Арт. '+row.sku):row.remoteId||'')+(linked?'':' · не привязан к товару склада')+promo+night+protection+discountBlock+promoStopBadge+(row.market==='Ozon'?(window.ozonProtectionBadge?.(row)||''):'')+'</div>'+sync+'</div><span class="price-chevron">'+(expanded?'⌄':'›')+'</span></div>'+
-      '<div class="price-values">'+lines+'</div>'+
+      '<div class="muted">'+pEsc(account?(row.account+' · '):'')+pEsc(row.sku&&row.sku!==row.name?('Арт. '+row.sku):row.remoteId||'')+(linked?'':' · не привязан к товару склада')+promo+night+protection+discountBlock+promoStopBadge+(row.market==='Ozon'?(window.ozonProtectionBadge?.(row)||''):'')+'</div>'+sync+'</div><span class="price-chevron">'+(expanded?'⌄':'›')+'</span></div>'+
+      '<div class="price-values">'+(expanded&&priceIsWbMarket(row.market)&&!row.nightBasePrice&&row.canEditPrice!==false&&!sync?lines.slice(lines.includes('WB Клуб')?lines.indexOf('<span>WB Клуб'):lines.indexOf('<span class="price-stock-line">')):lines)+'</div>'+
     '</button>'+(priceIsWbMarket(row.market)?'<div class="price-delivery-slot" data-delivery-index="'+index+'">'+priceDeliveryHtml(row)+'</div>':'')+priceInlineEditor(row,index)+'</div>';
 }
 function paintPrices(){
@@ -688,6 +691,7 @@ function priceDeliveryModel(row){
   return priceDeliveryModels.get(row);
 }
 function priceDeliveryHtml(row){
+  if(!priceDeliverySetting(row.market).warehouse)return '';
   const m=priceDeliveryModel(row);
   if(!m.available)return '<div class="price-delivery-unknown">Доставка WB · '+pEsc(m.reason)+'</div>';
   const share=m.share===null?'доля цены —':m.share.toLocaleString('ru-RU',{maximumFractionDigits:1})+'% цены';
@@ -722,7 +726,7 @@ function priceProfitHtml(row,finalPrice){
   if(reason)return costHtml+'<div class="muted" style="margin-top:6px;font-size:13px">Прибыль: — · '+pEsc(reason)+(hit?.error?' <button type="button" style="border:0;background:none;text-decoration:underline;color:inherit" onclick="retryPriceProfit(\''+pEsc(row.market)+'\')">Повторить</button>':'')+'</div>';
   const rate=Number(model.fx.rate),revenue=finalPrice*rate,fees=revenue*model.feesRate,delivery=Number(model.logisticsPerUnit)*(model.expenseCurrency==='RUB'?rate:1),profit=revenue-fees-delivery-model.unitCostKzt;
   return costHtml+'<div style="margin-top:7px;font-weight:700;color:'+(profit<0?'#b52b2b':'#21865c')+'">Прибыль ≈ '+priceProfitAmount(profit,true)+'/шт.</div>'+
-    '<details style="margin-top:3px;font-size:12px;color:#777"><summary style="cursor:pointer">Расчёт · без рекламы и налогов</summary><div style="padding-top:5px;line-height:1.6">Комиссия и эквайринг '+(model.feesRate*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+priceProfitAmount(fees)+'<br>Одна доставка · '+priceProfitAmount(delivery)+'<br>Себестоимость · '+priceProfitAmount(model.unitCostKzt)+'<br>1 ₽ ≈ '+rate.toLocaleString('ru-RU',{maximumFractionDigits:4})+' ₸ · WB, '+pEsc(model.fx.day)+'<br>'+model.sampleUnits+' шт. · последние '+model.days+' дн.<br>Без отмен и повторных доставок. Курс расчётный по парным ценам заказа.</div></details>';
+    '<details style="margin-top:3px;font-size:12px;color:#777"><summary style="cursor:pointer">Расчёт · без рекламы и налогов</summary><div style="padding-top:5px;line-height:1.6">Комиссия и эквайринг '+(model.feesRate*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+priceProfitAmount(fees)+'<br>Одна доставка · '+priceProfitAmount(delivery)+'<br>1 ₽ ≈ '+rate.toLocaleString('ru-RU',{maximumFractionDigits:4})+' ₸ · WB, '+pEsc(model.fx.day)+'<br>'+model.sampleUnits+' шт. · последние '+model.days+' дн.</div></details>';
 }
 async function loadPriceProfit(market,force=false){
   if(!['WB','WB2','WB3'].includes(market))return;
@@ -860,12 +864,12 @@ function pricePromoStopEditor(row,index){
   if(stop?.restoring)return '<div class="price-inline-warning">Стоп сработал · возвращаем '+pMoney(stop.basePrice,row.currency)+'. После возврата лимит продолжит действовать.</div>';
   if(row.promoBlocked)return stop?.enabled?'<div class="muted">Стоп на паузе, пока включён запрет акций.</div>':'';
   const base=Number(stop?.enabled?stop.basePrice:(row.confirmedPrice??row.price)),floor=stop?.enabled?Number(stop.minPrice):'',percent=stop?.enabled?100*(1-floor/base):'';
-  return '<div class="price-promo-stop"><b>Стоп акции</b><div class="muted">Исходная цена: '+pMoney(base,row.currency)+'. При цене ниже лимита вернём исходную цену. Лимит останется включённым и не помешает подходящим акциям.</div>'+
+  return '<div class="price-promo-stop"><b>Стоп акции</b> · возврат к '+pMoney(base,row.currency)+
     '<input id="priceStopBase" type="hidden" value="'+pEsc(base)+'"><input id="priceStopMode" type="hidden" value="'+pEsc(stop?.mode||'price')+'">'+
     '<div class="price-inline-fields"><div class="field"><label>Минимальная цена, ₽</label><input id="priceStopAmount" type="number" min="0.01" step="0.01" value="'+pEsc(floor===''?'':Number(floor.toFixed(2)))+'" oninput="pricePromoStopInput(\'price\')"></div>'+
     '<div class="field"><label>Максимальная скидка, %</label><input id="priceStopPercent" type="number" min="0" max="99.99" step="0.01" value="'+pEsc(percent===''?'':Number(percent.toFixed(2)))+'" oninput="pricePromoStopInput(\'percent\')"></div></div>'+
-    '<div class="muted">Контролируем цену продавца после скидки, без скидок самого WB. Проверяем периодически. Возврат не мгновенный.</div>'+
-    (stop?.enabled?'<div class="muted">Стоп ниже '+pMoney(floor,row.currency)+'</div><button type="button" class="btn" onclick="removeInlinePromoStop('+Number(index)+')">Убрать стоп</button>':'')+'</div>';
+
+    (stop?.enabled?'<button type="button" class="btn" onclick="removeInlinePromoStop('+Number(index)+')">Убрать стоп</button>':'')+'</div>';
 }
 window.pricePromoStopInput=function(mode){
   const base=Number(document.getElementById('priceStopBase')?.value),amount=document.getElementById('priceStopAmount'),percent=document.getElementById('priceStopPercent');
@@ -915,7 +919,7 @@ window.openPriceDocuments=async function(){
   if(!data.ok||!response.ok)throw Error(data.error||'Нет связи с сервером');
   return data.job;
  }
- const details=(title,list)=>list.length?'<details style="margin:10px 0"><summary>'+title+' · '+list.length+'</summary><div style="max-height:24vh;overflow:auto">'+list.map(x=>'<div class="item">'+pEsc(x)+'</div>').join('')+'</div></details>':'';
+ const details=(title,list)=>list.length?'<details style="margin:4px 0"><summary>'+title+' · '+list.length+'</summary><div style="max-height:24vh;overflow:auto">'+list.map(x=>'<div class="item">'+pEsc(x)+'</div>').join('')+'</div></details>':'';
  function renderJob(j){
   const done=j.verified.length+j.already.length+j.skipped.length;
   const opened=new Set([...box.querySelectorAll('details[open]')].map(x=>x.querySelector('summary').textContent.split(' · ')[0]));
@@ -1079,14 +1083,16 @@ window.openPriceBulkProtection=function(){
       (priceUsesWb3StockSources()?'<label class="field">Какой остаток проверять<select id="priceBulkZeroStockSource">'+
         '<option value="">Выберите FBS или FBO</option>'+Object.entries(priceBulkStockSources).map(([value,label])=>
           '<option value="'+value+'">'+label+'</option>').join('')+'</select></label>':'')+
+      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',true)">Скидка 0% и пауза рекламы · 7 дней</button>'+
+      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',false)">Недельная защита · выкл</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'autoZeroEnabled\',true)">Автозащита при 0 · вкл</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'autoZeroEnabled\',false)">Автозащита при 0 · выкл</button>'+
-    '</div><div class="price-inline-warning">Блок скидок поддерживает скидку продавца 0%. «В акцию» снимает блок. Скидки самой площадки отдельно.</div>');
+    '</div>');
 };
 window.applyPriceBulkProtection=async function(field,enabled){
   if(!priceIsWbMarket())return;
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;
-  const label=field==='manualPriceLock'?'ручную защиту цены':field==='promoBlock'?'запрет акций':'автозащиту при нулевом остатке';
+  const label=field==='weekGuard'?'обнуление скидки и паузу рекламы при запасе меньше 7 дней':field==='manualPriceLock'?'ручную защиту цены':field==='promoBlock'?'запрет акций':'автозащиту при нулевом остатке';
   const body={market:priceUi.market,remoteIds:ids};body[field]=Boolean(enabled);
   if(field==='autoZeroEnabled'&&enabled&&priceUsesWb3StockSources()){
     const source=document.getElementById('priceBulkZeroStockSource')?.value;
@@ -1408,7 +1414,7 @@ window.hidePriceRow=function(index){
 window.openHiddenPrices=function(){
   const market=priceUi.market,keys=priceHiddenKeys(market),rows=activeRows().filter(row=>priceIsHidden(row,market));
   window.__priceHiddenRows=rows;
-  const body=rows.length?rows.map((row,index)=>'<div class="item price-hidden-row"><div class="grow"><div class="name">'+pEsc(row.name||row.sku||'Товар')+'</div><div class="muted">'+pEsc(row.sku?('Арт. '+row.sku):row.remoteId||'')+'</div></div><button type="button" class="btn" onclick="restorePriceRow('+index+')">Вернуть</button></div>').join(''):'<div class="empty">Скрытых товаров в текущей загрузке нет.</div>';
+  const body=rows.length?rows.map((row,index)=>'<div class="item price-hidden-row"><div class="grow"><div class="name">'+pEsc(row.name||row.sku||'Товар')+'</div><div class="muted">'+pEsc(row.sku&&row.sku!==row.name?('Арт. '+row.sku):row.remoteId||'')+'</div></div><button type="button" class="btn" onclick="restorePriceRow('+index+')">Вернуть</button></div>').join(''):'<div class="empty">Скрытых товаров в текущей загрузке нет.</div>';
   showSheet('<h3>Скрытые · '+pEsc(marketLabel(market))+'</h3>'+body+(keys.length?'<button type="button" class="btn full" onclick="restoreAllPriceRows()">Вернуть все</button>':''));
 };
 window.restorePriceRow=function(index){

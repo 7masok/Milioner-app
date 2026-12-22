@@ -144,9 +144,20 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
 }
 
 export function stockBlock(inventory, rule = {}) {
+  if(inventory?.weekLow)return 'Запас меньше 7 дней · недельная защита в «Ценах»';
   if(inventory?.fboUnconfirmed)return 'Нет свободного остатка на своём складе. Ждём подтверждения остатков FBO WB';
   if(!inventory?.known)return 'Не удалось проверить остаток: проверьте привязку товаров к складу';
   if(inventory.allEmpty)return 'Нет свободного остатка. Сначала оприходуйте товар';
   if(rule.lowStockMode==='pause'&&inventory.allRisky)return 'Запас меньше 5 дней, поставка не перекрывает нехватку';
   return '';
+}
+
+export function applyWeekAdGuard(inventory,campaigns,blocked){
+  for(const campaign of campaigns){
+    const ids=campaign.nmIds;
+    if(!Array.isArray(ids)||ids.length!==1||!blocked.has(String(ids[0])))continue;
+    const id=Number(campaign.id);
+    inventory.set(id,{...inventory.get(id),weekLow:true});
+  }
+  return inventory;
 }

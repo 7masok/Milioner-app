@@ -1,3 +1,4 @@
+import {combineOrders} from './wb3-order-model.js';
 import express from 'express';
 import { pool } from './db.js';
 import { config } from './config.js';
@@ -90,7 +91,7 @@ async function priceRows(market,client=pool){
   return Array.isArray(payload.rows)?payload.rows:[];
 }
 async function protectionRows(market,client=pool){
-  const result=await client.query(`SELECT market,nm_id AS "nmId",manual_price_lock AS "manualPriceLock",
+  const result=await client.query(`SELECT market,nm_id AS "nmId",week_guard AS "weekGuard",week_check AS "weekCheck",manual_price_lock AS "manualPriceLock",
     auto_zero_enabled AS "autoZeroEnabled",auto_zero_stock_source AS "autoZeroStockSource",auto_zero_lock AS "autoZeroLock",promo_block AS "promoBlock",
     locked_price AS "lockedPrice",locked_discount AS "lockedDiscount",own_stock_known AS "ownStockKnown",
     own_available AS "ownAvailable",stock_checked_at AS "stockCheckedAt",updated_at AS "updatedAt"
@@ -131,6 +132,7 @@ export async function decorateWbProtectionRows(market,rows){
   return (Array.isArray(rows)?rows:[]).map(raw=>{
     const row={...raw},pref=byNm.get(cleanText(row.remoteId))||{};
     const available=cleanText(row.productId)?inventory.amount(row.productId):null;
+    row.weekGuard=!!pref.weekGuard;row.weekCheck=pref.weekCheck;
     row.manualPriceLock=Boolean(pref.manualPriceLock);
     row.autoZeroEnabled=Boolean(pref.autoZeroEnabled);
     row.autoZeroLock=Boolean(pref.autoZeroLock);
@@ -193,7 +195,8 @@ export async function syncWbDiscountBlocks(market,now=Date.now(),client=pool){
   for(const pref of prefs){
     const autoBlocked=pref.autoZeroEnabled&&pref.autoZeroLock
       &&pref.ownStockKnown&&pref.ownAvailable===0;
-    if(!pref.promoBlock&&!autoBlocked)continue;
+    const weeklyLow=pref.weekGuard&&pref.weekCheck?.low===true;
+    if(!pref.promoBlock&&!autoBlocked&&!weeklyLow)continue;
     const row=byNm.get(pref.nmId);if(!row)continue;
     const result=await client.query(`SELECT desired_price AS "desiredPrice",desired_discount AS "desiredDiscount",source,status
       FROM wb_price_update_queue WHERE market=$1 AND nm_id=$2`,[market,pref.nmId]);
@@ -221,6 +224,11 @@ async function applyProtection(market,ids,input,actor){
     const rows=await priceRows(market,client),byNm=new Map(rows.map(row=>[Number(row?.remoteId),row]));
     for(const nmId of ids){
       const row=byNm.get(nmId);if(!row)continue;
+      if(typeof input.weekGuard==='boolean'){
+        await client.query('INSERT INTO wb_price_protection(market,nm_id,week_guard,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(market,nm_id) DO UPDATE SET week_guard=excluded.week_guard,week_check=NULL,updated_at=excluded.updated_at',[market,nmId,input.weekGuard,now]);
+        await history(client,market,nmId,'week-stock-setting',actor,{enabled:input.weekGuard},now);
+        applied.push(String(nmId));continue;
+      }
       const current=await protectionFor(market,nmId,client);
       const nextManual=input.manualPriceLock===undefined?current.manualPriceLock:Boolean(input.manualPriceLock);
       const nextAutoEnabled=input.autoZeroEnabled===undefined?current.autoZeroEnabled:Boolean(input.autoZeroEnabled);
@@ -398,7 +406,7 @@ wbPriceProtectionRouter.post('/market-prices/protection',requireWritesEnabled,as
   if(!ids.length)return res.status(400).json({ok:false,error:'Не выбраны товары WB'});
   if(req.body?.autoZeroStockSource!==undefined&&(config.storeProfile!=='WB3'||!['fbs','fbo','both'].includes(req.body.autoZeroStockSource)))
     return res.status(400).json({ok:false,error:'Выберите FBS, FBO или оба остатка для WB3'});
-  if(req.body?.manualPriceLock===undefined&&req.body?.autoZeroEnabled===undefined&&req.body?.promoBlock===undefined&&req.body?.autoZeroStockSource===undefined)
+  if(typeof req.body?.weekGuard!=='boolean'&&req.body?.manualPriceLock===undefined&&req.body?.autoZeroEnabled===undefined&&req.body?.promoBlock===undefined&&req.body?.autoZeroStockSource===undefined)
     return res.status(400).json({ok:false,error:'Не выбрано изменение защиты'});
   const result=await applyProtection(market,ids,req.body,actorFrom(req));
   return res.json({ok:true,market,remoteIds:result.applied,count:result.applied.length,protection:result.rows,
@@ -529,3 +537,50 @@ wbPriceProtectionRouter.post('/market-prices/promo-stop/bulk',requireWritesEnabl
   if(req.body?.confirm!==true)return res.status(400).json({ok:false,error:'Подтвердите установку стопов.'});
   return res.json(await saveWbPromoStops(req.body.market,req.body.remoteIds,req.body,actorFrom(req)));
 }));
+
+export function weekCoverage(own,fbo,orders,days=7){
+  if(![own,fbo,orders].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+  const stock=own+fbo;
+  return {own,fbo,stock,orders,days,low:orders>0&&stock*days<7*orders};
+}
+export function weekDemand(native,archive){
+  const totals=new Map();
+  for(const row of combineOrders(native,archive)){
+    if(/cancel|return|declin|defect|отмен|возврат|отказ/i.test([row.status,row.state,row.orderStatus].join(' ')))continue;
+    const id=cleanText(row.nmId),qty=Number(row.qty);
+    if(id&&Number.isSafeInteger(qty)&&qty>0)totals.set(id,(totals.get(id)||0)+qty);
+  }
+  return totals;
+}
+// Called under the same market lock as the regular discount queue.
+export async function syncWeekGuard(market,now,client){
+  const prefs=(await client.query('SELECT nm_id AS id,week_check FROM wb_price_protection WHERE market=$1 AND week_guard',[market])).rows;
+  if(!prefs.length)return;
+  const days=7,from=now-days*86400000;
+  const native=(await client.query('SELECT raw_json AS "rawJson",qty,status,state,creation_date AS "creationDate" FROM marketplace_order_lines WHERE market=$1 AND creation_date>=$2 AND creation_date<$3',[market,from,now])).rows;
+  const archive=config.storeProfile==='WB3'?(await client.query('SELECT payload FROM wb3_order_history WHERE creation_date>=$1 AND creation_date<$2',[from,now])).rows.map(r=>r.payload):[];
+  const demand=weekDemand(native,archive),inv=await warehouseAvailability(client),fbo=await protectionFbo(market,'both',client);
+  const rows=new Map((await priceRows(market,client)).map(r=>[String(r.remoteId),r]));
+  const variants=new Map();
+  for(const [pid,p] of inv.byId){
+    if(p.wbVariant?.market!==market||!p.wbVariant.nmId)continue;
+    const key=String(p.wbVariant.nmId);
+    if(!variants.has(key))variants.set(key,new Set());
+    variants.get(key).add(pid);
+  }
+  await client.query('BEGIN');
+  try{
+    for(const p of prefs){
+      const id=String(p.id),row=rows.get(id);
+      if(!row)continue;
+      const ids=variants.get(id)||new Set([cleanText(row.productId)]);
+      const amounts=[...ids].map(pid=>inv.amount(pid));
+      const own=amounts.includes(null)?null:amounts.reduce((a,b)=>a+b,0);
+      const check=weekCoverage(own,fbo(id,now),demand.get(id)||0,days);
+      if(check ? !p.week_check||Object.keys(check).some(k=>check[k]!==p.week_check[k]) : p.week_check)
+        await client.query('UPDATE wb_price_protection SET week_check=$3::jsonb WHERE market=$1 AND nm_id=$2',[market,id,check?JSON.stringify(check):null]);
+      if(check?.low&&!p.week_check?.low)await history(client,market,id,'week-stock-low','system',check,now);
+    }
+    await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK');throw e}
+}
