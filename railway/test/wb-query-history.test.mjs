@@ -180,3 +180,38 @@ test('opening the panel starts collection automatically but does not overwrite e
   if(!tracked){assert.equal(calls[1].path,'/api/promotion/queries/WB2/777/collect');assert.equal(calls[1].options.method,'POST');assert.equal(ctx.wbQueryView.dirty,true);}
  }
 });
+
+test('compact query sheet keeps results visible and CTR fields conditional',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
+ for(const clickEnabled of [false,true]){
+ const nodes={wbQueryPanel:{},wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const rule={basis:'views',minSamples:100,minCartPercent:1,clickEnabled,autoExclude:false};
+ const ctx={document:{getElementById:id=>nodes[id]},esc:String,view:{data:{rule,total:1,rows:[{query:'котики',nmId:123,state:'good',views:120,clicks:4,orders:1,cartAdds:3}]}}};
+ vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryHistory()',ctx);
+ const html=nodes.wbQueryPanel.innerHTML;
+ assert.match(html,/<details id="wqSettings" >/);
+ assert.ok(html.indexOf('id="wbQuerySearch"')<html.indexOf('<details'));
+ assert.ok(html.indexOf('</details>')<html.indexOf('id="wbQueryResults"'));
+ assert.equal(html.includes('id="wqCtr" hidden'),!clickEnabled);
+ assert.match(nodes.wbQueryResults.innerHTML,/котики/);
+ assert.match(nodes.wbQueryResults.innerHTML,/Заказы<b>1/);
+ assert.match(nodes.wqBrief.textContent,/100 показов/);
+ }
+});
+
+test('save feedback waits for the persisted rule, keeps edits on failures',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
+ for(const mode of ['ok','bad','offline']){
+ const button={},settings={open:true,querySelectorAll:()=>[]},note={style:{}},nodes={wqSettings:settings,wqSaveStatus:note};
+ const values={Basis:'views',Minimum:100,Percent:1,ClickViews:100,ClickPercent:2,Auto:false,ClickEnabled:false};
+ for(const [k,value] of Object.entries(values))nodes['wbQuery'+k]={value,checked:value};
+ let answer;
+ const ctx={document:{getElementById:id=>nodes[id]},URLSearchParams,AbortSignal,view:{market:'WB2',id:2,data:{rule:{}}},button,adsApi:(_,req)=>new Promise((resolve,reject)=>{answer=()=>mode==='offline'?reject(Error('Нет сети')):resolve({rule:mode==='ok'?JSON.parse(req.body):{}})})};
+ const promise=vm.runInNewContext(src+'\nwbQueryView=view;scheduleWbQueryPoll=()=>{};saveWbQueryHistory(button)',ctx);
+ assert.equal(button.disabled,true);assert.match(note.textContent,/Сохраняю/);
+ answer();await promise;
+ assert.equal(button.disabled,false);assert.equal(settings.open,mode!=='ok');assert.equal(ctx.view.dirty,mode!=='ok');
+ assert.match(note.textContent,mode==='ok'?/✓ Сохранено/:/не подтверждено/);
+ assert.equal(nodes.wbQueryClickPercent.value,2);
+ }
+});
