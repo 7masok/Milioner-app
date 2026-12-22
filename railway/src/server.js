@@ -48,6 +48,7 @@ import { syncWbStockMarket, validateWbStockLinks } from './wb-stock-sync.js';
 import { authConfig, login, requireConfiguredSession, requireAppSession, webauthnLoginOptions, webauthnLoginVerify, webauthnRegisterOptions, webauthnRegisterVerify, listWebauthnCredentials, deleteWebauthnCredential } from './auth.js';
 import { configuredWbConnectionIds, connectionsRouter } from './connections.js';
 import { wbVariantsRouter } from './wb-variants.js';
+import {registerPickup,startPickup} from './wb-pickup.js';
 import { wbReturnsRouter } from './wb-returns.js';
 import { wbAdsRouter, startWbAdsLimitLoop } from './wb-ads.js';
 import { kaspiMarketingRouter, startKaspiMarketingLoop } from './kaspi-marketing.js';
@@ -376,6 +377,7 @@ if(config.storeProfile!=='WB3')app.use('/api/amantrans',amanRouter);
 if(config.storeProfile!=='WB3')app.use('/api/kaspi-marketing',kaspiMarketingRouter);
 if(config.storeProfile!=='WB3')app.use('/api/kaspi-automation-settings',kaspiAutomationSettingsRouter);
 app.use('/api', wbVariantsRouter);
+registerPickup(app);
 app.use('/api', wbReturnsRouter);
 app.use('/api', wbAdsRouter);
 app.use('/api', warehouseRouter);
@@ -486,6 +488,7 @@ const server = app.listen(config.port, '::', () => {
   }
   startWbSyncLoop();
   resumeDocuments();
+  startPickup();
   startWb3OrderHistoryLoop();
   startWb3InventoryLoop();
   startWbSupplyLoop();
