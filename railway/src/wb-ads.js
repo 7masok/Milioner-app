@@ -614,10 +614,11 @@ async function refreshMarket(marketName) {
 }
 
 async function publicSnapshot(marketName) {
-  const [snapshot, configured, overrides] = await Promise.all([
+  const [snapshot, configured, overrides, priceStatuses] = await Promise.all([
     storedSnapshot(marketName),
     rules(marketName),
     nameOverrides(marketName),
+    priceControl.displayStatuses(marketName),
   ]);
   const value = snapshot || {
     market: marketName,
@@ -641,6 +642,7 @@ async function publicSnapshot(marketName) {
         nameSource: overrides.get(Number(row.id)) ? 'warehouse'
           : isDefaultCampaignName(row.name) ? 'default' : row.nameSource,
         inventory: inventory.get(Number(row.id)),
+        priceRule: priceStatuses.get(Number(row.id)) || null,
         startBlocked: stockBlock(inventory.get(Number(row.id)), configured.get(Number(row.id))),
         rule: configured.has(Number(row.id)) ? (()=>{const rule={...configured.get(Number(row.id))},info=actionErrorInfo(rule.lastActionError);if(info){rule.lastActionError=(info.status===429?'WB ограничил запросы':info.message)+' · '+new Date(info.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'})+(info.retryAt?' · повтор после '+new Date(info.retryAt).toLocaleTimeString('ru-RU',{timeZone:'Asia/Almaty'}):'');}return rule;})() : { dailyLimit: 0, enabled: false, scheduleEnabled: false, startTime: '09:00', manualPaused: false },
       })),

@@ -125,7 +125,7 @@ test('WB campaign rows keep key metrics and search-query access visible with det
   const context = vm.createContext({
     adsDashboardData: { day:'2026-11-20', campaigns:[
       {id:41,name:'Длинное название кампании',status:9,rule:{dailyLimit:2000},metric:{complete:true,spend:250,revenue:1000,orders:3,clicks:15}},
-      {id:42,name:'Неполный период',status:11,metric:{complete:false,spend:90,revenue:300,orders:1,clicks:2}},
+      {id:42,name:'Неполный период',status:11,priceRule:{enabled:true,reason:'Цена вне диапазона',note:'Цена вне диапазона',running:false},metric:{complete:false,spend:90,revenue:300,orders:1,clicks:2}},
     ], groups:[{id:'group',name:'Формы',campaignIds:[41]}]},
     adsDashboardFilter:'all', adsDashboardQuery:'', adsMarket:'WB2', adsExpandedCards:new Set(),
     wbAdOpenGroups:new Set(['WB2:group']),
@@ -143,6 +143,7 @@ test('WB campaign rows keep key metrics and search-query access visible with det
     ['function adsStatusLabel(', 'let adsDashboardData='],
     ['function wbAdsMoneyText(', 'function adsErrorText('],
     ['function adsCardKey(', 'function adsOpenSchedule('],
+    ['function adsPriceRangeBadge(', 'function adsAutoStartLabel('],
     ['function drawAdsDashboard(){', 'function adsAuditReasonLabel('],
     ['function wbAdGroupMetric(', 'function toggleWbAdGroup('],
   ];
@@ -159,6 +160,9 @@ test('WB campaign rows keep key metrics and search-query access visible with det
   assert.match(details,/changeAdsCampaignState\(41,'pause'/);
   assert.match(details,/<details><summary>Сравнение кампаний<\/summary>/);
   assert.match(nodes.get('adsList').innerHTML,/<small>Расход<\/small><b>—<\/b>/);
+  const freeHead=nodes.get('adsList').innerHTML.split('<div id="adsDetails_42" class="ad-card-body">')[0];
+  assert.match(freeHead,/На паузе<\/small><small class="wb-ad-price-status">Пауза по диапазону<\/small>/);
+  assert.doesNotMatch(head,/wb-ad-price-status/);
 
   const button={setAttribute(key,value){this[key]=value;}, 'aria-expanded':'false'}, caret={textContent:'⌄'};
   let collapsed=true;
