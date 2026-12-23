@@ -228,6 +228,7 @@ test('WB campaign rows keep aligned metrics and query access in expanded control
       {id:41,name:'Длинное название кампании',status:9,rule:{dailyLimit:2000},metric:{complete:true,spend:250,revenue:1000,orders:3,clicks:15}},
       {id:42,name:'Неполный период',status:11,priceRule:{enabled:true,reason:'Цена вне диапазона',note:'Цена вне диапазона',running:false},metric:{complete:false,spend:90,revenue:300,orders:1,clicks:2}},
       {id:43,name:'Готовая кампания',status:4,priceRule:{enabled:true,reason:'Цена вне диапазона',note:'',running:false},metric:{complete:false}},
+      {id:44,name:'Ручная остановка',status:11,rule:{manualPaused:true},metric:{complete:false}},
     ], groups:[{id:'group',name:'Формы',campaignIds:[41]}]},
     adsDashboardFilter:'all', adsDashboardQuery:'', adsMarket:'WB2', adsExpandedCards:new Set(),
     wbAdOpenGroups:new Set(['WB2:group']),
@@ -259,17 +260,24 @@ test('WB campaign rows keep aligned metrics and query access in expanded control
   assert.doesNotMatch(head,/openWbQueryHistory|ontouchend="adsSwipeEnd/);
   assert.match(details,/aria-label="Запросы · корзины"[^>]*openWbQueryHistory\(41\)/);
   assert.match(nodes.get('adsSummary').innerHTML,/Итого/);
-  assert.match(nodes.get('adsSummary').innerHTML,/3 камп\./);
+  assert.match(nodes.get('adsSummary').innerHTML,/4 камп\./);
   assert.doesNotMatch(head,/Расписание|changeAdsCampaignState/);
   assert.match(details,/Расписание/);
   assert.match(details,/changeAdsCampaignState\(41,'pause'/);
   assert.match(details,/<details><summary>Сравнение кампаний<\/summary>/);
   assert.match(nodes.get('adsList').innerHTML,/<small>Расход<\/small><b>—<\/b>/);
-  const freeHead=nodes.get('adsList').innerHTML.split('<div id="adsDetails_42" class="ad-card-body">')[0];
-  assert.match(freeHead,/На паузе<\/small><small class="wb-ad-price-status">Пауза по диапазону<\/small>/);
-  assert.match(nodes.get('adsList').innerHTML,/Готова к запуску<\/small><small class="wb-ad-price-status">Пауза по диапазону<\/small>/);
-  assert.doesNotMatch(nodes.get('adsList').innerHTML,/Цена вне диапазона/);
-  assert.equal((nodes.get('adsList').innerHTML.match(/Пауза по диапазону/g)||[]).length,2);
+  assert.match(head,/data-campaign-state="active" title="Активна">Длинное название кампании<\/b>/);
+  const free=nodes.get('adsList').innerHTML;
+  const freeHead=free.split('<div id="adsDetails_42" class="ad-card-body">')[0];
+  assert.match(freeHead,/data-campaign-state="inactive" title="На паузе">Неполный период<\/b>/);
+  assert.match(free,/data-campaign-state="inactive" title="Готова к запуску">Готовая кампания<\/b>/);
+  assert.match(free,/data-campaign-state="stopped" title="Ручной стоп">Ручная остановка<\/b>/);
+  for(const match of free.matchAll(/<span class="wb-ad-name">([\s\S]*?)<\/span><\/span>/g)){
+    assert.doesNotMatch(match[1],/wb-ad-status|wb-ad-price-status|<small>/);
+  }
+  assert.doesNotMatch(freeHead,/wb-ad-status|wb-ad-price-status/);
+  assert.match(free,/<div class="ad-meta">Пауза по диапазону<\/div>/);
+  assert.equal((free.match(/<div class="ad-meta">Пауза по диапазону<\/div>/g)||[]).length,2);
   assert.doesNotMatch(head,/wb-ad-price-status/);
 
   const button={setAttribute(key,value){this[key]=value;}, 'aria-expanded':'false'}, caret={textContent:'⌄'};
