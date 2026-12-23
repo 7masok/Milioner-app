@@ -18,7 +18,7 @@ style.textContent = `
 #adsWbPanel .ad-summary-details{margin:4px 0}
 #adsWbPanel .ad-filters{scrollbar-width:none}
 #adsWbPanel .ad-filters::-webkit-scrollbar{display:none}
-#adsWbPanel.wb-testing :is(.ad-toolbar,#adsFilters,.wb-ad-bulk-actions){display:none!important}
+#adsWbPanel.wb-testing :is(.ad-toolbar,.wb-ad-filter-row){display:none!important}
 #adsWbPanel.wb-testing .wb-ad-group{border-radius:18px;overflow:hidden;margin:12px 0;background:white}
 #adsGroups .wb-test-note{padding:12px;margin:12px!important;border-radius:12px;background:#eff8f4;color:#205844;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 #adsGroups .wb-test-note.warn{background:#fff6e6;color:#874809}
@@ -31,8 +31,12 @@ style.textContent = `
 .wb-ad-bulk-list{max-height:40dvh;overflow:auto;margin-block:6px}
 .wb-ad-bulk-list label{display:flex;align-items:center;gap:9px;padding:6px 4px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
 .wb-ad-bulk-list input{flex:none;width:18px;height:18px}
-.wb-ad-bulk-actions{margin:6px 0}
-.wb-ad-bulk-actions>button{min-height:36px;padding:5px 9px;font-size:12px}
+#adsWbPanel .wb-ad-filter-row{display:flex;align-items:center;gap:5px;margin:6px 0;min-width:0}
+#adsWbPanel .wb-ad-filter-row .ad-filters{flex:1;min-width:0;margin:0}
+#adsWbPanel .wb-ad-bulk-actions{flex:none;margin:0}
+#adsWbPanel .wb-ad-bulk-actions[hidden]{display:none}
+#adsWbPanel .wb-ad-bulk-actions>button{display:grid;place-items:center;width:34px;height:34px;min-height:34px;padding:0;margin:0;background:#e4f4ec;color:#08764e;border:1px solid #08764e;border-radius:9px}
+#adsWbPanel .wb-ad-bulk-actions>button svg{width:19px;height:19px;display:block}
 #adsWbPanel .wb-compact .ad-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,42%);gap:6px;align-items:center;padding:6px 0 0}
 #adsWbPanel .wb-compact label:not([hidden]){display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;min-height:36px;margin:0}
 #adsWbPanel .wb-compact label:nth-child(odd){grid-column:1}
@@ -316,8 +320,10 @@ drawAdsDashboard = function(...args) {
   controls.className='wb-ad-bulk-actions';
   const button=document.createElement('button');
   button.type='button';
-  button.className='btn dark';
-  button.textContent='Выбрать кампании';
+  button.className='btn wb-ad-bulk-icon';
+  button.setAttribute('aria-label','Выбрать кампании');
+  button.title='Выбрать кампании';
+  button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7.5 12 3 3 6-7"/></svg>';
   button.addEventListener('click',window.openWbAdsBulkSettings);
   controls.append(button);
   filters.before(controls);
