@@ -52,6 +52,17 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    const [row]=await query('SELECT payload,fetched_at FROM wb_price_snapshots WHERE market=$1',[m]);
    return {at:row?.fetched_at,items:new Map((row?.payload?.rows||[]).map(p=>[Number(p.remoteId),p]))};
  }
+ // Read-only projection for the campaign list, using the same seller-price
+ // snapshot and inclusive bounds as the controller. Never call WB here.
+ async function displayStatuses(m){
+   const rows=(await records(m)).filter(r=>r.enabled&&Number(r.cid)>0);
+   if(!rows.length)return new Map();
+   const {items,at}=await prices(m);
+   return new Map(rows.map(r=>[Number(r.cid),{
+     enabled:true,reason:priceReason(r,items.get(Number(r.nm)),at),
+     running:!!r.running,note:String(r.note||'')
+   }]));
+ }
  const duplicateKey=list=>list.map(c=>c.id).sort((a,b)=>a-b).join(',');
  async function apply(r,p,at,confirmed){
    const m=r.market,n=Number(r.nm),args=[m,n];
@@ -214,5 +225,5 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);
  }
- return {handle,managed,records,run,paused};
+ return {handle,managed,records,run,paused,displayStatuses};
 }

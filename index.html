@@ -156,6 +156,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 .wb-ad-name .wb-ad-status{display:block;color:var(--muted);font-size:9px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-ad-status[data-status="9"]{color:#176443}
 .wb-ad-status[data-status="11"]{color:#894500}
+.wb-ad-name .wb-ad-price-status{display:block;color:#894500;font-size:9px;line-height:1.15;margin-top:2px;white-space:normal;overflow-wrap:anywhere}
 .wb-ad-metric{display:grid;gap:1px;min-width:0;min-height:29px;align-content:center;text-align:center;background:#f3f4f6;border-radius:4px;padding:2px;color:#27384a;font-variant-numeric:tabular-nums;line-height:1.15}
 .wb-ad-metric>small,.wb-ad-metric>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-ad-metric>small{font-size:9px}
@@ -853,12 +854,20 @@ function adsAdvice(row,metric=adsMetricsForRow(row)){
  if(orders>=3&&r>0&&s/r*100<=adsTargetDrr&&inv.status==='ok')return {key:'growth',title:'Кандидат на осторожное увеличение',text:'Есть заказы, ДРР в пределах цели и запас. Проверьте маржу и результаты за несколько дней перед увеличением.'};
  return {key:'wait',title:inv.status==='inbound'?'Поставка должна перекрыть нехватку':'Набираем данные',text:inv.status==='inbound'?'Срок поставки расчётный. Подтвердите прибытие на склад.':'Пока мало заказов для вывода. Сравнивайте стоимость заказа и ДРР с маржой.'};
 }
+function adsPriceRangeBadge(row){
+ const price=row.priceRule,rule=row.rule||{},status=Number(row.status);
+ if(!price?.enabled||price.reason!=='Цена вне диапазона')return '';
+ if(status===9)return 'Вне диапазона · ждём паузу';
+ if(status===11&&!price.running&&price.note==='Цена вне диапазона'&&!rule.manualPaused&&!rule.stockPaused&&!rule.weekPaused&&!(rule.autoPaused&&rule.autoPausedDay===adsIsoDateOffset()))return 'Пауза по диапазону';
+ return 'Цена вне диапазона';
+}
 function adsAutoStartLabel(row, day, managedByTest){
  const rule=row.rule||{};
  if(rule.manualPaused)return 'Автозапуск выключен вручную';
  if(rule.stockPaused)return 'Пауза по запасу';
  if(managedByTest)return 'Запуск по плану теста';
  if(rule.autoPaused&&rule.autoPausedDay===day)return 'Лимит на сегодня исчерпан';
+ if(row.priceRule?.enabled)return 'Реклама по цене';
  if(rule.scheduleEnabled)return 'Запуск в '+(rule.startTime||'09:00')+' · Алматы';
  if(rule.enabled&&Number(rule.dailyLimit)>0)return rule.autoPaused?'Возобновление после лимита':'Без расписания · запуск после автопаузы';
  return 'Автозапуск не настроен';
@@ -887,6 +896,9 @@ function drawAdsDashboard(){
   const expanded=adsExpandedCards.has(adsCardKey(id)),canResume=[4,11].includes(status);
   const managedByTest=(data.groups||[]).some(g=>g.test?.enabled&&g.test.plan?.campaignIds?.some(cid=>Number(cid)===id));
   const autoLabel=adsAutoStartLabel(row,day,managedByTest);
+  const priceBadge=adsPriceRangeBadge(row);
+  const priceDetail=row.priceRule?.enabled?row.priceRule.reason||((status!==9&&row.priceRule.note!=='Запущена'&&row.priceRule.note!=='Цена вне диапазона')?row.priceRule.note:''):'';
+
   const startControl=`<button type="button" class="btn dark" ${row.startBlocked?'disabled':''} aria-label="Возобновить и разрешить автозапуск" onclick="changeAdsCampaignState(${id},'start',this)">Возобновить</button>`;
   const pauseControl=`<button type="button" class="btn" style="color:#a71919;border-color:#ecc2c2" onclick="changeAdsCampaignState(${id},'pause',this)" aria-label="${status===9?'Временно остановить':'Запретить автозапуск'}">Стоп</button>`;
   const controls=status===9?pauseControl:canResume?startControl+(rule.manualPaused?'':pauseControl):'';
@@ -900,7 +912,7 @@ function drawAdsDashboard(){
    <div class="wb-ad-line">
     <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc(row.name||('Кампания '+id))}"
       onclick="adsToggleCard(${id})" ontouchstart="adsSwipeBegin(event,${id})" ontouchend="adsSwipeEnd(event,${id})">
-     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small></span>
+     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small>${priceBadge?`<small class="wb-ad-price-status">${esc(priceBadge)}</small>`:''}</span>
      ${wbAdMetric('Расход',metric.complete?wbAdsMoneyText(spend):'—',metric.complete?wbAdShortNumber(spend)+' ₸':'—')}
      ${wbAdMetric('Клики',metric.complete?adsNumber(clicks):'—',metric.complete?wbAdShortNumber(clicks):'—')}
      ${wbAdMetric('Заказы',metric.complete?adsNumber(orders):'—',metric.complete?wbAdShortNumber(orders):'—')}
@@ -911,6 +923,7 @@ function drawAdsDashboard(){
    </div>
    <div id="adsDetails_${id}" class="ad-card-body">
     <div class="ad-meta">${esc([autoLabel,currentDetails].filter(Boolean).join(' · '))}</div>
+    ${priceDetail?`<div class="ad-meta">${esc(priceDetail)}</div>`:''}
     ${typeof wbAdTestCardNote==='function'?wbAdTestCardNote(id):''}
     <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button></div>
     ${canResume&&row.startBlocked?`<div class="ad-warning">${esc(row.startBlocked)}</div>`:''}

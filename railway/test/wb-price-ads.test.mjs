@@ -139,3 +139,24 @@ test('existing WB ads require duplicate confirmation and stopped binding can swi
   assert.deepEqual(calls,[]);
  }finally{await db.close()}
 });
+
+test('campaign list price indicator uses current seller price, cabinet and confirmed rule state without external or business writes',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  const service=priceAds({db,api:async()=>assert.fail('no WB request'),check:async()=>assert.fail('no start checks'),status:async()=>assert.fail('no campaign state change')});
+  await service.records('WB2');
+  await db.query('insert into wb_price_snapshots values ($1,$2,$3),($4,$5,$6)',['WB2',JSON.stringify({rows:[{...p,finalPrice:330}]}),Date.now(),'WB',JSON.stringify({rows:[{...p,finalPrice:280}]}),Date.now()]);
+  await db.exec("insert into wb_price_ads(market,nm,lo,hi,enabled,cid,running,note) values ('WB2',42,25000,30000,true,8,false,'Цена вне диапазона'),('WB',42,25000,30000,true,8,true,'Запущена'),('WB2',43,25000,30000,false,9,false,'Цена вне диапазона')");
+  const before=(await service.records('WB2'));
+  const result=await service.displayStatuses('WB2');
+  assert.deepEqual(result.get(8),{enabled:true,reason:'Цена вне диапазона',running:false,note:'Цена вне диапазона'});
+  assert.equal(result.has(9),false);
+  assert.equal((await service.displayStatuses('WB')).get(8).reason,'');
+  await db.query('update wb_price_snapshots set fetched_at=$1 where market=$2',[Date.now()-71*60000,'WB2']);
+  assert.equal((await service.displayStatuses('WB2')).get(8).reason,'Нет свежей цены WB');
+  await db.query('update wb_price_snapshots set fetched_at=$1,payload=$2 where market=$3',[Date.now(),JSON.stringify({rows:[{...p,finalPrice:300}]}),'WB2']);
+  assert.equal((await service.displayStatuses('WB2')).get(8).reason,'');
+  assert.deepEqual(await service.records('WB2'),before);
+ }finally{await db.close()}
+});
