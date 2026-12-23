@@ -140,7 +140,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #adsWbPanel .ad-filters>button{flex:none;min-height:34px;padding:4px 8px;font-size:11px;white-space:nowrap}
 #adsWbPanel .ad-toolbar{align-items:end;gap:8px;margin:6px 0}
 #adsWbPanel .ad-toolbar label{min-width:0;font-size:11px}
-#adsWbPanel .ad-toolbar label:last-child{flex:0 0 83px}
+#adsWbPanel .ad-toolbar label:last-child{flex:1;max-width:none}
 #adsWbPanel .ad-toolbar input{width:100%;min-height:36px;margin:0;padding:5px 7px;font-size:12px}
 #adsWbPanel .ad-summary-details{margin:4px 0}
 #adsWbPanel .ad-summary-details>summary{padding:5px 0;font-size:12px}
@@ -204,7 +204,6 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 /* One horizontal viewport for totals, groups and individual campaigns. */
 #adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-grid:88px repeat(11,minmax(64px,1fr));--ad-gap:3px}
 #adsTableGrid{width:max(100%,845px);min-width:845px}
-#adsWbPanel .ad-scroll-hint{font-size:10px;color:var(--muted);margin:5px 0 2px}
 #adsTableGrid .ad-card,#adsTableGrid .wb-ad-group{overflow:visible;box-sizing:border-box}
 #adsTableGrid .wb-ad-group{border:0;background:none;margin:4px 0;padding:0}
 #adsTableGrid .wb-ad-group>.wb-ad-line{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#fff}
@@ -300,7 +299,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
   <div id="kaspiCampaignWorkbench" class="kaw"></div>
  </div>
 </div>
-<div id="adsWbPanel"><div id="adsFreshness"></div><div class="ad-toolbar"><label>Найти кампанию<input type="search" placeholder="Название или артикул" oninput="adsSearch(this.value)"></label><label>Цель ДРР, %<input type="number" min="1" max="100" id="adsTargetInput" value="15" onchange="adsTarget(this.value)"></label></div><div id="adsFilters" class="ad-filters"></div><div class="ad-scroll-hint">Листай влево и вправо, чтобы увидеть все показатели</div><div id="adsTableScroll" class="ad-table-scroll" tabindex="0" aria-label="Таблица показателей рекламы"><div id="adsTableGrid"><div id="adsSummary">Загрузка…</div><div id="adsGroups"></div><div id="adsList"></div></div></div></div></section>
+<div id="adsWbPanel"><div id="adsFreshness"></div><div class="ad-toolbar"><label>Найти кампанию<input type="search" placeholder="Название или артикул" oninput="adsSearch(this.value)"></label></div><div id="adsFilters" class="ad-filters"></div><div id="adsTableScroll" class="ad-table-scroll" tabindex="0" aria-label="Таблица показателей рекламы"><div id="adsTableGrid"><div id="adsSummary">Загрузка…</div><div id="adsGroups"></div><div id="adsList"></div></div></div></div></section>
 <section id="settings" class="view">
   <div class="settings-title"><div><h2>Настройки</h2><p>Магазины, резервные копии и параметры склада</p></div></div>
   <div id="productWarehousesSettings" class="settings-block" hidden><div class="settings-block-head"><h3>Склады</h3><button type="button" class="btn" onclick="openProductWarehouses()">+ Добавить склад</button></div></div>
@@ -877,7 +876,6 @@ function wbAdTableMetrics(metric){
 
 
 let adsDashboardData=null,adsDashboardFilter='all',adsDashboardQuery='',adsTargetDrr=Number(localStorage.getItem('adsTargetDrr'))||15;
-document.getElementById('adsTargetInput').value=adsTargetDrr;
 function wbAdsMoneyText(value){const n=Number(value);return (Number.isFinite(n)?Math.round(n):0).toLocaleString('ru-RU')+' ₸'}
 function adsNumber(value,digits=0){const n=Number(value);const formats=adsNumber.formats??=[];return Number.isFinite(n)?(formats[digits]??=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:digits})).format(n):'—'}
 function adsErrorText(value){const text=String(value||'');if(/rate limit|too many requests|\b429\b|X-RateLimit-Retry/i.test(text))return 'Wildberries временно ограничил частоту запросов. Приложение повторит попытку автоматически.';if(/advert has no budget|no budget/i.test(text))return 'WB отклонил запуск: у кампании нет бюджета. Пополните бюджет этой кампании в кабинете WB и нажмите «Возобновить». Лимит в складе не пополняет WB. Автопроверка — раз в 30 минут.';return text.slice(0,220)}
@@ -922,7 +920,6 @@ function adsAutoStartLabel(row, day, managedByTest){
 }
 function adsFilter(value){adsDashboardFilter=value;drawAdsDashboard()}
 function adsSearch(value){adsDashboardQuery=value;drawAdsDashboard()}
-function adsTarget(value){const n=Number(value);if(n>0&&n<=100){adsTargetDrr=n;localStorage.setItem('adsTargetDrr',String(n));drawAdsDashboard()}}
 function drawAdsDashboard(){
  const data=adsDashboardData;if(!data)return;
  adsSyncPeriodControls();
@@ -2217,7 +2214,6 @@ function openCustomPurchaseStatus(encodedKey){const rows=purchaseShipmentRows(en
 function saveCustomPurchaseStatus(encodedKey){const rows=purchaseShipmentRows(encodedKey),value=String(document.getElementById('customPurchaseStatus')?.value||'').trim().slice(0,80);if(!rows.length)return alert('Поставка не найдена');if(!value)return alert('Введите название статуса или нажмите «Очистить».');const now=Date.now();for(const x of rows){x.customStatus=value;x.customStatusAt=now}save();closeModal();render()}
 function clearCustomPurchaseStatus(encodedKey){const rows=purchaseShipmentRows(encodedKey);for(const x of rows){delete x.customStatus;delete x.customStatusAt}save();closeModal();render()}
 let xlsxLoadPromise=null;
-document.getElementById('adsTargetInput').value=adsTargetDrr;
 function adsMoney(value){if(typeof value==='number')return Number.isFinite(value)?Math.max(0,value):0;let x=String(value??'').replace(/\u00a0/g,' ').trim();if(!x)return 0;x=x.replace(/[₸₽$€]/g,'').replace(/\s+/g,'').replace(',','.').replace(/[^0-9.\-]/g,'');const n=Number(x);return Number.isFinite(n)?Math.max(0,n):0}
 function adsColumn(value){return String(value??'').toLowerCase().replace(/ё/g,'е').replace(/[\n\r]+/g,' ').replace(/[^a-zа-я0-9]+/gi,' ').trim()}
 function adsSkuEqual(a,b){let x=String(a??'').trim(),y=String(b??'').trim();if(!x||!y)return false;if(x===y)return true;if(/^\d+$/.test(x)&&/^\d+$/.test(y))return (x.replace(/^0+/,'')||'0')===(y.replace(/^0+/,'')||'0');return x.toLowerCase()===y.toLowerCase()}
