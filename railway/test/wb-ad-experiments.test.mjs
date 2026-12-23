@@ -133,7 +133,9 @@ test('freshness separates a fresh campaign list from a real WB statistics block'
  const now=Date.parse('2026-12-17T17:00:00Z');
  const html=ctx.adsFreshnessHtml({updatedAt:now,listAt:now,statsAt:now-7200000,
    listDelay:{retryAt:now+3600000},statsDelay:{source:'wb',message:'429',retryAt:now+4*3600000}},now);
- assert.match(html,/Список кампаний:.*Статистика:/);
+ assert.doesNotMatch(html,/Список кампаний:.*Статистика:/);
+ assert.equal(ctx.adsFreshnessHtml({updatedAt:now,listAt:now,statsAt:now},now),'');
+ assert.equal(ctx.adsFreshnessHtml({updatedAt:now,campaigns:[]},now),'');
  assert.match(html,/Клики, заказы и расходы: WB ограничил запросы/);
  assert.doesNotMatch(html,/Список кампаний: WB ограничил/);
 });
