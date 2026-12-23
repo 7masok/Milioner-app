@@ -10,7 +10,7 @@
     }
   }
   if (scope.inferno) {
-    document.querySelector('header .title').textContent = 'Инферно';
+    document.querySelector('header')?.setAttribute('aria-label', 'Инферно');
     document.querySelector('#loginGate h1').textContent = 'Инферно';
   }
   window.switchWarehouseScope = async function (target) {
