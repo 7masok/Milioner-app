@@ -220,32 +220,36 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #prices .price-inline-editor .price-inline-actions.wb{grid-template-columns:1fr auto;padding-right:44px}
 #prices .price-delivery-slot:empty{display:none}
 
-/* One horizontal viewport for totals, groups and individual campaigns. */
-#adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-grid:88px repeat(11,minmax(64px,1fr));--ad-gap:3px;--ad-shortcut-width:36px}
-#adsTableGrid{width:max(100%,881px);min-width:881px}
+/* One exact track grid for headings, totals, groups and individual campaigns. */
+#adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-name-width:clamp(76px,24cqw,120px);--ad-shortcut-width:clamp(33px,11cqw,44px);--ad-col-width:max(54px,calc((100cqw - var(--ad-name-width) - var(--ad-shortcut-width) - 14px)/3));--ad-grid:var(--ad-name-width) repeat(11,var(--ad-col-width));--ad-gap:3px}
+#adsTableGrid{width:calc(var(--ad-name-width) + 11 * var(--ad-col-width) + var(--ad-shortcut-width) + 12 * var(--ad-gap) + 2px);min-width:100%}
 #adsTableGrid .ad-card,#adsTableGrid .wb-ad-group{overflow:visible;box-sizing:border-box}
+#adsTableGrid .ad-card{border:1px solid var(--line);border-radius:8px;background:#fff;padding:0}
 #adsTableGrid .wb-ad-group{border:0;background:none;margin:4px 0;padding:0}
-#adsTableGrid .wb-ad-group>.wb-ad-line{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#fff}
+#adsTableGrid .wb-ad-group>.wb-ad-line{border:1px solid var(--line);border-radius:8px;background:#fff}
 #adsTableGrid .wb-ad-line{display:block}
-#adsTableGrid .ad-card-head,#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total{width:100%;display:grid;grid-template-columns:var(--ad-grid);gap:var(--ad-gap);padding:3px 5px;box-sizing:border-box;align-items:stretch;touch-action:pan-x pan-y}
-#adsTableGrid .ad-card>.wb-ad-line{display:grid;grid-template-columns:minmax(0,1fr) var(--ad-shortcut-width)}
-#adsTableGrid .wb-ad-line>.wb-ad-shortcut{position:sticky;right:0;z-index:3;width:var(--ad-shortcut-width);min-width:0;padding:0 3px;background:#fff;box-shadow:-2px 0 4px #24354816;border-radius:0 7px 7px 0;touch-action:pan-x pan-y}
-#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total{grid-template-columns:var(--ad-grid) calc(var(--ad-shortcut-width) - var(--ad-gap))}
-#adsTableGrid .wb-ad-group-toggle::after,#adsTableGrid .wb-ad-total::after{content:"";position:sticky;right:0;z-index:3;align-self:stretch;background:#fff;box-shadow:-2px 0 4px #24354816}
-#adsTableGrid .wb-ad-total::after{background:#192c3a}
-#adsTableGrid .wb-ad-total{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#192c3a;margin:3px 0;color:white}
-#adsTableGrid .wb-ad-name{position:sticky;left:0;z-index:2;align-content:center;background:#fff;box-shadow:3px 0 4px #24354816;padding:4px 14px 4px 3px;border-radius:5px;overflow:visible;min-height:35px}
+#adsTableGrid .ad-card-head,#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total,#adsTableGrid .wb-ad-table-heading{width:100%;display:grid;grid-template-columns:var(--ad-grid);gap:var(--ad-gap);padding:3px 0;box-sizing:border-box;align-items:stretch;touch-action:pan-x pan-y}
+#adsTableGrid .ad-card>.wb-ad-line{display:grid;grid-template-columns:minmax(0,1fr) var(--ad-shortcut-width);gap:var(--ad-gap)}
+#adsTableGrid .wb-ad-line>.wb-ad-shortcut{position:sticky;right:0;z-index:3;width:var(--ad-shortcut-width);min-width:0;padding:0 3px;background:#fff;box-shadow:-2px 0 4px #43262d12;border-radius:0 7px 7px 0;touch-action:pan-x pan-y}
+#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total,#adsTableGrid .wb-ad-table-heading{grid-template-columns:var(--ad-grid) var(--ad-shortcut-width)}
+#adsTableGrid .wb-ad-group-toggle::after,#adsTableGrid .wb-ad-total::after,#adsTableGrid .wb-ad-table-heading::after{content:"";position:sticky;right:0;z-index:3;align-self:stretch;background:var(--ad-row-surface,#fff)}
+#adsTableGrid .wb-ad-table-heading,#adsTableGrid .wb-ad-total{border:1px solid var(--line);border-radius:8px;margin:3px 0}
+#adsTableGrid .wb-ad-table-heading{--ad-row-surface:#f0dde0;background:var(--ad-row-surface);color:#8d4155}
+#adsTableGrid .wb-ad-total{--ad-row-surface:#903b53;background:linear-gradient(90deg,#903b53,#a95364);color:#fff}
+#adsTableGrid .wb-ad-name{position:sticky;left:0;z-index:2;align-content:center;background:#fff;box-shadow:3px 0 4px #43262d12;padding:3px 14px 3px 6px;border-radius:5px;overflow:visible;min-height:35px}
 #adsTableGrid .wb-ad-name .ad-chevron{position:absolute;right:2px;top:calc(50% - 6px);font-size:11px}
 #adsTableGrid .wb-ad-name b{font-size:11px;overflow-wrap:anywhere}
-#adsTableGrid .wb-ad-total .wb-ad-name{background:#192c3a;color:#fff;box-shadow:3px 0 4px #14242c24;padding-right:3px}
-#adsTableGrid .wb-ad-total .wb-ad-status{color:#dbe6ec}
-#adsTableGrid .wb-ad-total .wb-ad-metric{background:#263d4c;color:white;padding:4px 2px}
+#adsTableGrid .wb-ad-table-heading .wb-ad-name,#adsTableGrid .wb-ad-total .wb-ad-name{background:var(--ad-row-surface);color:inherit;padding-right:3px}
+#adsTableGrid .wb-ad-table-heading .wb-ad-name{min-height:26px;box-shadow:none}
+#adsTableGrid .wb-ad-total .wb-ad-status{color:#f5dce3}
+#adsTableGrid .wb-ad-table-heading .wb-ad-metric,#adsTableGrid .wb-ad-total .wb-ad-metric{background:transparent;color:inherit;padding:4px 2px;border:none}
+#adsTableGrid .wb-ad-table-heading .wb-ad-metric{min-height:26px}
+#adsTableGrid .wb-ad-table-heading .wb-ad-metric>small{white-space:normal;overflow:visible;font-size:10px;line-height:1.12;font-weight:650}
 #adsTableGrid .wb-ad-metric{min-height:34px;padding:3px 2px;line-height:1.18}
-#adsTableGrid .wb-ad-line .wb-ad-metric>small{display:none}
-#adsTableGrid .wb-ad-metric>b{font-size:11px;font-variant-numeric:tabular-nums}
-#adsTableGrid .wb-ad-total .wb-ad-metric>small{font-size:9px;white-space:normal;overflow:visible;line-height:1.1}
+#adsTableGrid .wb-ad-line .wb-ad-metric>small,#adsTableGrid .wb-ad-total .wb-ad-metric>small{display:none}
+#adsTableGrid .wb-ad-metric>b{font-size:12px;font-variant-numeric:tabular-nums;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
 #adsTableGrid .ad-card .ad-card-body,#adsTableGrid .wb-ad-group-body>details,#adsTableGrid .wb-ad-group-body>.ad-actions,#adsTableGrid .wb-ad-group>.ad-actions,#adsTableGrid .wb-ad-group>.wb-test-note,#adsTableGrid .wb-past,#adsTableGrid .empty,#adsTableGrid h3{position:sticky;left:0;width:min(calc(100vw - 28px),530px);width:100cqw;max-width:100%;box-sizing:border-box}
-#adsTableGrid .ad-card .ad-card-body{width:calc(100cqw - 5px);margin:0;padding:6px 8px}
+#adsTableGrid .ad-card .ad-card-body{width:calc(100cqw - 2px);margin:0;padding:6px 8px}
 #adsTableGrid .wb-ad-group-body{padding:0;border:0}
 #adsTableGrid .wb-ad-group-body>.ad-card{margin:4px 0}
 #adsWbPanel.wb-testing #adsTableGrid .wb-ad-group{overflow:visible;padding:0}
@@ -253,6 +257,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #adsTableGrid .wb-ad-group-body>details .wb-ad-compare{overflow:auto}
 </style>
 <link rel="stylesheet" href="./packaging.css?v=20261019-1">
+<link rel="stylesheet" href="./ads-bordeaux.css?v=20261224">
 </head>
 <body class="auth-pending">
 <div id="loginGate" class="login-gate"><div class="login-card"><form class="auth-form login-bio" onsubmit="ownerAuthSubmit(event)"><img class="login-warehouse-logo" src="/app-icon.svg?v=20261030-dollar-logo" width="80" height="80" alt="Логотип склада"><h1>Вход в склад</h1><input id="ownerPassword" type="password" autocomplete="current-password" placeholder="Код доступа" aria-label="Код доступа" autofocus><button id="ownerLoginButton" class="btn dark" type="submit">Войти</button><div id="ownerLoginError" class="login-error" role="alert" aria-live="polite"></div></form></div></div>
@@ -892,11 +897,12 @@ function wbAdMetric(label, value, display=value) {
 }
 function wbAdShortNumber(value){return value>=10000?wbAdCompactNumber.format(value):adsNumber(value)}
 function wbAdAggregate(values){const rows=values.filter(m=>m.applicable!==false),complete=rows.length>0&&rows.every(m=>m.complete),total={complete};for(const key of ['spend','clicks','orders','revenue','views','cartAdds'])total[key]=rows.reduce((sum,m)=>sum+(Number(m[key])||0),0);return total}
-function wbAdTableMetrics(metric){
+function wbAdTableMetrics(metric,heading=false){
  const {spend,clicks,orders,revenue,views,cartAdds}=metric;
- const money=(label,value)=>wbAdMetric(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?wbAdsMoneyText(value):'—');
- const count=(label,value)=>wbAdMetric(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?adsNumber(value):'—');
- const ratio=(label,num,den)=>wbAdMetric(label,metric.complete&&den>0&&Number.isFinite(Number(num))?adsNumber(num/den*100,1)+'%':'—');
+ const cell=(label,value)=>heading?'<span class="wb-ad-metric"><small>'+esc(label)+'</small></span>':wbAdMetric(label,value);
+ const money=(label,value)=>cell(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?wbAdsMoneyText(value):'—');
+ const count=(label,value)=>cell(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?adsNumber(value):'—');
+ const ratio=(label,num,den)=>cell(label,metric.complete&&den>0&&Number.isFinite(Number(num))?adsNumber(num/den*100,1)+'%':'—');
  return money('Расход',spend)+count('Клики',clicks)+count('Заказы',orders)+ratio('ДРР',spend,revenue)+money('Выручка',revenue)+count('Показы',views)+count('Корзины',cartAdds)+money('Цена клика',clicks>0?spend/clicks:null)+money('Цена заказа',orders>0?spend/orders:null)+money('Цена корзины',cartAdds>0?spend/cartAdds:null)+ratio('CTR',clicks,views);
 }
 
@@ -953,7 +959,7 @@ function drawAdsDashboard(){
  const tableScroll=document.getElementById('adsTableScroll'),tableLeft=tableScroll?.scrollLeft||0;
  const classified=all.map((row,i)=>({row,metric:periodRows[i],advice:adsAdvice(row,periodRows[i])}));
  const counts=key=>classified.filter(x=>x.advice.key===key).length;
- document.getElementById('adsSummary').innerHTML='<div class="wb-ad-total" aria-label="Итого по всем кампаниям выбранного раздела"><span class="wb-ad-name"><b>Итого</b><small class="wb-ad-status">'+all.length+' камп.</small></span>'+wbAdTableMetrics(total)+'</div>';
+ document.getElementById('adsSummary').innerHTML='<div class="wb-ad-table-heading" aria-label="Наименования показателей"><span class="wb-ad-name"><b>Кампания</b></span>'+wbAdTableMetrics(total,true)+'</div><div class="wb-ad-total" aria-label="Итого по всем кампаниям выбранного раздела"><span class="wb-ad-name"><b>Итого</b><small class="wb-ad-status">'+all.length+' камп.</small></span>'+wbAdTableMetrics(total)+'</div>';
  const filterBar=document.getElementById('adsFilters'), filterScroll=filterBar.scrollLeft;
  filterBar.innerHTML=[['all','Все',all.length],['risk','Запас / привязка',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button class="btn" onclick="adsToggleAll(false)">Свернуть все</button><button class="btn" onclick="adsToggleAll(true)">Развернуть все</button>';
  filterBar.scrollLeft=filterScroll;

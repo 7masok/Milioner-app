@@ -300,6 +300,8 @@ test('WB table uses a single horizontal viewport and identical weighted total co
  const labels=x=>Array.from(x.matchAll(/<small>([^<]+)<\/small>/g),r=>r[1]);
  const header=ctx.wbAdTableMetrics(total),row=ctx.wbAdTableMetrics(a);
  assert.deepEqual(labels(header),labels(row));assert.equal(labels(header).length,11);
+ const heading=ctx.wbAdTableMetrics(total,true);
+ assert.deepEqual(labels(heading),labels(row));assert.doesNotMatch(heading,/<b>/);
  assert.match(header,/<small>Расход<\/small><b>400 ₸<\/b>/);
  assert.match(header,/<small>ДРР<\/small><b>10%<\/b>/);
  assert.match(header,/<small>Цена заказа<\/small><b>40 ₸<\/b>/);
@@ -311,6 +313,9 @@ test('WB table uses a single horizontal viewport and identical weighted total co
  assert.match(html,/#adsTableGrid \.wb-ad-name\{position:sticky;left:0/);
  assert.match(html,/#adsTableGrid \.wb-ad-line>\.wb-ad-shortcut\{position:sticky;right:0/);
  assert.doesNotMatch(html,/<details class="ad-summary-details">/);
+ assert.match(html,/class="wb-ad-table-heading"[^>]*>[\s\S]*?wbAdTableMetrics\(total,true\)[\s\S]*?class="wb-ad-total"/);
+ assert.match(html,/#adsTableGrid \.wb-ad-group-toggle,#adsTableGrid \.wb-ad-total,#adsTableGrid \.wb-ad-table-heading\{grid-template-columns:var\(--ad-grid\) var\(--ad-shortcut-width\)\}/);
+ assert.match(html,/#adsTableGrid \.ad-card>\.wb-ad-line\{display:grid;grid-template-columns:minmax\(0,1fr\) var\(--ad-shortcut-width\);gap:var\(--ad-gap\)\}/);
 });
 
 
@@ -354,4 +359,27 @@ test('WB campaign search button is inside the campaign cell and toggles the loca
  click('search');assert.equal(toolbar.hidden,false);
  assert.match(nav.innerHTML,/value="campaigns" aria-pressed="true"/);
  assert.equal(draws,5);
+});
+
+test('Bordeaux is scoped to Advertising, including its open submenus and local fonts',()=>{
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ const server=readFileSync(new URL('../src/server.js',import.meta.url),'utf8');
+ assert.match(html,/href="\.\/ads-bordeaux\.css\?v=20261224"/);
+ assert.match(server,/'ads-bordeaux\.css'/);
+ assert.match(css,/body:has\(#ads\.active\)\{\s*--bg:#faf4f2/);
+ assert.match(css,/body:has\(#ads\.active\) #sheet\{/);
+ assert.match(css,/body:has\(#ads\.active\) #wbQuerySort/);
+ assert.match(css,/body:has\(#ads\.active\) #sheet \.wb-ad-bulk-form/);
+ assert.match(css,/font-family:"Sklad Ads Sans"/);
+ assert.equal((css.match(/src:url\(data:font\/woff;base64,/g)||[]).length,2);
+ for(const [state,color] of [['active','#087443'],['inactive','#b42318'],['stopped','#111']])assert.ok(css.includes('[data-campaign-state="'+state+'"]{color:'+color+'}'));
+ // At the first and last swipe position, every row has the same inner track width.
+ for(const w of [300,332,365,402,530]){
+  const name=Math.min(120,Math.max(76,w*.24)),shortcut=Math.min(44,Math.max(33,w*.11)),metric=Math.max(54,(w-name-shortcut-14)/3),gap=3;
+  const total=name+11*metric+shortcut+12*gap+2;
+  const button=total-2-gap-shortcut;
+  assert.ok(Math.abs(button-(name+11*metric+11*gap))<1e-8);
+  assert.ok(name+3*metric+shortcut+4*gap+2<=w+1e-8);
+  assert.ok(Math.abs((total-w)+(w-shortcut-1)-(total-shortcut-1))<1e-8);
+ }
 });

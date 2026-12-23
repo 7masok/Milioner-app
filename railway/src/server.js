@@ -97,6 +97,7 @@ const frontendFiles = Object.freeze([
   'packaging-model.js',
   'packaging-v1.js',
   'packaging.css',
+  'ads-bordeaux.css',
   'wb-variants-v1.js',
   'product-size-mode-model-v1.js',
   'product-size-mode-v1.js',
