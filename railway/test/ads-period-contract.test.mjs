@@ -258,8 +258,8 @@ test('WB campaign rows keep aligned metrics and query access in expanded control
   assert.match(head,/aria-expanded="false" aria-controls="adsDetails_41"/);
   for(const label of ['Расход','Клики','Заказы','ДРР','Выручка','Показы','Корзины','Цена клика','Цена заказа','Цена корзины','CTR']) assert.ok(head.includes('<small>'+label+'</small>'));
   assert.doesNotMatch(head,/ontouchend="adsSwipeEnd/);
-  assert.match(head,/<\/button>\s*<button type="button" class="wb-ad-shortcut" aria-label="Запросы · корзины"[^>]*onclick="openWbQueryHistory\(41\)">Запр\.<\/button>/);
-  assert.doesNotMatch(details,/openWbQueryHistory\(41\)/);
+  assert.match(head,/<\/button>\s*<button type="button" class="wb-ad-shortcut" aria-label="Запросы · корзины"[^>]*onclick="openWbQueryHistory\(41,this\)">Запр\.<\/button>/);
+  assert.doesNotMatch(details,/openWbQueryHistory\(41,this\)/);
   assert.match(nodes.get('adsSummary').innerHTML,/Итого/);
   assert.match(nodes.get('adsSummary').innerHTML,/4 камп\./);
   assert.doesNotMatch(head,/Расписание|changeAdsCampaignState/);

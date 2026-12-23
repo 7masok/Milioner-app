@@ -1,17 +1,40 @@
-let wbQueryView=null,wbQuerySearchTimer=0,wbQueryRequest=0,wbQueryPollTimer=0;
-async function openWbQueryHistory(id){
- clearTimeout(wbQueryPollTimer);clearTimeout(wbQuerySearchTimer);
- const market=adsMarket,request=++wbQueryRequest;wbQueryView={market,id:Number(id),data:null,dirty:false};
- showSheet('<h3 style="font-size:17px;margin:0 38px 12px 0">Поисковые кластеры · '+(market==='WB3'||globalThis.WB3_ONLY?'WB 3':market==='WB2'?'WB 2':'WB 1')+'</h3><div id="wbQueryPanel">Загрузка сохранённой статистики…</div>');
+let wbQueryView=null,wbQuerySearchTimer=0,wbQueryRequest=0,wbQueryPollTimer=0,wbQueryOpenPending=null;
+async function openWbQueryHistory(id,button){
+ cancelWbQueryOpen();clearTimeout(wbQueryPollTimer);clearTimeout(wbQuerySearchTimer);
+ const market=adsMarket,request=++wbQueryRequest,controller=new AbortController();
+ const pending={market,id:Number(id),request,controller,button,timer:setTimeout(()=>controller.abort(),20000)};
+ wbQueryOpenPending=pending;wbQueryView=null;setWbQueryOpenLoading(pending,true);
  try{
-  let data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id));if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;
-  wbQueryView.data=data;paintWbQueryHistory();
+  let data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id),{signal:controller.signal});
+  if(!wbQueryCanOpen(pending))return;
+  finishWbQueryOpen(pending);
+  wbQueryView={market,id:Number(id),data,dirty:false};
+  showSheet('<h3 style="font-size:17px;margin:0 38px 12px 0">Поисковые кластеры · '+(market==='WB3'||globalThis.WB3_ONLY?'WB 3':market==='WB2'?'WB 2':'WB 1')+'</h3><div id="wbQueryPanel"></div>');
+  paintWbQueryHistory();
   const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=updateWbQueryDirty;
   box.onpointerdown=event=>{const sort=document.getElementById('wbQuerySort');if(sort?.open&&!sort.contains(event.target))sort.open=false;};
   box.onkeydown=event=>{const sort=document.getElementById('wbQuerySort');if(event.key==='Escape'&&sort?.open){event.preventDefault();event.stopPropagation();sort.open=false;sort.querySelector('summary')?.focus();}};
-  if(!data.tracked){data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id)+'/collect',{method:'POST',body:'{}'});if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;if(!wbQueryView.dirty){wbQueryView.data=data;paintWbQueryHistory();}}
- }catch(e){if(request===wbQueryRequest&&document.getElementById('wbQueryPanel')){if(wbQueryView.data){const note=document.createElement('div');note.className='ad-warning';note.textContent='Не удалось загрузить кластеры: '+e.message;document.getElementById('wbQueryPanel').prepend(note);}else document.getElementById('wbQueryPanel').textContent='Не удалось загрузить: '+e.message;}}
- finally{if(request===wbQueryRequest)scheduleWbQueryPoll(request);}
+  if(!data.tracked){data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id)+'/collect',{method:'POST',body:'{}'});if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel')||document.getElementById('modal')?.classList.contains('open')===false)return;if(!wbQueryView.dirty){wbQueryView.data=data;paintWbQueryHistory();}}
+ }catch(e){
+  if(wbQueryCanOpen(pending))alert('Не удалось загрузить запросы: '+(e.name==='AbortError'?'сервер не ответил':e.message));
+  else if(request===wbQueryRequest&&wbQueryView?.data&&document.getElementById('wbQueryPanel')&&document.getElementById('modal')?.classList.contains('open')!==false){
+   const note=document.createElement('div');note.className='ad-warning';note.textContent='Не удалось загрузить кластеры: '+e.message;document.getElementById('wbQueryPanel').prepend(note);
+  }
+ }finally{finishWbQueryOpen(pending);if(request===wbQueryRequest&&wbQueryView?.data&&document.getElementById('wbQueryPanel')&&document.getElementById('modal')?.classList.contains('open')!==false)scheduleWbQueryPoll(request);}
+}
+function isWbQueryOpening(market,id){return wbQueryOpenPending?.market===market&&wbQueryOpenPending?.id===Number(id);}
+function setWbQueryOpenLoading(pending,active){
+ const current=pending.market===adsMarket?document.querySelector?.('#adsCard_'+pending.id+' .wb-ad-shortcut'):null;
+ for(const button of new Set([pending.button,current])){if(!button)continue;button.classList.toggle('query-loading',active);button.disabled=active;if(active)button.setAttribute('aria-busy','true');else button.removeAttribute('aria-busy');}
+}
+function finishWbQueryOpen(pending){
+ if(wbQueryOpenPending!==pending)return;
+ wbQueryOpenPending=null;clearTimeout(pending.timer);setWbQueryOpenLoading(pending,false);
+}
+function cancelWbQueryOpen(){const pending=wbQueryOpenPending;if(!pending)return;finishWbQueryOpen(pending);pending.controller.abort();}
+function wbQueryCanOpen(pending){
+ const view=document.getElementById('ads'),modal=document.getElementById('modal');
+ return wbQueryOpenPending===pending&&pending.request===wbQueryRequest&&adsMarket===pending.market&&(!view||view.classList.contains('active'))&&!modal?.classList.contains('open');
 }
 const WB_QUERY_FORM_FIELDS=['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity','wbQueryAuto'];
 function wbQueryFormSignature(){

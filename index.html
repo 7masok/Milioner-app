@@ -179,6 +179,9 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 .wb-ad-metric>b{font-size:11px}
 #adsWbPanel .ad-chevron{width:auto;font-size:12px}
 .wb-ad-line>.wb-ad-shortcut{flex:0 0 auto;min-width:33px;margin:0;padding:0 4px;color:#263e4d;background:none;border:0;border-left:1px solid var(--line);font-size:10px}
+#adsTableGrid .wb-ad-shortcut.query-loading,.wb-ad-shortcut.query-loading{color:transparent;cursor:progress}
+.wb-ad-shortcut.query-loading::after{content:"";position:absolute;top:50%;left:50%;box-sizing:border-box;width:15px;height:15px;border:2px solid #d7e7e1;border-top-color:#087355;border-radius:50%;animation:wbQueryOpenSpin .75s linear infinite;transform:translate(-50%,-50%)}
+@keyframes wbQueryOpenSpin{to{transform:translate(-50%,-50%) rotate(360deg)}}@media(prefers-reduced-motion:reduce){.wb-ad-shortcut.query-loading::after{animation:none}}
 .wb-ad-shortcut:focus-visible,.wb-ad-group-toggle:focus-visible{outline:2px solid var(--ad-accent);outline-offset:-2px}
 #adsWbPanel .ad-card .ad-card-body,#adsWbPanel .wb-ad-group-body{margin:0;padding:6px 8px}
 #adsWbPanel .wb-ad-group-toggle{grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)) 10px}
@@ -769,6 +772,7 @@ function log(type,pid,qty,extra=''){const movement={id:id(),date:Date.now(),type
  }
  function adsCloseSettings(){const settings=document.getElementById('adsSettingsMenu');if(settings)settings.open=false;}
  function setAdsMarket(market){
+  if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();
   adsCloseSettings();
   adsMarket=supportedAdsMarket(market);
   localStorage.setItem('adsSelectedMarket',adsMarket);
@@ -976,6 +980,7 @@ function drawAdsDashboard(){
    return `<div class="ad-stock-row"><b>${esc(p.name)}</b><span>${adsNumber(p.available)} шт.${p.days==null?'':' · '+adsNumber(p.days)+' дн.'}${inbound}</span></div>`;
   }).join('');
   const currentDetails=[budget?'Сегодня '+budget:'', inv.known&&inv.available!=null?'Запас '+adsNumber(inv.available)+' шт.':'', inv.fboAvailable>0?'FBO '+adsNumber(inv.fboAvailable)+' шт.':''].filter(Boolean).join(' · ');
+  const queryLoading=typeof isWbQueryOpening==='function'&&isWbQueryOpening(adsMarket,id);
   return [id, `<article id="adsCard_${id}" class="ad-card ad-${advice.key}${expanded?'':' collapsed'}">
    <div class="wb-ad-line">
     <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc([row.name||('Кампания '+id),statusLabel,priceBadge].filter(Boolean).join(' · '))}"
@@ -983,7 +988,7 @@ function drawAdsDashboard(){
      <span class="wb-ad-name"><b data-campaign-state="${state}" title="${esc(statusLabel)}">${esc(row.name||('Кампания '+id))}</b><span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span></span>
      ${wbAdTableMetrics(metric)}
     </button>
-    <button type="button" class="wb-ad-shortcut" aria-label="Запросы · корзины" title="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запр.</button>
+    <button type="button" class="wb-ad-shortcut${queryLoading?' query-loading':''}" aria-label="Запросы · корзины" title="Запросы · корзины" ${queryLoading?'aria-busy="true" disabled':''} onclick="openWbQueryHistory(${id},this)">Запр.</button>
    </div>
    <div id="adsDetails_${id}" class="ad-card-body">
     <div class="ad-meta">${esc([autoLabel,currentDetails,priceBadge].filter(Boolean).join(' · '))}</div>
@@ -3410,7 +3415,7 @@ async function confirmSizeInventory(active){
    if(button){button.disabled=false;button.textContent='Повторить сохранение';}
  }
 }
-function showSheet(x){const sheet=document.getElementById('sheet');sheet.classList.toggle('quick-action-sheet',String(x||'').includes('quick-action-btn'));sheet.classList.toggle('report-detail-sheet',String(x||'').includes('data-report-sheet'));sheet.innerHTML=(sheet.classList.contains('report-detail-sheet')?'<div class="report-sheet-toolbar">':'')+'<button type="button" class="sheet-close" aria-label="Закрыть" onclick="closeModal()">×</button>'+(sheet.classList.contains('report-detail-sheet')?'</div>':'')+x;document.getElementById('modal').classList.add('open')}async function connectionsRequest(path='',options={}){const response=await fetch(MILLIONER_API+'/api/connections'+path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok||data?.ok===false)throw new Error(data?.error||('HTTP '+response.status));return data}
+function showSheet(x){if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();const sheet=document.getElementById('sheet');sheet.classList.toggle('quick-action-sheet',String(x||'').includes('quick-action-btn'));sheet.classList.toggle('report-detail-sheet',String(x||'').includes('data-report-sheet'));sheet.innerHTML=(sheet.classList.contains('report-detail-sheet')?'<div class="report-sheet-toolbar">':'')+'<button type="button" class="sheet-close" aria-label="Закрыть" onclick="closeModal()">×</button>'+(sheet.classList.contains('report-detail-sheet')?'</div>':'')+x;document.getElementById('modal').classList.add('open')}async function connectionsRequest(path='',options={}){const response=await fetch(MILLIONER_API+'/api/connections'+path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok||data?.ok===false)throw new Error(data?.error||('HTTP '+response.status));return data}
 let storeConnections=[],storeProviders=[],selectedStoreId='';
 function storeIcon(provider){return provider==='KASPI'?'KZ':provider==='WB'?'WB':'O₃'}
 function storeProviderName(provider){return provider==='KASPI'?'Kaspi':provider==='WB'?'Wildberries':'Ozon'}
@@ -3425,7 +3430,7 @@ async function renameStore(id){const input=document.getElementById('renameStoreN
 async function openApiConnections(){await loadStoreSettings(true);openAddStore()}
 function openApiTokenForm(id,label){const isOzon=storeConnections.find(x=>x.id===id)?.provider==='OZON';showSheet('<h3>'+esc(label)+'</h3>'+(isOzon?'<div class="security-note">Схема ФБО. Остатки хранятся на складах Ozon. После подключения данные загружаются автоматически.</div><div class="field"><label for="marketClientId">Client ID Ozon</label><input id="marketClientId" inputmode="numeric" autocomplete="off" placeholder="Client ID из кабинета Ozon"></div>':'')+'<div class="security-note">Вставьте API‑ключ. Он будет проверен маркетплейсом и сохранён на Railway в зашифрованном виде.</div><div class="field"><label>API‑ключ</label><input id="marketApiToken" type="password" autocomplete="off" placeholder="Вставьте ключ"></div><div id="marketApiError" class="login-error"></div><div class="actions"><button class="btn" onclick="closeModal()">Позже</button><button id="saveMarketApiButton" class="btn dark">Проверить и сохранить</button></div>');document.getElementById('saveMarketApiButton').onclick=()=>saveMarketApiToken(id,label);setTimeout(()=>document.getElementById('marketApiToken')?.focus(),50)}
 async function saveMarketApiToken(id,label){const input=document.getElementById('marketApiToken'),button=document.getElementById('saveMarketApiButton'),error=document.getElementById('marketApiError'),token=String(input?.value||'').trim();if(!token){if(error)error.textContent='Вставьте API‑ключ';return}if(button){button.disabled=true;button.textContent='Проверяю…'}if(error)error.textContent='';try{await connectionsRequest('/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({token,label,clientId:document.getElementById('marketClientId')?.value?.trim()||''})});if(input)input.value='';storeConnections=[];selectedStoreId=id;await loadStoreSettings(true);closeModal();alert(label+': ключ проверен и сохранён на сервере')}catch(e){if(error)error.textContent=String(e.message||e)}finally{if(button){button.disabled=false;button.textContent='Проверить и сохранить'}}}
-function closeModal(){pendingPurchaseDestinationDraft=null;try{stopKaspiReturnScan()}catch{}try{stopWbReturnScan()}catch{}document.getElementById('modal').classList.remove('open')}
+function closeModal(){if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();pendingPurchaseDestinationDraft=null;try{stopKaspiReturnScan()}catch{}try{stopWbReturnScan()}catch{}document.getElementById('modal').classList.remove('open')}
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.getElementById('modal')?.classList.contains('open'))closeModal()});
 async function kaspiStockRequest(path, options={}) {
   const r = await fetch(MILLIONER_API + path, { cache:'no-store', ...options, headers:{ ...(options.headers||{}) } });
@@ -3653,6 +3658,7 @@ async function maybeAutoGoogleBackup(){if(state.settings.autoBackup===false||!dr
 function backup(){let blob=new Blob([JSON.stringify(backupPayload(),null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='sklad-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 function restore(){let i=document.createElement('input');i.type='file';i.accept='.json';i.onchange=()=>{let r=new FileReader();r.onload=async()=>{try{const payload=JSON.parse(r.result);if(!confirm('Восстановить склад и финансы из этой копии? Текущие данные будут заменены.'))return;const result=await applyRestoredBackup(payload);alert('Восстановлено.\nТовары: '+result.products+' · Финансовых операций: '+result.financeTransactions)}catch(e){alert('Неверная копия или ошибка восстановления:\n'+String(e.message||e))}};r.readAsText(i.files[0])};i.click()}
 function openView(view,remember=true){
+  if(view!=='ads'&&typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();
   const valid=['home','products','prices','movement','purchases','reports','ads','settings'];
   if(!valid.includes(view)||!document.getElementById(view))view='home';
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));
