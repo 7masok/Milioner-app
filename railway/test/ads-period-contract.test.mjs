@@ -6,18 +6,21 @@ import vm from 'node:vm';
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const passport = readFileSync(new URL('../../docs/SITE-PASSPORT.md', import.meta.url), 'utf8');
 const agents = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8');
-const adsServer = readFileSync(new URL('../src/wb-ads.js', import.meta.url), 'utf8');
 
-test('Advertising exposes the standard five period choices without changing other screens', () => {
+test('Advertising exposes the period choices including all history without changing other screens', () => {
   const markup=html.slice(html.indexOf('<section id="ads"'),html.indexOf('<section id="settings"'));
   const row=markup.match(/<div id="adsPickerRow" class="ad-select-row">([\s\S]*?)<\/div>/)[1];
   assert.match(row, /<select id="adsMarketSelect"[^>]*onchange="setAdsMarket\(this.value\)"/);
   assert.match(row, /<select id="adsPeriod"[^>]*onchange="adsSetPeriod\(this.value\)"/);
-  for(const [value,label] of [['today','Сегодня'],['yesterday','Вчера'],['7','7 дней'],['30','30 дней'],['custom','Свой период']])assert.ok(row.includes('<option value="'+value+'">'+label+'</option>'));
+  for(const [value,label] of [['today','Сегодня'],['yesterday','Вчера'],['7','7 дней'],['30','30 дней'],['all','Вся история'],['custom','Свой период']])assert.ok(row.includes('<option value="'+value+'">'+label+'</option>'));
   for(const [value,label] of [['WB','WB1'],['WB2','WB2'],['WB3','WB3'],['Kaspi','Kaspi']])assert.ok(row.includes('<option value="'+value+'">'+label+'</option>'));
   assert.doesNotMatch(markup, /<h2>Реклама<\/h2>|data-ads-period=|data-ads-market=/);
   assert.match(markup, /id="adsStockGuard"/);
   assert.match(markup, /id="adsAllAuditButton"/);
+  const settings=markup.match(/<details id="adsSettingsMenu"[^>]*>([\s\S]*?)<\/details>/)[1];
+  assert.match(settings,/id="adsStockGuard"[^>]*adsCloseSettings\(\);openWbStockGuard/);
+  assert.match(settings,/id="adsAllAuditButton"[^>]*adsCloseSettings\(\);openAdsLinkAudit/);
+  assert.match(markup,/<div id="adsPickerRow"[\s\S]*?<\/details><\/div>\s*<div id="adsKaspiPanel"/);
   assert.match(row, /id="adsPeriodCell" class="ad-period-cell"/);
   assert.match(row, /id="adsCustomRange" hidden/);
   assert.match(row, /id="adsDateFrom" type="date"/);
@@ -69,9 +72,11 @@ test('native market and period dropdowns preserve saved values, custom dates and
   assert.equal(nodes.get('adsWbPanel').hidden,true);
   assert.equal(nodes.get('adsKaspiPanel').hidden,false);
   assert.equal(nodes.get('adsAllAuditButton').hidden,true);
+  assert.equal(nodes.get('adsSettingsMenu').hidden,true);
   assert.equal(rowClasses.has('kaspi-only'),true);
   ctx.setAdsMarket('WB');
   assert.equal(nodes.get('adsPeriodCell').hidden,false);
+  assert.equal(nodes.get('adsSettingsMenu').hidden,false);
   assert.equal(nodes.get('adsPeriod').value,'custom');
   assert.equal(rowClasses.has('kaspi-only'),false);
   ctx.WB3_ONLY=true;
@@ -88,10 +93,39 @@ test('Advertising period is persistent analysis state while the daily budget rem
   assert.match(html, /data\.day===day\?wbAdsMoneyText\(todaySpend\)/);
 });
 
-test('Server fills a 30-day cache in the existing advertising snapshot', () => {
-  assert.match(adsServer, /historyFrom = localDate\(Date\.now\(\) - 29 \* 86400000\)/);
-  assert.match(adsServer, /beginDate=' \+ historyFrom \+ '&endDate=' \+ historyTo/);
-  assert.match(adsServer, /periodMetrics: hasFreshStats/);
+test('custom period allows actual historical dates and evaluates verified campaign lifetime only',()=>{
+  const storage=new Map([['adsSelectedMarket','WB2'],['adsSelectedPeriod','custom']]);
+  const nodes=new Map();const ctx=vm.createContext({document:{getElementById(id){if(!nodes.has(id))nodes.set(id,{style:{},classList:{toggle(){}},querySelector(){return null}});return nodes.get(id);}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},adsDashboardData:null,renderAds(){},drawAdsDashboard(){},alert(){throw Error('date unexpectedly blocked')},Intl,setTimeout});
+  const start=html.indexOf('function supportedAdsMarket('),end=html.indexOf('function adsDrrValue(',start);
+  vm.runInContext(html.slice(start,end),ctx);
+  const from=ctx.adsIsoDateOffset(-120),to=ctx.adsIsoDateOffset(-60),created=ctx.adsIsoDateOffset(-90);
+  ctx.adsDashboardData={historyFrom:created,historyTo:ctx.adsIsoDateOffset()};
+  ctx.adsSetCustomDate('from',from);ctx.adsSetCustomDate('to',to);
+  assert.equal(nodes.get('adsDateFrom').value,from);
+  assert.equal(nodes.get('adsDateFrom').min,'');
+  assert.equal(nodes.get('adsDateTo').value,to);
+  assert.equal(ctx.adsPeriodRange().from,from);
+  const rows=Array.from({length:31},(_,i)=>({date:ctx.adsIsoDateOffset(i-90),spend:2,orders:1,clicks:3}));
+  const row={status:9,historyStart:created,periodMetrics:rows};
+  assert.equal(ctx.adsMetricsForRow(row).complete,true);
+  assert.equal(ctx.adsMetricsForRow(row).spend,62);
+  assert.equal(ctx.adsMetricsForRow({...row,periodMetrics:rows.slice(1)}).complete,false);
+  assert.equal(ctx.adsMetricsForRow({...row,status:4,statsApplicable:false}).applicable,false);
+  assert.equal(ctx.adsMetricsForRow({...row,historyStart:ctx.adsIsoDateOffset(-30)}).applicable,false);
+  ctx.adsSetPeriod('all');
+  assert.equal(ctx.adsPeriodRange().from,created);
+  assert.equal(ctx.adsPeriodRange().to,ctx.adsIsoDateOffset());
+  ctx.adsSetPeriod('custom');
+  ctx.setAdsMarket('WB3');
+  assert.equal(nodes.get('adsDateFrom').value,from,'switching markets while history is loading must not reset dates');
+});
+test('only actually incomplete started campaigns cause the partial-statistics warning',()=>{
+  const ctx=vm.createContext({Date,Number,Boolean,esc:String});
+  const start=html.indexOf('function adsFreshnessHtml('),end=html.indexOf('let wbAdTestEditor',start);
+  vm.runInContext(html.slice(start,end),ctx);
+  const now=Date.now(),base={updatedAt:now,listAt:now,statsAt:now,campaigns:[{status:4,statsApplicable:false,statsStale:true},{status:9,statsStale:false}]};
+  assert.doesNotMatch(ctx.adsFreshnessHtml(base,now),/Часть статистики/);
+  assert.match(ctx.adsFreshnessHtml({...base,campaigns:[...base.campaigns,{status:11,statsStale:true}]},now),/Часть статистики/);
 });
 
 test('Passport defines the standard but explicitly forbids opportunistic mass alignment', () => {
@@ -118,12 +152,17 @@ test('Kaspi has its own advertising tab and selects only the marketing connectio
     syncAdsMarketView() {}, paintKaspiAdsPanel: data => { ctx.result = data; },
     adsApi: async path => { requests.push(path); return { connected: true, shop: 'LUXAR' }; },
   });
-  const start = html.indexOf('async function renderAds(){');
+  const start = html.indexOf('async function renderAds(force=false){');
   const end = html.indexOf('async function saveAdsLimit(', start);
   vm.runInContext(html.slice(start, end), ctx);
   await ctx.renderAds();
   assert.deepEqual(requests, ['/api/kaspi-marketing/state']);
   assert.equal(ctx.result.shop, 'LUXAR');
+  ctx.document.activeElement={tagName:'SELECT',closest:()=>true};
+  await ctx.renderAds();
+  assert.equal(requests.length,1,'background render must not interrupt the focused picker');
+  await ctx.renderAds(true);
+  assert.equal(requests.length,2,'explicit store selection must load despite a focused picker');
 });
 
 test('advertising audit requests 30 days and renders only unresolved WB expenses', async () => {

@@ -402,3 +402,23 @@ test('mandatory setup prevents scheduled starts before configuration',async()=>{
  await h.api.enforce('WB',{day:h.api.localDate(),campaigns:[campaign(1,11,0)]});
  assert.deepEqual(h.calls,[]);
 });
+
+test('archive keeps old daily observations and never requests status 4 statistics',async()=>{
+ const h=harness(),today=h.api.localDate(),shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const historical=shift(today,-60),recent=shift(today,-29);
+ const previous={day:today,archiveDay:today,campaigns:[{...campaign(1),name:'One',historyStart:historical,periodMetrics:[{date:historical,spend:100}],statsUpdatedAt:Date.now(),statsStale:false}]};
+ h.context.mockRequest=async url=>{h.calls.push(url);if(url.includes('/api/advert/v2/adverts'))return {adverts:[{id:1,status:9,name:'One',timestamps:{created:historical}},{id:2,status:4,name:'Ready'}]};if(url.includes('/fullstats'))return [{advertId:1,days:[{date:today,sum:300,orders:2}]}];return {cards:[]};};
+ const r=await h.api.fetchCampaigns('WB',previous);
+ assert.equal(r.historyFrom,historical);assert.equal(r.campaigns[0].periodMetrics[0].spend,100);
+ assert.equal(r.campaigns[0].periodMetrics.at(-1).spend,300);assert.equal(r.campaigns[1].statsApplicable,false);
+ assert.equal(r.campaigns[1].statsStale,false);assert.ok(h.calls.some(x=>x.includes('ids=1&beginDate='+recent)));assert.ok(!h.calls.some(x=>x.includes('ids=1,2')));
+});
+
+test('historical refresh uses the same slot and does not replace current spend',async()=>{
+ const h=harness(),today=h.api.localDate(),shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const first=shift(today,-90),recent=shift(today,-29),oldEnd=shift(recent,-1),oldStart=shift(oldEnd,-29);
+ const previous={day:today,listAt:Date.now(),statsAt:Date.now(),campaigns:[{...campaign(1),name:'One',historyStart:first,periodMetrics:[{date:recent,spend:500},{date:today,spend:500}],statsUpdatedAt:Date.now(),statsStale:false}]};
+ h.context.mockRequest=async url=>{h.calls.push(url);if(url.includes('/api/advert/v2/adverts'))return {adverts:[{id:1,status:9,name:'One',timestamps:{created:first}}]};if(url.includes('/fullstats'))return [{advertId:1,days:[{date:oldEnd,sum:200}]}];return {cards:[]};};
+ const r=await h.api.fetchCampaigns('WB',previous);
+ assert.equal(r.archiveDay,today);assert.equal(r.campaigns[0].todaySpend,500);assert.equal(r.campaigns[0].statsUpdatedAt,previous.campaigns[0].statsUpdatedAt);assert.equal(r.campaigns[0].periodMetrics[0].date,oldStart);assert.ok(h.calls.some(x=>x.includes('beginDate='+oldStart+'&endDate='+oldEnd)));
+});

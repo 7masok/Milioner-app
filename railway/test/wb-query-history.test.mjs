@@ -171,7 +171,7 @@ test('opening collection tracks idempotently without saving rules or applying ex
 test('opening the panel starts collection automatically but does not overwrite edits or enable automation',async()=>{
  const html=withGrowthAnalyticsPage(readFileSync(new URL('../../index.html',import.meta.url),'utf8')),start=html.indexOf('async function openWbQueryHistory('),end=html.indexOf('\nfunction scheduleWbQueryPoll(',start),source=html.slice(start,end);
  assert.equal(html.match(/async function openWbQueryHistory\(/g)?.length,1);
- assert.match(html,/id="wbQuerySort"/);
+ assert.match(readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),/id="wbQuerySort"/);
  for(const tracked of [false,true]){
   const calls=[],box={},saved={tracked,rule:{autoExclude:false,minSamples:100},rows:[]};let paints=0,polls=0;
   const ctx={wbQueryPollTimer:0,wbQuerySearchTimer:0,wbQueryRequest:0,wbQueryView:null,adsMarket:'WB2',clearTimeout(){},showSheet(){},document:{getElementById:id=>id==='wbQueryPanel'?box:null},paintWbQueryHistory:()=>paints++,scheduleWbQueryPoll:()=>polls++,adsApi:async(path,options)=>{calls.push({path,options});if(options){box.oninput({target:{id:'wbQueryMinimum'}});return {...saved,tracked:true};}return saved;}};
@@ -256,4 +256,24 @@ test('order immunity resets once per order and compares only new events across w
   assert.equal(canAutoExclude(await current(),{...rule,immunityViews:1200}),false);
   assert.equal(canAutoExclude({...await current(),orders:null},rule),false);
  }finally{await db.close()}
+});
+
+test('backwards expansion preserves existing seven-day anchors and CPC daily stats accumulate exact item only',async()=>{
+ const {expandedQueryAnchor}=await import('../src/wb-query-history.js');
+ const {normalizeDailyQueryStats}=await import('../src/wb-query-history-model.js');
+ assert.equal(expandedQueryAnchor('2026-10-01','2026-09-05'),'2026-09-03');
+ const record={advertId:1,nmId:2,dailyStats:[{date:'2026-09-01',stat:{normQuery:'q',views:30,clicks:3,atbs:1,orders:0,spend:3}},{date:'2026-09-03',stat:{normQuery:'q',views:40,clicks:4,atbs:0,orders:1,spend:4}}]};
+ const out=normalizeDailyQueryStats({items:[record,{...record,nmId:3}]},1,2,'2026-09-01','2026-09-07');
+ assert.deepEqual(out,[{query:'q',views:70,clicks:7,cartAdds:1,orders:1,spend:null,currency:''}]);
+ assert.throws(()=>normalizeDailyQueryStats({items:[{...record,dailyStats:[record.dailyStats[0],record.dailyStats[0]]}]},1,2,'2026-09-01','2026-09-07'));
+});
+
+test('collector registers campaigns without opening their UI and keeps auto-exclusion off',async()=>{
+ const db=await fixture(),now=Date.parse('2026-10-30T12:00:00Z'),calls=[];
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ try{
+  const controller=createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'auto-track-test',snapshot:async market=>market==='WB'?{campaigns:[{id:1,status:9,paymentType:'cpc',nmIds:[2],historyStart:'2026-09-01'},{id:3,status:4,paymentType:'cpm',nmIds:[4]}]}:null,request:async(url,token,opts)=>{calls.push({url,body:opts.body});return {items:[{advertId:1,nmId:2,dailyStats:[]}]};}});
+  await controller.tick();
+  const sources=(await db.query('SELECT campaign_id,first_day::text AS first FROM wb_query_sources')).rows;assert.equal(sources.length,1);assert.equal(Number(sources[0].campaign_id),1);assert.equal(sources[0].first,'2026-09-01');assert.match(calls[0].url,/adv\/v1\/normquery\/stats/);assert.equal((await db.query('SELECT * FROM wb_query_rules')).rows.length,0);assert.equal((await db.query('SELECT * FROM wb_query_exclusions')).rows.length,0);
+ }finally{await db.close();}
 });

@@ -35,6 +35,7 @@ const catalogCache = new Map();
 const verifiedSnapshots = new Set();
 const retryTimers = new Map();
 const MANAGEABLE_CAMPAIGN_STATUSES = new Set([4, 9, 11]);
+const STAT_CAMPAIGN_STATUSES = new Set([7, 9, 11]);
 
 export const wbAdsRouter = express.Router();
 
@@ -270,6 +271,51 @@ function campaignPeriodMetrics(row, from, to) {
   });
 }
 
+// WB allows 31 days per request, not a 31-day retention period. Keep daily
+// rows already saved, replacing only dates explicitly refreshed by this request.
+function mergeCampaignHistory(previous, incoming) {
+  const rows = new Map();
+  for (const item of [...(previous || []), ...(incoming || [])]) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(item?.date || ''))) rows.set(item.date, item);
+  }
+  return [...rows.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+
+function campaignHistoryStart(row, prior) {
+  const value = row?.timestamps?.created ?? row?.timestamps?.started ?? prior?.historyStart;
+  const day = String(value || '').slice(0,10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && day<=localDate() ? day : '';
+}
+
+function shiftHistoryDay(day, offset) {
+  return new Date(Date.parse(day+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+}
+
+function archiveCampaignRequest(rows, previousById, recentFrom, today) {
+  // At most one archive request per Almaty day, and only after each eligible
+  // campaign has had a recent successful refresh. The shared persisted WB slot
+  // still governs both requests. Historic work cannot advance today's totals.
+  const eligible = rows.filter(row => STAT_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)));
+  if (!eligible.length || eligible.some(row => {
+    const prior=previousById.get(campaignId(row));
+    return !prior?.statsUpdatedAt || localDate(prior.statsUpdatedAt)!==today || prior.statsStale || Date.now()-prior.statsUpdatedAt>75*60000;
+  })) return null;
+  const jobs=[];
+  for(const row of eligible) {
+    const prior=previousById.get(campaignId(row)), first=campaignHistoryStart(row,prior);
+    // Old snapshots lacked an archive cursor. Start before their earliest
+    // stored date; each attempt advances only the historical range, not its coverage.
+    const oldest=prior?.historyArchiveCursor || prior?.periodMetrics?.[0]?.date || recentFrom;
+    const end=shiftHistoryDay(oldest,-1);
+    if(!first || end<first || Number(prior?.historyArchiveAttempt?.retryAt||0)>Date.now()) continue;
+    jobs.push({id:campaignId(row),to:end,from:[first,shiftHistoryDay(end,-29)].sort().at(-1)});
+  }
+  if(!jobs.length) return null;
+  jobs.sort((a,b)=>b.to.localeCompare(a.to)||a.id-b.id);
+  const {from,to}=jobs[0];
+  return {from,to,ids:jobs.filter(x=>x.to===to&&x.from===from).slice(0,50).map(x=>x.id)};
+}
+
 function monotonicDailyMetric(freshValue, priorValue, previousIsToday) {
   const fresh = Math.max(0, Number(freshValue) || 0);
   return previousIsToday ? Math.max(fresh, Math.max(0, Number(priorValue) || 0)) : fresh;
@@ -346,7 +392,7 @@ async function fetchCampaigns(marketName, previous) {
   if (!token) throw new Error((marketName === 'WB2' ? 'WB_TOKEN_2' : 'WB_TOKEN') + ' не настроен');
 
   const previousRows = Array.isArray(previous?.campaigns) ? previous.campaigns : [];
-  const previousById = new Map(previousRows.map(row => [Number(row.id), row]));
+  const previousById = new Map([...(previous?.archivedCampaignMetrics || []), ...previousRows].map(row => [Number(row.id),row]));
   let received = null, listAt = Number(previous?.listAt || 0), listDelay = null;
   const listNext = Math.max(Number(previous?.listDelay?.retryAt || 0),await readAdApiWindow(pool,CAMPAIGN_LIST_URL,token));
   if (listNext > Date.now()) {
@@ -391,33 +437,38 @@ async function fetchCampaigns(marketName, previous) {
     })));
   }
   const day = localDate();
-  const historyFrom = localDate(Date.now() - 29 * 86400000);
+  const recentFrom = localDate(Date.now() - 29 * 86400000);
   const historyTo = day;
   const previousIsToday = String(previous?.day || '') === day;
   const statIds = [...new Set((campaignListFresh ? list : previousRows)
-    .filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)))
+    .filter(row => STAT_CAMPAIGN_STATUSES.has(Number(row?.status ?? row?.statusId ?? 0)))
     .map(campaignId).filter(Boolean))]
     .sort((a,b)=>(Number(previousById.get(a)?.statsCheckedAt||0)-Number(previousById.get(b)?.statsCheckedAt||0))||a-b);
   const stats = [];
-  let statsError = null, statsDelay = null, statsCheckedAt = 0, checkedIds = [];
+  let statsError = null, statsDelay = null, statsCheckedAt = 0, checkedIds = [], archiveCheckedIds=[], archiveRequest=null;
+  let archiveDay=previous?.archiveDay||'';
   const statsNext=Math.max(Number(previous?.statsDelay?.retryAt||0),await readAdApiWindow(pool,CAMPAIGN_STATS_URL,token));
   if(statsNext>Date.now()) {
     statsDelay={...previous?.statsDelay,retryAt:statsNext};
   } else if (statIds.length) {
     try {
-      const ids=statIds.slice(0,50);
-      stats.push(...campaignRows(await request(
-        CAMPAIGN_STATS_URL + '?ids=' + ids.join(',') + '&beginDate=' + historyFrom + '&endDate=' + historyTo,token,
-      )));
-      checkedIds=ids;
-      statsCheckedAt=Date.now();
+      archiveRequest=archiveDay===day?null:archiveCampaignRequest(campaignListFresh?list:previousRows,previousById,recentFrom,day);
+      const ids=archiveRequest?.ids||statIds.slice(0,50);
+      if(archiveRequest)archiveDay=day;
+      const result=await request(
+        CAMPAIGN_STATS_URL + '?ids=' + ids.join(',') + '&beginDate=' + (archiveRequest?.from||recentFrom) + '&endDate=' + (archiveRequest?.to||historyTo),token,
+      );
+      if(!Array.isArray(result)&&!Array.isArray(result?.adverts)&&!Array.isArray(result?.data)&&!Array.isArray(result?.items))throw new Error('WB не подтвердил статистику кампаний');
+      stats.push(...campaignRows(result));
+      if(archiveRequest)archiveCheckedIds=ids;
+      else {checkedIds=ids; statsCheckedAt=Date.now();}
     } catch(error) {
       statsError=error;
       statsDelay=adRefreshDelay(error);
       console.warn('WB ads statistics unavailable',marketName,statsDelay.source,statsDelay.retryAt);
     }
   }
-  if (!campaignListFresh && !statsCheckedAt && !listDelay?.message && !statsDelay?.message) {
+  if (!campaignListFresh && !statsCheckedAt && !archiveCheckedIds.length && !listDelay?.message && !statsDelay?.message) {
     return { noChange:true, listDelay, statsDelay };
   }
 
@@ -433,7 +484,27 @@ async function fetchCampaigns(marketName, previous) {
   const campaigns = (campaignListFresh ? list : previousRows).map(row => {
     const id = campaignId(row);
     const prior = previousById.get(id);
-    const statRow = byId.get(id);
+    const incoming = byId.get(id);
+    const statRow = archiveRequest ? null : incoming;
+    const status=Number(row?.status ?? row?.statusId ?? 0);
+    const statsApplicable=STAT_CAMPAIGN_STATUSES.has(status);
+    const historyStart=campaignHistoryStart(row,prior);
+    const rawDaily=incoming?.stats??incoming?.dailyStats??incoming?.days;
+    const daily=Array.isArray(rawDaily)&&rawDaily.every(x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x?.date||'').slice(0,10))&&String(x.date).slice(0,10)>=(archiveRequest?.from||recentFrom)&&String(x.date).slice(0,10)<=(archiveRequest?.to||historyTo))&&new Set(rawDaily.map(x=>String(x.date).slice(0,10))).size===rawDaily.length;
+    const periodMetrics=mergeCampaignHistory(prior?.periodMetrics,daily?campaignPeriodMetrics(incoming,archiveRequest?.from||recentFrom,archiveRequest?.to||historyTo):[]);
+    let historyArchiveCursor=prior?.historyArchiveCursor||'', historyArchiveAttempt=prior?.historyArchiveAttempt||null;
+    const historyUnavailableRanges=[...(prior?.historyUnavailableRanges||[])];
+    if(archiveRequest?.ids.includes(id)) {
+      if(daily) {historyArchiveCursor=archiveRequest.from; historyArchiveAttempt=null;}
+      else if(!statsError || Number(statsError.status)===400 || Number(statsError.status)===404) {
+        // Missing campaign or rejected old range is not confirmed zero. Retry
+        // on a later day; eventually mark this specific range unavailable and
+        // allow collection to continue for other ranges/campaigns.
+        const attempt=(historyArchiveAttempt?.from===archiveRequest.from?Number(historyArchiveAttempt.attempts)||0:0)+1;
+        if(attempt<3)historyArchiveAttempt={from:archiveRequest.from,to:archiveRequest.to,attempts:attempt,retryAt:Date.now()+24*60*60000};
+        else {historyArchiveCursor=archiveRequest.from;historyUnavailableRanges.push({from:archiveRequest.from,to:archiveRequest.to});historyArchiveAttempt=null;}
+      }
+    }
     const label = campaignListFresh ? campaignName(row, statRow, cards) : null;
     const hasFreshStats = Boolean(statRow);
     const priorName = prior?.nameSource === 'wb' ? String(prior.name || '').trim() : '';
@@ -443,7 +514,8 @@ async function fetchCampaigns(marketName, previous) {
       id,
       name: label ? (customName || label.title) : prior.name,
       nameSource: label ? (customName ? 'wb' : label.apiName ? 'default' : 'missing') : prior.nameSource,
-      status: Number(row?.status ?? row?.statusId ?? 0),
+      status,statsApplicable,historyStart,
+      historyArchiveCursor,historyArchiveAttempt,historyUnavailableRanges,
       paymentType: String(row?.settings?.payment_type || row?.payment_type || row?.paymentType || ''),
       bidType: String(row?.bid_type || row?.settings?.bid_type || row?.bidType || ''),
       // Never carry yesterday's totals into a new day when WB statistics are
@@ -451,7 +523,7 @@ async function fetchCampaigns(marketName, previous) {
       // again immediately using yesterday's spend.
       // Show exactly the latest value reported by WB. Keep the non-decreasing
       // maximum separately so a delayed partial response cannot defeat auto-stop.
-      statsStale: !hasFreshStats && (!previousIsToday || Boolean(statsDelay?.message) || Boolean(prior?.statsStale) || !prior?.statsUpdatedAt || checkedIds.includes(id)),
+      statsStale: statsApplicable && !hasFreshStats && (!previousIsToday || Boolean(statsDelay?.message) || Boolean(prior?.statsStale) || !prior?.statsUpdatedAt || checkedIds.includes(id)),
       statsCheckedAt: checkedIds.includes(id) ? statsCheckedAt : Number(prior?.statsCheckedAt || 0),
       statsUpdatedAt: hasFreshStats ? Date.now() : Number(prior?.statsUpdatedAt || 0),
       todaySpend: hasFreshStats ? spend(statRow, day) : (previousIsToday ? Number(prior?.todaySpend || 0) : 0),
@@ -466,15 +538,18 @@ async function fetchCampaigns(marketName, previous) {
       views: hasFreshStats ? statMetric(statRow, day, ['views']) : (previousIsToday ? Number(prior?.views || 0) : 0),
       clicks: hasFreshStats ? statMetric(statRow, day, ['clicks']) : (previousIsToday ? Number(prior?.clicks || 0) : 0),
       cartAdds: hasFreshStats ? statMetric(statRow, day, ['atbs', 'addToCart', 'add_to_cart']) : (previousIsToday ? Number(prior?.cartAdds || 0) : 0),
-      periodMetrics: hasFreshStats
-        ? campaignPeriodMetrics(statRow, historyFrom, historyTo)
-        : (Array.isArray(prior?.periodMetrics) ? prior.periodMetrics : []),
+      periodMetrics,
       membershipSource: label ? 'wb-settings-v1' : prior.membershipSource,
       nmIds:label?.nmIds ?? prior?.nmIds ?? [], productTitles:label?.productTitles ?? prior?.productTitles ?? [],
       vendorCodes:label?.vendorCodes ?? prior?.vendorCodes ?? [], vendorCodesByNm:label?.vendorCodesByNm ?? prior?.vendorCodesByNm ?? {},
     };
   });
-  return { campaigns, statsError, historyFrom, historyTo, listAt, listDelay, statsDelay, statsAt:statsCheckedAt||Number(previous?.statsAt||0) };
+  const activeIds=new Set(campaigns.map(row=>row.id));
+  // Campaigns removed from the manageable list must not erase their saved data.
+  const archivedCampaignMetrics=[...previousById.values()].filter(row=>!activeIds.has(Number(row.id))).map(row=>({id:row.id,periodMetrics:row.periodMetrics||[],historyStart:row.historyStart||'',historyArchiveCursor:row.historyArchiveCursor||'',historyArchiveAttempt:row.historyArchiveAttempt||null,historyUnavailableRanges:row.historyUnavailableRanges||[]}));
+  const dates=campaigns.flatMap(row=>[row.historyStart,row.periodMetrics[0]?.date]).filter(Boolean);
+  const historyFrom=[recentFrom,...dates].sort()[0];
+  return { campaigns, archivedCampaignMetrics, archiveDay, statsError, historyFrom, historyTo, listAt, listDelay, statsDelay, statsAt:statsCheckedAt||Number(previous?.statsAt||0) };
 }
 
 async function inventoryFor(marketName, campaigns) {
@@ -536,6 +611,8 @@ async function storedSnapshot(marketName) {
     listDelay:payload.listDelay||null, statsDelay:payload.statsDelay||null,
     historyFrom: String(payload.historyFrom || ''),
     historyTo: String(payload.historyTo || ''),
+    archiveDay:String(payload.archiveDay||''),
+    archivedCampaignMetrics:Array.isArray(payload.archivedCampaignMetrics)?payload.archivedCampaignMetrics:[],
     campaigns: (Array.isArray(payload.campaigns) ? payload.campaigns : []).map(row =>
       row.membershipSource === 'wb-settings-v1' ? row :
         { ...row, nmIds: [], productTitles: [], vendorCodes: [] }),
@@ -629,8 +706,9 @@ async function publicSnapshot(marketName) {
     nextAttemptAt: 0,
   };
   const inventory = await inventoryFor(marketName, value.campaigns);
+  const {archivedCampaignMetrics:_archive,archiveDay:_archiveDay,...publicValue}=value;
   return {
-    ...value,
+    ...publicValue,
     cached: true,
     groups: await wbCampaignGroups.list(marketName),
     waitingForFirstSync: !value.updatedAt,
@@ -638,6 +716,7 @@ async function publicSnapshot(marketName) {
       .filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row.status)))
       .map(row => ({
         ...row,
+        statsApplicable:STAT_CAMPAIGN_STATUSES.has(Number(row.status)),
         name: overrides.get(Number(row.id)) || row.name,
         nameSource: overrides.get(Number(row.id)) ? 'warehouse'
           : isDefaultCampaignName(row.name) ? 'default' : row.nameSource,

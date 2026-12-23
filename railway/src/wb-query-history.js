@@ -2,12 +2,24 @@ import express from 'express';
 import {requireConfiguredSession} from './auth.js';
 import {createHash} from 'node:crypto';
 import {asyncRoute,requireTrustedOrigin,noStore} from './http.js';
-import {queryDay,shiftDay,queryRule,queryVerdict,canAutoExclude,queryWindows,normalizeQueryStats} from './wb-query-history-model.js';
+import {queryDay,shiftDay,queryRule,queryVerdict,canAutoExclude,queryWindows,normalizeQueryStats,normalizeDailyQueryStats} from './wb-query-history-model.js';
 const API='https://advert-api.wildberries.ru',SLOT=12*60*1000+5000;
 const QUERY_PAGE_SIZE=40;
 const QUERY_SORTS={samplesAsc:['samples',1],samplesDesc:['samples',-1],viewsAsc:['views',1],viewsDesc:['views',-1],clicksAsc:['clicks',1],clicksDesc:['clicks',-1],ordersDesc:['orders',-1]};
 const identifier=value=>{const n=Number(value);if(!Number.isSafeInteger(n)||n<1)throw Object.assign(Error('Неверный идентификатор'),{status:400});return n;};
 const marketId=value=>{if(!['WB','WB2'].includes(String(value)))throw Object.assign(Error('Неверный магазин'),{status:400});return String(value);};
+// Existing source anchors define disjoint seven-day intervals. Extending
+// one backwards by whole weeks preserves every saved window and immunity offset.
+export function expandedQueryAnchor(anchor, historyStart) {
+ const first=String(historyStart||'').slice(0,10);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(first)||!Number.isFinite(Date.parse(first))||first>=anchor)return anchor;
+ const weeks=Math.ceil((Date.parse(anchor)-Date.parse(first))/(7*86400000));
+ return shiftDay(anchor,-7*weeks);
+}
+function newQueryAnchor(earliest,historyStart,today){
+ const start=String(historyStart||'').slice(0,10);
+ return /^\d{4}-\d{2}-\d{2}$/.test(start)&&Number.isFinite(Date.parse(start))&&start<=today?start:earliest;
+}
 export async function replaceQueryWindow(db,job,rows,now){
  await db.query('DELETE FROM wb_query_stats WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[job.market,job.campaign_id,job.nm_id,job.date_from]);
  for(const r of rows)await db.query(`INSERT INTO wb_query_stats(market,campaign_id,nm_id,date_from,query,views,clicks,cart_adds,orders,spend,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[job.market,job.campaign_id,job.nm_id,job.date_from,r.query,r.views,r.clicks,r.cartAdds,r.orders,r.spend,r.currency]);
@@ -53,12 +65,12 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
  async function wbCall(market,path,body){
   const token=await tokenFor(market);if(!token)throw Error('Не настроен токен WB');
   const scope=createHash('sha256').update(token).digest('hex')+':'+path,now=clock();
-  const claim=await db.query(`INSERT INTO wb_query_cooldowns(scope,next_at) VALUES($1,$2) ON CONFLICT(scope) DO UPDATE SET next_at=EXCLUDED.next_at WHERE wb_query_cooldowns.next_at<=$3 RETURNING next_at`,[scope,now+SLOT,now]);
+  const claim=await db.query(`INSERT INTO wb_query_cooldowns(scope,next_at) VALUES($1,$2) ON CONFLICT(scope) DO UPDATE SET next_at=EXCLUDED.next_at WHERE wb_query_cooldowns.next_at<=$3 RETURNING next_at`,[scope,now+(path==='/adv/v1/normquery/stats'?30*60*1000+5000:SLOT),now]);
   if(!claim.rows.length)throw Object.assign(Error('Ожидает следующего разрешённого запроса WB'),{cooldown:true});
   try{return await request(API+path,token,{method:'POST',body});}catch(e){if(e.retryAt)await db.query('UPDATE wb_query_cooldowns SET next_at=GREATEST(next_at,$2) WHERE scope=$1',[scope,Number(e.retryAt)]);throw e;}
  }
  async function campaign(market,id){const s=await snapshot(market);const c=s?.campaigns?.find(x=>Number(x.id)===id);if(!c)throw Object.assign(Error('Кампания не найдена в сохранённых данных WB'),{status:404});return c;}
- async function track(market,id){const c=await campaign(market,id);if(!Array.isArray(c.nmIds)||!c.nmIds.length)throw Object.assign(Error('WB ещё не вернул артикулы кампании. Дождитесь обновления рекламы.'),{status:409});const today=queryDay(clock());for(const nm of c.nmIds||[]){const n=identifier(nm);await db.query(`INSERT INTO wb_query_sources(market,campaign_id,nm_id,first_day) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[market,id,n,shiftDay(today,-29)]);}return c;}
+ async function track(market,id){const c=await campaign(market,id);if(!Array.isArray(c.nmIds)||!c.nmIds.length)throw Object.assign(Error('WB ещё не вернул артикулы кампании. Дождитесь обновления рекламы.'),{status:409});const today=queryDay(clock());for(const nm of c.nmIds||[]){const n=identifier(nm);await db.query(`INSERT INTO wb_query_sources(market,campaign_id,nm_id,first_day) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[market,id,n,newQueryAnchor(shiftDay(today,-29),c.historyStart,today)]);}return c;}
  async function totals(market,id){return (await db.query(QUERY_TOTALS_SQL,[market,id])).rows;}
  async function getRule(market,id){const r=await db.query('SELECT rule FROM wb_query_rules WHERE market=$1 AND campaign_id=$2',[market,id]);return queryRule(r.rows[0]?.rule);}
  async function list(market,id,{q='',filter='',sort='',page=1}={}){
@@ -81,9 +93,10 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
   page=Number.isSafeInteger(Number(page))?Math.min(pages,Math.max(1,Number(page))):1;
   const offset=(page-1)*QUERY_PAGE_SIZE;
   const windows=(await db.query(`SELECT MIN(date_from)::text AS "dateFrom",MIN(date_from) FILTER(WHERE synced_at>0)::text AS "savedFrom",
-   MAX(synced_at)::float8 AS "syncedAt",COUNT(*) FILTER(WHERE synced_at=0)::int AS pending,
+   MAX(date_to) FILTER(WHERE synced_at>0)::text AS "savedTo",MAX(synced_at)::float8 AS "syncedAt",COUNT(*) FILTER(WHERE synced_at=0)::int AS pending,
+   COUNT(*) FILTER(WHERE synced_at=0 AND date_to<$3)::int AS "historicalPending",
    (ARRAY_AGG(last_error ORDER BY attempted_at DESC) FILTER(WHERE last_error<>''))[1] AS error
-   FROM wb_query_windows WHERE market=$1 AND campaign_id=$2`,[market,id])).rows[0];
+   FROM wb_query_windows WHERE market=$1 AND campaign_id=$2`,[market,id,shiftDay(queryDay(clock()),-29)])).rows[0];
   return {ok:true,market,campaignId:id,rule,rows:filtered.slice(offset,offset+QUERY_PAGE_SIZE),total:filtered.length,allTotal:all.length,page,pages,history:windows||{},tracked:(await db.query('SELECT 1 FROM wb_query_sources WHERE market=$1 AND campaign_id=$2 LIMIT 1',[market,id])).rows.length>0};
  }
  router.get('/:market/:id',asyncRoute(async(req,res)=>res.json(await list(marketId(req.params.market),identifier(req.params.id),req.query))));
@@ -96,13 +109,31 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
  }
 
  async function syncOne(market){
-  const today=queryDay(clock()),earliest=shiftDay(today,-29);const sources=(await db.query('SELECT * FROM wb_query_sources WHERE market=$1',[market])).rows;
-  const saved=(await db.query('SELECT campaign_id,nm_id,date_from::text AS f,date_to::text AS t FROM wb_query_windows WHERE market=$1',[market])).rows;const known=new Map(saved.map(w=>[[w.campaign_id,w.nm_id,w.f].join(':'),w.t]));
+  const today=queryDay(clock()),earliest=shiftDay(today,-29);
+  const campaigns=(await snapshot(market))?.campaigns||[];
+  // Collect all eligible CPM/CPC campaigns, even if the owner never opens their
+  // query panel. Tracking does not create or change exclusion rules.
+  for(const c of campaigns.filter(x=>[7,9,11].includes(Number(x.status))&&['cpm','cpc'].includes(String(x.paymentType).toLowerCase()))){
+   for(const nm of c.nmIds||[]){
+    if(!Number.isSafeInteger(Number(nm))||Number(nm)<=0)continue;
+    await db.query(`INSERT INTO wb_query_sources(market,campaign_id,nm_id,first_day) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[market,identifier(c.id),Number(nm),newQueryAnchor(earliest,c.historyStart,today)]);
+   }
+  }
+  const sources=(await db.query('SELECT * FROM wb_query_sources WHERE market=$1',[market])).rows;
+  const saved=(await db.query('SELECT campaign_id,nm_id,date_from::text AS f,date_to::text AS t FROM wb_query_windows WHERE market=$1',[market])).rows;
+  const byCampaign=new Map(campaigns.map(c=>[Number(c.id),c]));
+  const cpcIds=campaigns.filter(c=>String(c.paymentType).toLowerCase()==='cpc').map(c=>Number(c.id));const known=new Map(saved.map(w=>[[w.campaign_id,w.nm_id,w.f].join(':'),w.t]));
   const windows=[];
   for(const source of sources){
-   const first=String(source.first_day instanceof Date?source.first_day.toISOString():source.first_day).slice(0,10);
+   const original=String(source.first_day instanceof Date?source.first_day.toISOString():source.first_day).slice(0,10);
+   const c=byCampaign.get(Number(source.campaign_id));
+   const first=expandedQueryAnchor(original,c?.historyStart);
+   // An interval ending before confirmed creation has no activity to collect.
+   const knownStart=String(c?.historyStart||'');
+   if(/^\d{4}-\d{2}-\d{2}$/.test(knownStart))await db.query(`UPDATE wb_query_windows SET synced_at=$4,last_error='' WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND synced_at=0 AND date_to<$5`,[market,source.campaign_id,source.nm_id,clock(),knownStart]);
+   if(first<original)await db.query('UPDATE wb_query_sources SET first_day=$4 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3',[market,source.campaign_id,source.nm_id,first]);
    for(const w of queryWindows(first,today)){
-    if(w.from<earliest||known.get([source.campaign_id,source.nm_id,w.from].join(':'))===w.to)continue;
+    if((c?.historyStart&&w.to<c.historyStart)||known.get([source.campaign_id,source.nm_id,w.from].join(':'))===w.to)continue;
     windows.push({campaign_id:source.campaign_id,nm_id:source.nm_id,date_from:w.from,date_to:w.to});
    }
   }
@@ -110,20 +141,34 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
    SELECT $1,campaign_id,nm_id,date_from,date_to FROM jsonb_to_recordset($2::jsonb)
     AS w(campaign_id bigint,nm_id bigint,date_from date,date_to date)
    ON CONFLICT(market,campaign_id,nm_id,date_from) DO UPDATE SET date_to=GREATEST(wb_query_windows.date_to,EXCLUDED.date_to)`,[market,JSON.stringify(windows)]);
-  // Expired segments stay frozen; never replace a full segment with a partial WB horizon.
-  const job=(await db.query(`SELECT *,date_from::text AS date_from,date_to::text AS date_to FROM wb_query_windows WHERE market=$1 AND date_from >= $2 AND (attempted_at=0 OR attempted_at<$3) ORDER BY synced_at ASC,attempted_at ASC,wb_query_windows.date_from DESC,campaign_id,nm_id LIMIT 1`,[market,earliest,clock()-60*60*1000])).rows[0];
+  // Historical segments are collected once if available, then remain frozen.
+  // Recent missing segments first, older ones next; failed old requests retry
+  // slowly (one day) and keep the gap visible. No daily reset of accumulated totals.
+  const token=await tokenFor(market);if(!token||!sources.length)return;
+  const scope=createHash('sha256').update(token).digest('hex');
+  const cooldowns=(await db.query('SELECT scope,next_at FROM wb_query_cooldowns WHERE scope=ANY($1::text[])',[[scope+':/adv/v0/normquery/stats',scope+':/adv/v1/normquery/stats']])).rows;
+  const open=path=>!cooldowns.some(x=>x.scope===scope+':'+path&&Number(x.next_at)>clock());
+  const cpmOpen=open('/adv/v0/normquery/stats'),cpcOpen=open('/adv/v1/normquery/stats');
+  if(!cpmOpen&&!cpcOpen)return;
+  const job=(await db.query(`SELECT *,date_from::text AS date_from,date_to::text AS date_to FROM wb_query_windows WHERE market=$1 AND ((date_to >= $2 AND (attempted_at=0 OR attempted_at<$3)) OR (date_to < $2 AND synced_at=0 AND (attempted_at=0 OR attempted_at<$4))) AND (($5::boolean AND NOT(campaign_id=ANY($7::bigint[]))) OR ($6::boolean AND campaign_id=ANY($7::bigint[]))) ORDER BY CASE WHEN date_to >= $2 AND (synced_at=0 OR synced_at<$8) THEN 0 WHEN synced_at=0 THEN 1 ELSE 2 END,attempted_at ASC,wb_query_windows.date_from DESC,campaign_id,nm_id LIMIT 1`,[market,earliest,clock()-60*60*1000,clock()-24*60*60*1000,cpmOpen,cpcOpen,cpcIds,clock()-12*60*60*1000])).rows[0];
   if(!job)return;
+  let jobs=[job];
+  const isCpc=cpcIds.includes(Number(job.campaign_id));
   try{
-   const jobs=(await db.query(`SELECT *,date_from::text AS date_from,date_to::text AS date_to FROM wb_query_windows WHERE market=$1 AND date_from=$2 AND date_to=$3 AND (attempted_at=0 OR attempted_at<$4) ORDER BY campaign_id,nm_id LIMIT 100`,[market,job.date_from,job.date_to,clock()-60*60*1000])).rows;
-   const data=await wbCall(market,'/adv/v0/normquery/stats',{from:job.date_from,to:job.date_to,items:jobs.map(j=>({advert_id:Number(j.campaign_id),nm_id:Number(j.nm_id)}))});
-   for(const j of jobs){try{const rows=normalizeQueryStats(data,j.campaign_id,j.nm_id);await transaction(c=>replaceQueryWindow(c,j,rows,clock()));}catch(e){await db.query('UPDATE wb_query_windows SET last_error=$5,attempted_at=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[market,j.campaign_id,j.nm_id,j.date_from,String(e.message).slice(0,500),clock()]);}}
-  }catch(e){if(!e.cooldown)await db.query('UPDATE wb_query_windows SET last_error=$5,attempted_at=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[market,job.campaign_id,job.nm_id,job.date_from,String(e.message).slice(0,500),clock()]);}
+   jobs=(await db.query(`SELECT *,date_from::text AS date_from,date_to::text AS date_to FROM wb_query_windows WHERE market=$1 AND date_from=$2 AND date_to=$3 AND (attempted_at=0 OR attempted_at<$4) AND ($5::boolean OR synced_at=0) AND ((campaign_id=ANY($6::bigint[]))=$7::boolean) ORDER BY campaign_id,nm_id LIMIT 100`,[market,job.date_from,job.date_to,clock()-(job.date_to>=earliest?60:24*60)*60*1000,job.date_to>=earliest,cpcIds,isCpc])).rows;
+   const data=await wbCall(market,isCpc?'/adv/v1/normquery/stats':'/adv/v0/normquery/stats',{from:job.date_from,to:job.date_to,items:jobs.map(j=>isCpc?({advertId:Number(j.campaign_id),nmId:Number(j.nm_id)}):({advert_id:Number(j.campaign_id),nm_id:Number(j.nm_id)}))});
+   for(const j of jobs){try{const rows=isCpc?normalizeDailyQueryStats(data,j.campaign_id,j.nm_id,j.date_from,j.date_to):normalizeQueryStats(data,j.campaign_id,j.nm_id);await transaction(c=>replaceQueryWindow(c,j,rows,clock()));}catch(e){await db.query('UPDATE wb_query_windows SET last_error=$5,attempted_at=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[market,j.campaign_id,j.nm_id,j.date_from,String(e.message).slice(0,500),clock()]);}}
+  }catch(e){if(!e.cooldown)for(const j of jobs)await db.query('UPDATE wb_query_windows SET last_error=$5,attempted_at=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[market,j.campaign_id,j.nm_id,j.date_from,String(e.message).slice(0,500),clock()]);}
+ }
+ async function historicalPending(market,id){
+  return (await db.query('SELECT 1 FROM wb_query_windows WHERE market=$1 AND campaign_id=$2 AND synced_at=0 LIMIT 1',[market,id])).rows.length>0;
  }
  async function exclusionsOne(market){
-  const pending=(await db.query(`SELECT * FROM wb_query_exclusions WHERE market=$1 AND state IN ('pending','checking') ORDER BY updated_at LIMIT 1`,[market])).rows[0];if(!pending)return;
+  const pending=(await db.query(`SELECT e.* FROM wb_query_exclusions e WHERE e.market=$1 AND e.state IN ('pending','checking') AND (e.source<>'auto' OR e.state='checking' OR NOT EXISTS (SELECT 1 FROM wb_query_windows w WHERE w.market=e.market AND w.campaign_id=e.campaign_id AND w.synced_at=0)) ORDER BY e.updated_at LIMIT 1`,[market])).rows[0];if(!pending)return;
   const {campaign_id:id,nm_id:nm,query}=pending;
   if(pending.source==='auto'&&pending.state==='pending'){
    const rule=await getRule(market,Number(id)),row=(await totals(market,Number(id))).find(x=>Number(x.nmId)===Number(nm)&&x.query===query);
+   if(await historicalPending(market,id))return;
    if(!row||!canAutoExclude(row,rule)){await db.query("UPDATE wb_query_exclusions SET state='cancelled',updated_at=$5 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4",[market,id,nm,query,clock()]);return;}
   }
   try{
@@ -140,7 +185,7 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
  async function autoQueue(market){
   const rules=(await db.query("SELECT campaign_id,rule FROM wb_query_rules WHERE market=$1 AND rule->>'autoExclude'='true'",[market])).rows;
   for(const r of rules){const id=Number(r.campaign_id),rule=queryRule(r.rule);const health=(await db.query('SELECT MIN(synced_at)::float8 AS last,COUNT(*) FILTER(WHERE synced_at=0 OR last_error<>\'\')::int AS pending FROM wb_query_windows WHERE market=$1 AND campaign_id=$2 AND date_to >= $3',[market,id,shiftDay(queryDay(clock()),-29)])).rows[0];
-   if(!health?.last||Number(health.pending)>0||clock()-Number(health.last)>24*60*60*1000)continue;
+   if(!health?.last||Number(health.pending)>0||clock()-Number(health.last)>24*60*60*1000||await historicalPending(market,id))continue;
    for(const row of await totals(market,id))if(canAutoExclude(row,rule))await queueExclusion(market,id,Number(row.nmId),row.query,'auto');
   }
  }
