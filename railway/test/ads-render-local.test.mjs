@@ -32,6 +32,7 @@ test('campaign card shows price-range badge without changing WB status or safety
  assert.equal(context.adsPriceRangeBadge({...row,status:4,priceRule:{...priceRule,note:''}}),'Пауза по диапазону');
  assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,note:'Пауза'}}),'Пауза по диапазону');
  assert.equal(context.adsPriceRangeBadge({...row,status:9}),'Вне диапазона · ждём паузу');
+ assert.match(context.adsPriceRangeBadge({...row,status:9,priceRule:{...priceRule,retryAt:Date.now()+60000}}),/^Вне диапазона · повтор паузы \d{2}:\d{2}$/);
  for(const rule of [{manualPaused:true},{stockPaused:true},{weekPaused:true},{autoPaused:true,autoPausedDay:'2026-12-23'}]){
   assert.equal(context.adsPriceRangeBadge({...row,rule}),'');
   assert.equal(context.adsPriceRangeBadge({...row,status:4,rule}),'');
