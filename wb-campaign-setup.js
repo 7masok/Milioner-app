@@ -31,7 +31,7 @@
  <form><div><strong></strong><div class="muted"></div></div>
  <label>Лимит в день, ₸ ${input('dailyLimit','',1,'Лимит в день, ₸')}</label>
  ${c.byPrice?'<div>Автозапуск по цене · задан в «Ценах»</div>':'<label><input type="checkbox" name="scheduleEnabled"> Автозапуск <input type="time" hidden name="startTime" value="09:00" aria-label="Время запуска"></label>'}
- <div class="thresholds"><span></span><small>Показы</small><small>Мин., шт.</small>
+ <div class="thresholds"><span></span><small>Каждые, пок.</small><small>Мин., шт.</small>
  <b>Клики</b>${input('clickMinViews',100,1,'Показы для кликов')}${input('minClicks',1,0,'Минимум кликов')}
  <b>Корзина</b>${input('minSamples',200,1,'Показы для корзин')}${input('minCarts',1,0,'Минимум корзин')}
  <b>Иммунитет</b>${input('immunityViews',1000,1,'Показы после заказа')}<small>—</small></div>

@@ -444,7 +444,8 @@ test('price controller resumes only with adequate confirmed stock and no manual 
  const check=(price=true)=>h.api.experimentStartBlock('WB2',1,42,true,price);
  assert.match(await check(),/проверить остаток/);
  h.context.stock={known:true,allEmpty:false,available:2,allRisky:true,thresholdDays:7};assert.match(await check(),/7 дн./);
- h.context.stock={known:true,allEmpty:false,available:30,allRisky:false,thresholdDays:7};assert.equal(await check(),'');
+ h.context.stock={known:true,allEmpty:false,available:30,allRisky:false,thresholdDays:7};assert.match(await check(),/закупки/);
+ h.context.stock.recoveryReady=true;assert.equal(await check(),'');
  assert.ok(await check(false));
  rule.manualPaused=true;assert.match(await check(),/Ручная/);
  rule.manualPaused=false;h.context.stock={known:false};assert.match(await check(),/проверить остаток/);
@@ -475,4 +476,15 @@ test('historical refresh uses the same slot and does not replace current spend',
  h.context.mockRequest=async url=>{h.calls.push(url);if(url.includes('/api/advert/v2/adverts'))return {adverts:[{id:1,status:9,name:'One',timestamps:{created:first}}]};if(url.includes('/fullstats'))return [{advertId:1,days:[{date:oldEnd,sum:200}]}];return {cards:[]};};
  const r=await h.api.fetchCampaigns('WB',previous);
  assert.equal(r.archiveDay,today);assert.equal(r.campaigns[0].todaySpend,500);assert.equal(r.campaigns[0].statsUpdatedAt,previous.campaigns[0].statsUpdatedAt);assert.equal(r.campaigns[0].periodMetrics[0].date,oldStart);assert.ok(h.calls.some(x=>x.includes('beginDate='+oldStart+'&endDate='+oldEnd)));
+});
+
+test('stock pause resumes only after purchase and reserve, never under manual stop or budget cap',async()=>{
+ for(const extra of [{},{manualPaused:true},{autoPaused:true,autoPausedDay:new Date(Date.now()+5*3600000).toISOString().slice(0,10)}]){
+  const h=harness([limit(1,{stockPaused:true,...extra})]);
+  h.context.stock={known:true,available:30,recoveryReady:true,allEmpty:false,allRisky:false};
+  vm.runInContext('inventoryFor=async()=>new Map([[1,stock]])',h.context);
+  await h.api.enforce('WB',{day:h.api.localDate(),campaigns:[campaign(1,11,0)]});
+  assert.equal(h.calls.length,Object.keys(extra).length?0:1);
+  if(h.calls.length)assert.match(h.calls[0],/start\?id=1$/);
+ }
 });

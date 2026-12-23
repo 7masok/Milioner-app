@@ -17,7 +17,7 @@ export function queryRule(value={}){
  return {immunityViews,basis,minSamples,minCartPercent,clickEnabled:value.clickEnabled===true,clickMinViews,minClickPercent,autoExclude:value.autoExclude===true};
 }
 // Merge only the fields supplied by a mass edit. Legacy percentages are not
-// silently translated into absolute counts, which have different semantics.
+// silently translated into count-per-completed-block thresholds.
 export function patchBulkQueryRule(current,patch){
  const error=message=>Object.assign(Error(message),{status:400});
  const countKeys=['clickMinViews','minClicks','minSamples','minCarts'];
@@ -51,7 +51,9 @@ function evaluate(row,rule){
  const clickPercent=row.views>0&&row.clicks!=null?Number(row.clicks)/row.views*100:null;
  if(rule.mode==='counts'){
   const checks=[[rule.clickMinViews,rule.minClicks,row.clicks,'poorClicks'],[rule.minSamples,rule.minCarts,carts,'poor']].filter(x=>x[1]>0);
-  const failed=checks.find(([v,min,count])=>samples>=v&&count!=null&&count<min);
+  // Count-mode minima apply to every completed block of impressions.
+  // A partial block does not increase the minimum (1/200: 399→1, 400→2).
+  const failed=checks.find(([v,min,count])=>samples>=v&&count!=null&&count<Math.floor(samples/v)*min);
   const nextAt=checks.filter(([v])=>v>samples).sort((a,b)=>a[0]-b[0])[0]?.[0];
   const state=failed?failed[3]:samples==null||!checks.length?'unknown':nextAt?'collecting':checks.some(x=>x[2]==null)?'unknown':'good';
   return {state,percent,samples,clickPercent,nextAt};
