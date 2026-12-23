@@ -202,13 +202,18 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #prices .price-delivery-slot:empty{display:none}
 
 /* One horizontal viewport for totals, groups and individual campaigns. */
-#adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-grid:88px repeat(11,minmax(64px,1fr));--ad-gap:3px}
-#adsTableGrid{width:max(100%,845px);min-width:845px}
+#adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-grid:88px repeat(11,minmax(64px,1fr));--ad-gap:3px;--ad-shortcut-width:36px}
+#adsTableGrid{width:max(100%,881px);min-width:881px}
 #adsTableGrid .ad-card,#adsTableGrid .wb-ad-group{overflow:visible;box-sizing:border-box}
 #adsTableGrid .wb-ad-group{border:0;background:none;margin:4px 0;padding:0}
 #adsTableGrid .wb-ad-group>.wb-ad-line{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#fff}
 #adsTableGrid .wb-ad-line{display:block}
 #adsTableGrid .ad-card-head,#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total{width:100%;display:grid;grid-template-columns:var(--ad-grid);gap:var(--ad-gap);padding:3px 5px;box-sizing:border-box;align-items:stretch;touch-action:pan-x pan-y}
+#adsTableGrid .ad-card>.wb-ad-line{display:grid;grid-template-columns:minmax(0,1fr) var(--ad-shortcut-width)}
+#adsTableGrid .wb-ad-line>.wb-ad-shortcut{position:sticky;right:0;z-index:3;width:var(--ad-shortcut-width);min-width:0;padding:0 3px;background:#fff;box-shadow:-2px 0 4px #24354816;border-radius:0 7px 7px 0;touch-action:pan-x pan-y}
+#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total{grid-template-columns:var(--ad-grid) calc(var(--ad-shortcut-width) - var(--ad-gap))}
+#adsTableGrid .wb-ad-group-toggle::after,#adsTableGrid .wb-ad-total::after{content:"";position:sticky;right:0;z-index:3;align-self:stretch;background:#fff;box-shadow:-2px 0 4px #24354816}
+#adsTableGrid .wb-ad-total::after{background:#192c3a}
 #adsTableGrid .wb-ad-total{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#192c3a;margin:3px 0;color:white}
 #adsTableGrid .wb-ad-name{position:sticky;left:0;z-index:2;align-content:center;background:#fff;box-shadow:3px 0 4px #24354816;padding:4px 14px 4px 3px;border-radius:5px;overflow:visible;min-height:35px}
 #adsTableGrid .wb-ad-name .ad-chevron{position:absolute;right:2px;top:calc(50% - 6px);font-size:11px}
@@ -962,12 +967,13 @@ function drawAdsDashboard(){
      <span class="wb-ad-name"><b data-campaign-state="${state}" title="${esc(statusLabel)}">${esc(row.name||('Кампания '+id))}</b><span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span></span>
      ${wbAdTableMetrics(metric)}
     </button>
+    <button type="button" class="wb-ad-shortcut" aria-label="Запросы · корзины" title="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запр.</button>
    </div>
    <div id="adsDetails_${id}" class="ad-card-body">
     <div class="ad-meta">${esc([autoLabel,currentDetails,priceBadge].filter(Boolean).join(' · '))}</div>
     ${priceDetail?`<div class="ad-meta">${esc(priceDetail)}</div>`:''}
     ${typeof wbAdTestCardNote==='function'?wbAdTestCardNote(id):''}
-    <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button><button type="button" class="btn" aria-label="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запросы</button></div>
+    <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button></div>
     ${canResume&&row.startBlocked?`<div class="ad-warning">${esc(row.startBlocked)}</div>`:''}
     ${rule.lastActionError?`<div class="ad-warning">${esc(adsErrorText(rule.lastActionError))}</div>`:''}
     <div id="adsAction_${id}" role="status"></div>
