@@ -920,6 +920,11 @@ function adsSyncToggleAll(){const button=document.querySelector?.('#adsToggleAll
 function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}adsSyncToggleAll()}
 function adsOpenSchedule(id){adsToggleCard(id,true);const settings=document.querySelector('#adsCard_'+id+' .ad-settings');if(settings){settings.open=true;settings.querySelector('input[type=time]')?.focus()}}
 function adsToggleAll(open=!adsAnyExpanded()){for(const group of adsDashboardData?.groups||[]){const key=adsMarket+':'+group.id;if(open)wbAdOpenGroups.add(key);else wbAdOpenGroups.delete(key)}rememberWbAdOpenGroups();for(const row of adsDashboardData?.campaigns||[]){const key=adsCardKey(row.id);if(open)adsExpandedCards.add(key);else adsExpandedCards.delete(key)}localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));drawAdsDashboard()}
+function adsStockFilterMatch(row){
+ const inv=row.inventory||{},rule=row.rule||{};
+ return !rule.manualPaused&&(rule.stockPaused===true||inv.status==='empty'||inv.status==='low');
+}
+function adsMatchesFilter(row,advice,key){return key==='all'||(key==='risk'?adsStockFilterMatch(row):advice.key===key)}
 function adsAdvice(row,metric=adsMetricsForRow(row)){
  const inv=row.inventory||{},s=metric.spend,r=metric.revenue,orders=metric.orders,clicks=metric.clicks;
  if(row.rule?.manualPaused)return {key:'paused',title:Number(row.status)===9?'Пауза ожидает подтверждения WB':'Вы остановили вручную',text:'Настройки сохранены. Автозапуск заблокирован до вашего возобновления.'};
@@ -962,14 +967,14 @@ function drawAdsDashboard(){
  const all=data.campaigns||[],range=adsPeriodRange(),periodRows=all.map(row=>adsMetricsForRow(row)),periodPending=periodRows.some(row=>row.applicable!==false&&!row.complete),total=wbAdAggregate(periodRows);
  const tableScroll=document.getElementById('adsTableScroll'),tableLeft=tableScroll?.scrollLeft||0;
  const classified=all.map((row,i)=>({row,metric:periodRows[i],advice:adsAdvice(row,periodRows[i])}));
- const counts=key=>classified.filter(x=>x.advice.key===key).length;
+ const counts=key=>classified.filter(x=>adsMatchesFilter(x.row,x.advice,key)).length;
  document.getElementById('adsSummary').innerHTML='<div class="wb-ad-table-heading" aria-label="Наименования показателей"><span class="wb-ad-name"><b>Кампания</b></span>'+wbAdTableMetrics(total,true)+'</div><div class="wb-ad-total" aria-label="Итого по всем кампаниям выбранного раздела"><span class="wb-ad-name"><b>Итого</b><small class="wb-ad-status">'+all.length+' камп.</small></span>'+wbAdTableMetrics(total)+'</div>';
  const filterBar=document.getElementById('adsFilters'), filterScroll=filterBar.scrollLeft;
- filterBar.innerHTML=[['all','Все',all.length],['risk','Запас / привязка',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button id="adsToggleAllButton" type="button" class="btn" aria-expanded="false" aria-controls="adsGroups adsList" onclick="adsToggleAll()">Развернуть все</button>';
+ filterBar.innerHTML=[['all','Все',all.length],['risk','Запас',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button id="adsToggleAllButton" type="button" class="btn" aria-expanded="false" aria-controls="adsGroups adsList" onclick="adsToggleAll()">Развернуть все</button>';
  filterBar.scrollLeft=filterScroll;
  const rank={risk:0,review:1,growth:2,paused:3,wait:4};
  const groupedNames=new Map((data.groups||[]).flatMap(g=>(g.campaignIds||[]).map(id=>[Number(id),g.name])));
- const rows=classified.filter(x=>(adsDashboardFilter==='all'||x.advice.key===adsDashboardFilter)&&[x.row.name,groupedNames.get(Number(x.row.id))||'',...(x.row.vendorCodes||[]),x.row.id].join(' ').toLowerCase().includes(adsDashboardQuery.toLowerCase())).sort((a,b)=>rank[a.advice.key]-rank[b.advice.key]);
+ const rows=classified.filter(x=>adsMatchesFilter(x.row,x.advice,adsDashboardFilter)&&[x.row.name,groupedNames.get(Number(x.row.id))||'',...(x.row.vendorCodes||[]),x.row.id].join(' ').toLowerCase().includes(adsDashboardQuery.toLowerCase())).sort((a,b)=>rank[a.advice.key]-rank[b.advice.key]);
  const cards=new Map(rows.map(({row,advice,metric})=>{
   const id=Number(row.id),rule=row.rule||{},inv=row.inventory||{},status=Number(row.status),limit=Number(rule.dailyLimit)||0;
   const {spend,revenue,orders,clicks,views,cartAdds}=metric;
