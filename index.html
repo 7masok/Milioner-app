@@ -858,8 +858,8 @@ function adsPriceRangeBadge(row){
  const price=row.priceRule,rule=row.rule||{},status=Number(row.status);
  if(!price?.enabled||price.reason!=='Цена вне диапазона')return '';
  if(status===9)return 'Вне диапазона · ждём паузу';
- if(status===11&&!price.running&&price.note==='Цена вне диапазона'&&!rule.manualPaused&&!rule.stockPaused&&!rule.weekPaused&&!(rule.autoPaused&&rule.autoPausedDay===adsIsoDateOffset()))return 'Пауза по диапазону';
- return 'Цена вне диапазона';
+ if((status===4||status===11)&&!price.running&&!rule.manualPaused&&!rule.stockPaused&&!rule.weekPaused&&!(rule.autoPaused&&rule.autoPausedDay===adsIsoDateOffset()))return 'Пауза по диапазону';
+ return '';
 }
 function adsAutoStartLabel(row, day, managedByTest){
  const rule=row.rule||{};
@@ -897,7 +897,7 @@ function drawAdsDashboard(){
   const managedByTest=(data.groups||[]).some(g=>g.test?.enabled&&g.test.plan?.campaignIds?.some(cid=>Number(cid)===id));
   const autoLabel=adsAutoStartLabel(row,day,managedByTest);
   const priceBadge=adsPriceRangeBadge(row);
-  const priceDetail=row.priceRule?.enabled?row.priceRule.reason||((status!==9&&row.priceRule.note!=='Запущена'&&row.priceRule.note!=='Цена вне диапазона')?row.priceRule.note:''):'';
+  const priceDetail=row.priceRule?.enabled&&!priceBadge?row.priceRule.reason||((status!==9&&row.priceRule.note!=='Запущена'&&row.priceRule.note!=='Цена вне диапазона')?row.priceRule.note:''):'';
 
   const startControl=`<button type="button" class="btn dark" ${row.startBlocked?'disabled':''} aria-label="Возобновить и разрешить автозапуск" onclick="changeAdsCampaignState(${id},'start',this)">Возобновить</button>`;
   const pauseControl=`<button type="button" class="btn" style="color:#a71919;border-color:#ecc2c2" onclick="changeAdsCampaignState(${id},'pause',this)" aria-label="${status===9?'Временно остановить':'Запретить автозапуск'}">Стоп</button>`;
