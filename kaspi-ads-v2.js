@@ -10,10 +10,6 @@
     #ads .market-tabs{margin:3px 0;gap:4px}
     #ads .market-tab{min-width:0;padding:6px 10px;font-size:10px}
     #adsDrrSort{margin-top:3px!important;padding:6px 8px!important;font-size:10px}
-    #adsSummary{margin-top:5px!important;padding:7px 8px!important}
-    #adsSummary>.two{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:3px!important}
-    #adsSummary .muted{font-size:8px;line-height:1.05;white-space:nowrap}
-    #adsSummary b{font-size:12px;line-height:1.1}
     #adsList{gap:5px!important;margin-top:5px!important}
     #adsList>.ads-compact-card{margin:0!important;padding:7px 8px!important;border-radius:10px!important}
     .ads-compact-card>.order-head{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:5px!important;align-items:center!important}

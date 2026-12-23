@@ -5,8 +5,8 @@ import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 test('WB group toggles locally and remembers per market without rebuilding forms',()=>{
  const start=html.indexOf('function toggleWbAdGroup(');
- const ctx={adsMarket:'WB2',wbAdOpenGroups:new Set(['WB:g']),rememberWbAdOpenGroups(){calls++}};
- let calls=0;
+ const ctx={adsMarket:'WB2',wbAdOpenGroups:new Set(['WB:g']),rememberWbAdOpenGroups(){calls++},adsSyncToggleAll(){updates++}};
+ let calls=0,updates=0;
  vm.runInNewContext(html.slice(start,html.indexOf('\n}',start)+2),ctx);
  const body={hidden:true},arrow={},button={closest:()=>({querySelector:()=>body}),setAttribute(k,v){this[k]=v},querySelector:()=>arrow};
  for(const open of [true,false]){
@@ -17,7 +17,7 @@ test('WB group toggles locally and remembers per market without rebuilding forms
   assert.equal(ctx.wbAdOpenGroups.has('WB2:g'),open);
   assert.ok(ctx.wbAdOpenGroups.has('WB:g'));
  }
- assert.equal(calls,2);
+ assert.equal(calls,2);assert.equal(updates,2);
 });
 
 test('campaign card shows price-range badge without changing WB status or safety labels',()=>{
@@ -56,4 +56,42 @@ test('campaign title colors distinguish confirmed active, inactive and manual st
  assert.match(html,/data-campaign-state="active"\]\{color:#087443\}/);
  assert.match(html,/data-campaign-state="inactive"\]\{color:#b42318\}/);
  assert.match(html,/data-campaign-state="stopped"\]\{color:#111\}/);
+});
+
+test('one all-campaigns control switches its label and preserves other markets',()=>{
+ const state = {visible:false,hidden:false};
+ const control={textContent:'',setAttribute(k,v){this[k]=v;}};
+ const saved={};
+ const document={
+  querySelector:()=>control,
+  querySelectorAll:()=>[
+    ...(state.visible?[{closest:()=>null}]:[]),
+    ...(state.hidden?[{closest:()=>({hidden:true})}]:[])
+  ],
+ };
+ let draws=0;
+ const ctx={document,adsMarket:'WB2',adsDashboardData:{groups:[{id:'g'}],campaigns:[{id:41},{id:42}]},wbAdOpenGroups:new Set(['WB:g']),adsExpandedCards:new Set(['WB:5']),rememberWbAdOpenGroups(){saved.groups=[...ctx.wbAdOpenGroups];},localStorage:{setItem(k,v){saved[k]=JSON.parse(v)}},drawAdsDashboard(){draws++;state.visible=ctx.wbAdOpenGroups.has('WB2:g');ctx.adsSyncToggleAll();}};
+ vm.runInNewContext(html.slice(html.indexOf('function adsCardKey('),html.indexOf('function adsAdvice(')),ctx);
+ ctx.adsSyncToggleAll();
+ assert.equal(control.textContent,'Развернуть все');
+ state.hidden=true;ctx.adsSyncToggleAll();
+ assert.equal(control.textContent,'Развернуть все');
+ ctx.adsToggleAll();
+ assert.equal(control.textContent,'Свернуть все');
+ assert.equal(control['aria-expanded'],'true');
+ assert.deepEqual([...ctx.adsExpandedCards],['WB:5','WB2:41','WB2:42']);
+ assert.deepEqual([...ctx.wbAdOpenGroups],['WB:g','WB2:g']);
+ ctx.adsToggleAll();
+ assert.equal(control.textContent,'Развернуть все');
+ assert.deepEqual([...ctx.adsExpandedCards],['WB:5']);
+ assert.deepEqual([...ctx.wbAdOpenGroups],['WB:g']);
+ assert.equal(draws,2);
+ assert.match(html,/id="adsToggleAllButton"[^>]*onclick="adsToggleAll\(\)"/);
+ assert.doesNotMatch(html,/onclick="adsToggleAll\((?:true|false)\)"/);
+});
+
+test('legacy compact summary styles no longer offset WB table headings and totals',()=>{
+ const legacy=readFileSync(new URL('../../kaspi-ads-v2.js',import.meta.url),'utf8');
+ assert.doesNotMatch(legacy,/#adsSummary\b/);
+ assert.match(html,/#adsTableGrid>#adsSummary\{margin:0;padding:0\}/);
 });
