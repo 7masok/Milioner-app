@@ -164,6 +164,21 @@ test('opening collection tracks idempotently without saving rules or applying ex
   const first=await read({sort:'viewsAsc',filter:'collecting'}),second=await read({sort:'viewsAsc',filter:'collecting',page:2});
   assert.equal(first.rows[0].views,1);assert.equal(first.rows.length,40);assert.equal(second.page,2);assert.equal(second.rows.at(-1).views,42);
   assert.equal((await read({sort:'clicksDesc',q:'2'})).rows[0].clicks,230);
+  for(const [i,state] of ['confirmed','pending','checking','error','cancelled','confirmed'].entries())
+   await db.query("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB',1,2,$1,$2,$3)",['старый запрос '+i,state,now]);
+  const all=await read({sort:'viewsAsc'}),active=await read({filter:'active',sort:'viewsAsc'}),active2=await read({filter:'active',sort:'viewsAsc',page:2}),excluded=await read({filter:'excluded',sort:'viewsAsc'});
+  assert.equal(excluded.total,2);assert.equal(active.total,all.total-2);
+  assert.equal(active.allTotal,all.allTotal);
+  assert.equal(active.rows.length,40);assert.equal(active2.page,2);
+  const openRows=[...active.rows,...active2.rows];
+  assert.equal(openRows.length,active.total);
+  assert.ok(openRows.every(r=>r.exclusion?.state!=='confirmed'));
+  for(const state of ['pending','checking','error','cancelled'])assert.ok(openRows.some(r=>r.exclusion?.state===state));
+  assert.ok(openRows.some(r=>!r.exclusion));
+  assert.deepEqual(excluded.rows.map(r=>r.query),['старый запрос 0','старый запрос 5']);
+  assert.deepEqual(active.rule,custom);
+  assert.equal((await read({filter:'active',q:'старый запрос 0'})).total,0);
+  assert.equal((await read({filter:'active',q:'старый запрос 1'})).rows[0].exclusion.state,'pending');
   assert.equal(calls.length,1);
  }finally{await new Promise(r=>server.close(r));await db.close();}
 });
@@ -203,6 +218,7 @@ test('compact query sheet keeps results visible and both thresholds visible',()=
  vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryHistory()',ctx);
  const html=nodes.wbQueryPanel.innerHTML;
  assert.match(html,/<details id="wqSettings" open>/);
+ assert.match(html,/<option value="active"[^>]*>Активные<\/option>/);
  assert.doesNotMatch(html,/type="search"|Показы \/ клики|За всё время сбора/);
  assert.ok(html.indexOf('</details>')<html.indexOf('id="wbQueryResults"'));
  assert.deepEqual([...html.matchAll(/<input id="(.*?)" aria-label="[^"]+" type="number"/g)].map(m=>m[1]),['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity']);

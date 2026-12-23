@@ -81,6 +81,7 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
   const rows=all.filter(r=>r.query.toLocaleLowerCase('ru').includes(search)||r.nmId.includes(search))
    .map(r=>({...r,...queryVerdict(r,rule),exclusion:exclusionByQuery.get(r.nmId+':'+r.query)||null}));
   const filtered=rows.filter(r=>{
+   if(filter==='active')return r.exclusion?.state!=='confirmed';
    if(filter==='excluded')return r.exclusion?.state==='confirmed';
    if(filter==='ready')return ['poor','poorClicks','good'].includes(r.state);
    return !['collecting','poor','poorClicks','unknown'].includes(filter)||r.state===filter;
