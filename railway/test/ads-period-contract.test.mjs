@@ -222,7 +222,7 @@ test('Kaspi advertising report keeps its total and skips the audit action', asyn
   assert.match(ctx.markup,/Разобрать/);
 });
 
-test('WB campaign rows keep key metrics and search-query access visible with details collapsed', () => {
+test('WB campaign rows keep aligned metrics and query access in expanded controls', () => {
   const context = vm.createContext({
     adsDashboardData: { day:'2026-11-20', campaigns:[
       {id:41,name:'Длинное название кампании',status:9,rule:{dailyLimit:2000},metric:{complete:true,spend:250,revenue:1000,orders:3,clicks:15}},
@@ -255,8 +255,11 @@ test('WB campaign rows keep key metrics and search-query access visible with det
   const [head,details]=groups.split('<div id="adsDetails_41" class="ad-card-body">');
   assert.match(head,/adsCard_41[^>]*collapsed/);
   assert.match(head,/aria-expanded="false" aria-controls="adsDetails_41"/);
-  for(const label of ['Расход','Клики','Заказы','ДРР']) assert.ok(head.includes('<small>'+label+'</small>'));
-  assert.match(head,/aria-label="Запросы · корзины"[^>]*openWbQueryHistory\(41\)/);
+  for(const label of ['Расход','Клики','Заказы','ДРР','Выручка','Показы','Корзины','Цена клика','Цена заказа','Цена корзины','CTR']) assert.ok(head.includes('<small>'+label+'</small>'));
+  assert.doesNotMatch(head,/openWbQueryHistory|ontouchend="adsSwipeEnd/);
+  assert.match(details,/aria-label="Запросы · корзины"[^>]*openWbQueryHistory\(41\)/);
+  assert.match(nodes.get('adsSummary').innerHTML,/Итого/);
+  assert.match(nodes.get('adsSummary').innerHTML,/3 камп\./);
   assert.doesNotMatch(head,/Расписание|changeAdsCampaignState/);
   assert.match(details,/Расписание/);
   assert.match(details,/changeAdsCampaignState\(41,'pause'/);
@@ -276,4 +279,26 @@ test('WB campaign rows keep key metrics and search-query access visible with det
   assert.equal(collapsed,false);
   assert.equal(button['aria-expanded'],'true');
   assert.equal(caret.textContent,'⌃');
+});
+
+
+test('WB table uses a single horizontal viewport and identical weighted total columns',()=>{
+ const ctx=vm.createContext({Intl,Number,esc:String,wbAdsMoneyText:x=>Math.round(x)+' ₸',adsNumber:(x,digits=0)=>Number(x.toFixed(digits)).toString()});
+ vm.runInContext(html.slice(html.indexOf('const wbAdCompactNumber'),html.indexOf('let adsDashboardData=')),ctx);
+ const a={complete:true,spend:100,clicks:20,orders:2,revenue:1000,views:1000,cartAdds:4};
+ const b={complete:true,spend:300,clicks:20,orders:8,revenue:3000,views:3000,cartAdds:16};
+ const total=ctx.wbAdAggregate([a,b,{applicable:false,complete:false}]);
+ const labels=x=>Array.from(x.matchAll(/<small>([^<]+)<\/small>/g),r=>r[1]);
+ const header=ctx.wbAdTableMetrics(total),row=ctx.wbAdTableMetrics(a);
+ assert.deepEqual(labels(header),labels(row));assert.equal(labels(header).length,11);
+ assert.match(header,/<small>Расход<\/small><b>400 ₸<\/b>/);
+ assert.match(header,/<small>ДРР<\/small><b>10%<\/b>/);
+ assert.match(header,/<small>Цена заказа<\/small><b>40 ₸<\/b>/);
+ assert.match(header,/<small>Цена клика<\/small><b>10 ₸<\/b>/);
+ assert.match(header,/<small>CTR<\/small><b>1%<\/b>/);
+ assert.match(ctx.wbAdTableMetrics(ctx.wbAdAggregate([a,{...b,complete:false}])),/<small>Расход<\/small><b>—<\/b>/);
+ assert.match(ctx.wbAdTableMetrics({...a,orders:0}),/<small>Цена заказа<\/small><b>—<\/b>/);
+ assert.match(html,/<div id="adsTableScroll"[^>]*><div id="adsTableGrid"><div id="adsSummary"[\s\S]*?<div id="adsGroups"><\/div><div id="adsList">/);
+ assert.match(html,/#adsTableGrid \.wb-ad-name\{position:sticky;left:0/);
+ assert.doesNotMatch(html,/<details class="ad-summary-details">/);
 });

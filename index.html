@@ -200,6 +200,34 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #prices .price-inline-editor .btn{font-size:12px;min-height:36px;padding:6px 10px}
 #prices .price-inline-editor .price-inline-actions.wb{grid-template-columns:1fr auto;padding-right:44px}
 #prices .price-delivery-slot:empty{display:none}
+
+/* One horizontal viewport for totals, groups and individual campaigns. */
+#adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-grid:88px repeat(11,minmax(64px,1fr));--ad-gap:3px}
+#adsTableGrid{width:max(100%,845px);min-width:845px}
+#adsWbPanel .ad-scroll-hint{font-size:10px;color:var(--muted);margin:5px 0 2px}
+#adsTableGrid .ad-card,#adsTableGrid .wb-ad-group{overflow:visible;box-sizing:border-box}
+#adsTableGrid .wb-ad-group{border:0;background:none;margin:4px 0;padding:0}
+#adsTableGrid .wb-ad-group>.wb-ad-line{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#fff}
+#adsTableGrid .wb-ad-line{display:block}
+#adsTableGrid .ad-card-head,#adsTableGrid .wb-ad-group-toggle,#adsTableGrid .wb-ad-total{width:100%;display:grid;grid-template-columns:var(--ad-grid);gap:var(--ad-gap);padding:3px 5px;box-sizing:border-box;align-items:stretch;touch-action:pan-x pan-y}
+#adsTableGrid .wb-ad-total{border:1px solid #d8e2e8;border-left:4px solid #91a4b2;border-radius:8px;background:#192c3a;margin:3px 0;color:white}
+#adsTableGrid .wb-ad-name{position:sticky;left:0;z-index:2;align-content:center;background:#fff;box-shadow:3px 0 4px #24354816;padding:4px 14px 4px 3px;border-radius:5px;overflow:visible;min-height:35px}
+#adsTableGrid .wb-ad-name .ad-chevron{position:absolute;right:2px;top:calc(50% - 6px);font-size:11px}
+#adsTableGrid .wb-ad-name b{font-size:11px;overflow-wrap:anywhere}
+#adsTableGrid .wb-ad-total .wb-ad-name{background:#192c3a;color:#fff;box-shadow:3px 0 4px #14242c24;padding-right:3px}
+#adsTableGrid .wb-ad-total .wb-ad-status{color:#dbe6ec}
+#adsTableGrid .wb-ad-total .wb-ad-metric{background:#263d4c;color:white;padding:4px 2px}
+#adsTableGrid .wb-ad-metric{min-height:34px;padding:3px 2px;line-height:1.18}
+#adsTableGrid .wb-ad-line .wb-ad-metric>small{display:none}
+#adsTableGrid .wb-ad-metric>b{font-size:11px;font-variant-numeric:tabular-nums}
+#adsTableGrid .wb-ad-total .wb-ad-metric>small{font-size:9px;white-space:normal;overflow:visible;line-height:1.1}
+#adsTableGrid .ad-card .ad-card-body,#adsTableGrid .wb-ad-group-body>details,#adsTableGrid .wb-ad-group-body>.ad-actions,#adsTableGrid .wb-ad-group>.ad-actions,#adsTableGrid .wb-ad-group>.wb-test-note,#adsTableGrid .wb-past,#adsTableGrid .empty,#adsTableGrid h3{position:sticky;left:0;width:min(calc(100vw - 28px),530px);width:100cqw;max-width:100%;box-sizing:border-box}
+#adsTableGrid .ad-card .ad-card-body{width:calc(100cqw - 5px);margin:0;padding:6px 8px}
+#adsTableGrid .wb-ad-group-body{padding:0;border:0}
+#adsTableGrid .wb-ad-group-body>.ad-card{margin:4px 0}
+#adsWbPanel.wb-testing #adsTableGrid .wb-ad-group{overflow:visible;padding:0}
+#adsWbPanel.wb-testing #adsTableGrid .wb-ad-group-body{padding:0}
+#adsTableGrid .wb-ad-group-body>details .wb-ad-compare{overflow:auto}
 </style>
 <link rel="stylesheet" href="./packaging.css?v=20261019-1">
 </head>
@@ -272,7 +300,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
   <div id="kaspiCampaignWorkbench" class="kaw"></div>
  </div>
 </div>
-<div id="adsWbPanel"><div id="adsFreshness"></div><details class="ad-summary-details"><summary>Общая сводка магазина</summary><div id="adsSummary">Загрузка…</div></details><div class="ad-toolbar"><label>Найти кампанию<input type="search" placeholder="Название или артикул" oninput="adsSearch(this.value)"></label><label>Цель ДРР, %<input type="number" min="1" max="100" id="adsTargetInput" value="15" onchange="adsTarget(this.value)"></label></div><div id="adsFilters" class="ad-filters"></div><div id="adsGroups"></div><div id="adsList"></div></div></section>
+<div id="adsWbPanel"><div id="adsFreshness"></div><div class="ad-toolbar"><label>Найти кампанию<input type="search" placeholder="Название или артикул" oninput="adsSearch(this.value)"></label><label>Цель ДРР, %<input type="number" min="1" max="100" id="adsTargetInput" value="15" onchange="adsTarget(this.value)"></label></div><div id="adsFilters" class="ad-filters"></div><div class="ad-scroll-hint">Листай влево и вправо, чтобы увидеть все показатели</div><div id="adsTableScroll" class="ad-table-scroll" tabindex="0" aria-label="Таблица показателей рекламы"><div id="adsTableGrid"><div id="adsSummary">Загрузка…</div><div id="adsGroups"></div><div id="adsList"></div></div></div></div></section>
 <section id="settings" class="view">
   <div class="settings-title"><div><h2>Настройки</h2><p>Магазины, резервные копии и параметры склада</p></div></div>
   <div id="productWarehousesSettings" class="settings-block" hidden><div class="settings-block-head"><h3>Склады</h3><button type="button" class="btn" onclick="openProductWarehouses()">+ Добавить склад</button></div></div>
@@ -838,6 +866,15 @@ function wbAdMetric(label, value, display=value) {
  return '<span class="wb-ad-metric" title="'+esc(label+' · '+value)+'"><small>'+label+'</small><b>'+display+'</b></span>';
 }
 function wbAdShortNumber(value){return value>=10000?wbAdCompactNumber.format(value):adsNumber(value)}
+function wbAdAggregate(values){const rows=values.filter(m=>m.applicable!==false),complete=rows.length>0&&rows.every(m=>m.complete),total={complete};for(const key of ['spend','clicks','orders','revenue','views','cartAdds'])total[key]=rows.reduce((sum,m)=>sum+(Number(m[key])||0),0);return total}
+function wbAdTableMetrics(metric){
+ const {spend,clicks,orders,revenue,views,cartAdds}=metric;
+ const money=(label,value)=>wbAdMetric(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?wbAdsMoneyText(value):'—');
+ const count=(label,value)=>wbAdMetric(label,metric.complete&&Number.isFinite(Number(value))&&value!=null?adsNumber(value):'—');
+ const ratio=(label,num,den)=>wbAdMetric(label,metric.complete&&den>0&&Number.isFinite(Number(num))?adsNumber(num/den*100,1)+'%':'—');
+ return money('Расход',spend)+count('Клики',clicks)+count('Заказы',orders)+ratio('ДРР',spend,revenue)+money('Выручка',revenue)+count('Показы',views)+count('Корзины',cartAdds)+money('Цена клика',clicks>0?spend/clicks:null)+money('Цена заказа',orders>0?spend/orders:null)+money('Цена корзины',cartAdds>0?spend/cartAdds:null)+ratio('CTR',clicks,views);
+}
+
 
 let adsDashboardData=null,adsDashboardFilter='all',adsDashboardQuery='',adsTargetDrr=Number(localStorage.getItem('adsTargetDrr'))||15;
 document.getElementById('adsTargetInput').value=adsTargetDrr;
@@ -849,9 +886,6 @@ function adsCardKey(id){return adsMarket+':'+id}
 function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}}
 function adsOpenSchedule(id){adsToggleCard(id,true);const settings=document.querySelector('#adsCard_'+id+' .ad-settings');if(settings){settings.open=true;settings.querySelector('input[type=time]')?.focus()}}
 function adsToggleAll(open){for(const group of adsDashboardData?.groups||[]){const key=adsMarket+':'+group.id;if(open)wbAdOpenGroups.add(key);else wbAdOpenGroups.delete(key)}rememberWbAdOpenGroups();for(const row of adsDashboardData?.campaigns||[]){const key=adsCardKey(row.id);if(open)adsExpandedCards.add(key);else adsExpandedCards.delete(key)}localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));drawAdsDashboard()}
-let adsSwipeStart=null;
-function adsSwipeBegin(event,id){const touch=event.touches?.[0];if(touch)adsSwipeStart={id,x:touch.clientX,y:touch.clientY}}
-function adsSwipeEnd(event,id){const touch=event.changedTouches?.[0],start=adsSwipeStart;adsSwipeStart=null;if(!touch||!start||start.id!==id)return;const dx=touch.clientX-start.x,dy=touch.clientY-start.y;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.5)adsToggleCard(id,dx>0)}
 function adsAdvice(row,metric=adsMetricsForRow(row)){
  const inv=row.inventory||{},s=metric.spend,r=metric.revenue,orders=metric.orders,clicks=metric.clicks;
  if(row.rule?.manualPaused)return {key:'paused',title:Number(row.status)===9?'Пауза ожидает подтверждения WB':'Вы остановили вручную',text:'Настройки сохранены. Автозапуск заблокирован до вашего возобновления.'};
@@ -892,11 +926,11 @@ function adsTarget(value){const n=Number(value);if(n>0&&n<=100){adsTargetDrr=n;l
 function drawAdsDashboard(){
  const data=adsDashboardData;if(!data)return;
  adsSyncPeriodControls();
- const all=data.campaigns||[],range=adsPeriodRange(),periodRows=all.map(row=>adsMetricsForRow(row)),eligibleRows=periodRows.filter(row=>row.applicable!==false),periodComplete=eligibleRows.length>0&&eligibleRows.every(row=>row.complete),periodPending=eligibleRows.some(row=>!row.complete),sum=key=>eligibleRows.reduce((n,row)=>n+(Number(row[key])||0),0),spend=sum('spend'),revenue=sum('revenue'),orders=sum('orders'),clicks=sum('clicks');
+ const all=data.campaigns||[],range=adsPeriodRange(),periodRows=all.map(row=>adsMetricsForRow(row)),periodPending=periodRows.some(row=>row.applicable!==false&&!row.complete),total=wbAdAggregate(periodRows);
+ const tableScroll=document.getElementById('adsTableScroll'),tableLeft=tableScroll?.scrollLeft||0;
  const classified=all.map((row,i)=>({row,metric:periodRows[i],advice:adsAdvice(row,periodRows[i])}));
  const counts=key=>classified.filter(x=>x.advice.key===key).length;
- const kpi=(label,value,detail='')=>'<div class="ad-kpi"><span>'+label+'</span><strong>'+value+'</strong>'+(detail?'<small>'+detail+'</small>':'')+'</div>';
- document.getElementById('adsSummary').innerHTML='<div class="ad-kpis">'+kpi('Расход · '+range.title,periodComplete?wbAdsMoneyText(spend):'—')+kpi('Выручка заказов',periodComplete?wbAdsMoneyText(revenue):'—')+kpi('Заказов',periodComplete?adsNumber(orders,0):'—')+kpi('ДРР',periodComplete&&revenue?adsNumber(spend/revenue*100)+'%':'—')+kpi('Цена заказа',periodComplete&&orders?wbAdsMoneyText(spend/orders):'—')+kpi('Цена клика',periodComplete&&clicks?wbAdsMoneyText(spend/clicks):'—')+'</div>';
+ document.getElementById('adsSummary').innerHTML='<div class="wb-ad-total" aria-label="Итого по всем кампаниям выбранного раздела"><span class="wb-ad-name"><b>Итого</b><small class="wb-ad-status">'+all.length+' камп.</small></span>'+wbAdTableMetrics(total)+'</div>';
  const filterBar=document.getElementById('adsFilters'), filterScroll=filterBar.scrollLeft;
  filterBar.innerHTML=[['all','Все',all.length],['risk','Запас / привязка',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button class="btn" onclick="adsToggleAll(false)">Свернуть все</button><button class="btn" onclick="adsToggleAll(true)">Развернуть все</button>';
  filterBar.scrollLeft=filterScroll;
@@ -925,21 +959,16 @@ function drawAdsDashboard(){
   return [id, `<article id="adsCard_${id}" class="ad-card ad-${advice.key}${expanded?'':' collapsed'}">
    <div class="wb-ad-line">
     <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc(row.name||('Кампания '+id))}"
-      onclick="adsToggleCard(${id})" ontouchstart="adsSwipeBegin(event,${id})" ontouchend="adsSwipeEnd(event,${id})">
-     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small>${priceBadge?`<small class="wb-ad-price-status">${esc(priceBadge)}</small>`:''}</span>
-     ${wbAdMetric('Расход',metric.complete?wbAdsMoneyText(spend):'—',metric.complete?wbAdShortNumber(spend)+' ₸':'—')}
-     ${wbAdMetric('Клики',metric.complete?adsNumber(clicks):'—',metric.complete?wbAdShortNumber(clicks):'—')}
-     ${wbAdMetric('Заказы',metric.complete?adsNumber(orders):'—',metric.complete?wbAdShortNumber(orders):'—')}
-     ${wbAdMetric('ДРР',metric.complete&&revenue?adsNumber(spend/revenue*100)+'%':'—')}
-     <span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span>
+      onclick="adsToggleCard(${id})">
+     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small>${priceBadge?`<small class="wb-ad-price-status">${esc(priceBadge)}</small>`:''}<span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span></span>
+     ${wbAdTableMetrics(metric)}
     </button>
-    <button type="button" class="wb-ad-shortcut" aria-label="Запросы · корзины" title="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запр.</button>
    </div>
    <div id="adsDetails_${id}" class="ad-card-body">
     <div class="ad-meta">${esc([autoLabel,currentDetails].filter(Boolean).join(' · '))}</div>
     ${priceDetail?`<div class="ad-meta">${esc(priceDetail)}</div>`:''}
     ${typeof wbAdTestCardNote==='function'?wbAdTestCardNote(id):''}
-    <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button></div>
+    <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button><button type="button" class="btn" aria-label="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запросы</button></div>
     ${canResume&&row.startBlocked?`<div class="ad-warning">${esc(row.startBlocked)}</div>`:''}
     ${rule.lastActionError?`<div class="ad-warning">${esc(adsErrorText(rule.lastActionError))}</div>`:''}
     <div id="adsAction_${id}" role="status"></div>
@@ -958,6 +987,7 @@ function drawAdsDashboard(){
  document.getElementById('adsFreshness').innerHTML=adsFreshnessHtml(data)+(periodPending&&range.key!=='today'?'<div class="ad-updated">История выбранного периода ещё не заполнена.</div>':'');
  document.getElementById('adsGroups').innerHTML=wbAdGroupedCards(rows,cards,data.groups||[],false);
  const assigned=new Set((data.groups||[]).flatMap(g=>g.campaignIds.map(Number)));const free=rows.filter(x=>!assigned.has(Number(x.row.id)));document.getElementById('adsList').innerHTML=((data.groups||[]).length&&free.length?'<h3>Без группы</h3>':'')+wbAdGroupedCards(free,cards,[]);
+ if(tableScroll)tableScroll.scrollLeft=tableLeft;
 }
 function adsAuditReasonLabel(reason){return ({no_nm_ids:'WB не передал товары',multiple_products:'Несколько товаров, сумма общая',partial_unlinked:'Часть товаров не привязана',unlinked_nmids:'Товар не привязан'}[String(reason||'')]||'Нет точной привязки')}
 function setAdsAuditMarket(market){if(!['all','WB1','WB2'].includes(market))return;window.__adsAuditMarket=market;paintAdsLinkAudit()}
@@ -993,19 +1023,16 @@ async function openAdsLinkAudit(period){
 let wbAdGroupEditor=null;
 const wbAdOpenGroups=new Set((()=>{try{const saved=JSON.parse(localStorage.getItem('wbAdOpenGroups')||'[]');return Array.isArray(saved)?saved:[]}catch{return []}})());
 function rememberWbAdOpenGroups(){try{localStorage.setItem('wbAdOpenGroups',JSON.stringify([...wbAdOpenGroups]));}catch{}}
-function wbAdGroupMetric(rows){const values=rows.map(x=>x.metric??adsMetricsForRow(x.row||x)).filter(x=>x.applicable!==false);const complete=values.length>0&&values.every(v=>v.complete);return {complete,spend:values.reduce((n,v)=>n+v.spend,0),cartAdds:values.reduce((n,v)=>n+v.cartAdds,0)};}
+function wbAdGroupMetric(rows){return wbAdAggregate(rows.map(x=>x.metric??adsMetricsForRow(x.row||x)));}
 function wbAdGroupedCards(rows,cards,groups,includeFree=true){
  const ids=new Map(rows.map(x=>[Number(x.row.id),x])),assigned=new Set(groups.flatMap(g=>g.campaignIds.map(Number)));let html='';
  for(const g of groups){const visible=g.campaignIds.map(Number).filter(id=>ids.has(id));if(!visible.length&&(adsDashboardQuery||adsDashboardFilter!=='all'))continue;
   const key=adsMarket+':'+g.id,open=wbAdOpenGroups.has(key),metric=wbAdGroupMetric(visible.map(id=>ids.get(id))),comparison=visible.map(id=>{const {row,metric}=ids.get(id),m=metric??adsMetricsForRow(row);return '<div class="wb-ad-compare-row"><span>'+esc(row.name||('Кампания '+id))+'<small>'+esc(row.paymentType==='cpc'?'За клики':row.paymentType==='cpm'?'За показы':'Модель оплаты не указана')+'</small></span><b>'+(m.complete?wbAdsMoneyText(m.spend):'—')+'</b><b>'+(m.complete?adsNumber(m.cartAdds,0):'—')+'</b><b>'+(m.complete&&m.cartAdds>0?wbAdsMoneyText(m.spend/m.cartAdds):'—')+'</b><b>'+(m.complete?adsNumber(Number(m.orders)||0,0):'—')+'</b></div>';}).join('');
   html+='<section class="wb-ad-group"><div class="wb-ad-line"><button type="button" class="wb-ad-group-toggle" aria-expanded="'+open+'" onclick="toggleWbAdGroup(\''+g.id+'\',this)">'
-   +'<span class="wb-ad-name"'+(metric.complete?'':' title="Статистика группы неполная"')+'><b>'+esc(g.name)+'</b><small class="wb-ad-status">'+visible.length+' из '+g.campaignIds.length+' кампаний</small></span>'
-   +wbAdMetric('Расход',metric.complete?wbAdsMoneyText(metric.spend):'—',metric.complete?wbAdShortNumber(metric.spend)+' ₸':'—')
-   +wbAdMetric('Корзины',metric.complete?adsNumber(metric.cartAdds):'—',metric.complete?wbAdShortNumber(metric.cartAdds):'—')
-   +'<span class="ad-chevron" aria-hidden="true">'+(open?'⌃':'⌄')+'</span></button>'
-   +'<button type="button" class="wb-ad-shortcut" aria-label="Изменить группу" onclick="openWbAdGroupEditor(\''+g.id+'\')">✎</button></div>'
+   +'<span class="wb-ad-name"'+(metric.complete?'':' title="Статистика группы неполная"')+'><b>'+esc(g.name)+'</b><small class="wb-ad-status">'+visible.length+' из '+g.campaignIds.length+' кампаний</small><span class="ad-chevron" aria-hidden="true">'+(open?'⌃':'⌄')+'</span></span>'
+   +wbAdTableMetrics(metric)+'</button></div>'
    +'<div class="wb-ad-group-body" '+(open?'':'hidden')+'>'+(g.test?wbAdTestStatus(g):'')
-   +'<div class="ad-actions"><button type="button" class="btn" onclick="openWbAdTest(\''+g.id+'\')">Тест по дням</button></div>'
+   +'<div class="ad-actions"><button type="button" class="btn" onclick="openWbAdTest(\''+g.id+'\')">Тест по дням</button><button type="button" class="btn" aria-label="Изменить группу" onclick="openWbAdGroupEditor(\''+g.id+'\')">Изменить группу</button></div>'
    +(visible.length?visible.map(id=>cards.get(id)).join(''):'<div class="empty">Кампаний группы нет в текущем списке WB.</div>')
    +(visible.length?'<details><summary>Сравнение кампаний</summary><div class="wb-ad-compare"><div class="wb-ad-compare-row muted"><span>Кампания</span><span>Расход</span><span>Корзины</span><span>Цена корзины</span><span>Заказы</span></div>'+comparison+'</div><div class="ad-meta">Одна покупка может учитываться в нескольких кампаниях.</div></details>':'')
    +'</div></section>';
