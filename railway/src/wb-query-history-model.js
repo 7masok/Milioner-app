@@ -16,6 +16,26 @@ export function queryRule(value={}){
  if(!['views','clicks'].includes(basis)||!validCount(minSamples)||!validPercent(minCartPercent)||!validCount(clickMinViews)||!validPercent(minClickPercent))throw Object.assign(Error('Пороги количества — целые числа от 1 до 10 000 000. Проценты — от 0 до 100.'),{status:400});
  return {immunityViews,basis,minSamples,minCartPercent,clickEnabled:value.clickEnabled===true,clickMinViews,minClickPercent,autoExclude:value.autoExclude===true};
 }
+// Merge only the fields supplied by a mass edit. Legacy percentages are not
+// silently translated into absolute counts, which have different semantics.
+export function patchBulkQueryRule(current,patch){
+ const error=message=>Object.assign(Error(message),{status:400});
+ const countKeys=['clickMinViews','minClicks','minSamples','minCarts'];
+ const allowedKeys=[...countKeys,'immunityViews','autoExclude'];
+ if(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.keys(patch).length||Object.keys(patch).some(k=>!allowedKeys.includes(k)))throw error('Укажите настройки запросов.');
+ for(const [key,value] of Object.entries(patch)){
+  if(key==='autoExclude'){if(typeof value!=='boolean')throw error('Неверная настройка автоисключения.');continue;}
+  const min=['minClicks','minCarts'].includes(key)?0:1;
+  if(!Number.isSafeInteger(value)||value<min||value>10000000)throw error('Проверьте целые пороги запросов.');
+ }
+ const rule=queryRule(current);
+ const countEdit=countKeys.some(k=>Object.hasOwn(patch,k));
+ if(rule.mode!=='counts'&&countEdit){
+  if(!countKeys.every(k=>Object.hasOwn(patch,k)))throw error('Для кампании со старыми процентными порогами укажите все четыре поля кликов и корзин.');
+  return queryRule({...rule,...patch,mode:'counts',basis:'views'});
+ }
+ return queryRule({...rule,...patch});
+}
 export function queryVerdict(row,rule){
  if(!(row.orders>0||row.orderCount>0))return evaluate(row,rule);
  if(row.views==null||row.orderViews==null||row.orders!==row.orderCount||row.views<row.orderViews)
