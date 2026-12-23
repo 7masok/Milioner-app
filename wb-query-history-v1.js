@@ -68,7 +68,7 @@ function paintWbQueryHistory(){
  #wqSaveStatus:empty{display:none}
  </style>`+
  '<div class="wqFilters">'+
- '<select aria-label="Фильтр" id="wbQueryFilter" onchange="changeWbQueryList(\'filter\',this.value)">'+options({'':'Все запросы',collecting:'Копят данные',ready:'Набрали порог',poor:'Мало корзин',poorClicks:'Мало кликов',unknown:'Нет данных для оценки',excluded:'Исключённые'},view.filter||'')+'</select>'+
+ '<select aria-label="Фильтр" id="wbQueryFilter" onchange="changeWbQueryList(\'filter\',this.value)">'+options({'':'Все запросы',active:'Активные',collecting:'Копят данные',ready:'Набрали порог',poor:'Мало корзин',poorClicks:'Мало кликов',unknown:'Нет данных для оценки',excluded:'Исключённые'},view.filter||'')+'</select>'+
  '<select aria-label="Сортировка" id="wbQuerySort" onchange="changeWbQueryList(\'sort\',this.value)">'+options({viewsAsc:'Показы ↑',viewsDesc:'Показы ↓',clicksAsc:'Клики ↑',clicksDesc:'Клики ↓',ordersDesc:'Заказы ↓'},view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</select><button class="btn" type="button" aria-label="Обновить" onclick="reloadWbQueryHistory()">↻</button></div>'+
  '<details id="wqSettings" '+(opened?'open':'')+'><summary>Автонастройка <small id="wqBrief"></small></summary>'+
 
