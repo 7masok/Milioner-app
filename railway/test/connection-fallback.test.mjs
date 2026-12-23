@@ -141,3 +141,12 @@ test('a failed optional analytics script allows the warehouse to start',()=>{
  assert.equal(p.window.warehouseBoot.canStart(),true);
  assert.equal(p.elements.has('warehouseBootResource'),false);
 });
+
+test('connection diagnostics still expose the last successful check after a failure',async()=>{
+ const p=panel();
+ p.respond(async()=>new Response('{"ok":true}'));await p.window.fetch('https://warehouse.test/api/warehouse-state');
+ p.respond(async()=>new Response('{}',{status:503}));await p.window.fetch('https://warehouse.test/api/warehouse-state');
+ assert.equal(p.elements.get('warehouseConnectionPanel').hidden,false);
+ assert.match(p.elements.get('connectionTime').textContent,/Последняя успешная связь: \d{2}\.\d{2}.*\d{2}:\d{2} · Алматы/);
+ assert.equal(p.elements.get('connectionDetails').hidden,false);
+});

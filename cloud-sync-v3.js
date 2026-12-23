@@ -46,9 +46,13 @@ function setReadOnlyCache(on){
   document.documentElement?.toggleAttribute('data-warehouse-readonly-cache',showingReadOnlyCache);
   const note=document.getElementById('warehouseSnapshotNote');
   if(note){
-    const at=showingReadOnlyCache?Number(readFastCache()?.verifiedAt||0):Date.now();
+    // Normal connection already has its compact status. Keep the timestamp
+    // only while displaying unverified cached data; connection diagnostics
+    // retain the last successful check and show it on errors or on demand.
+    if(!showingReadOnlyCache){note.hidden=true;note.textContent='';return}
+    const at=Number(readFastCache()?.verifiedAt||0);
     const time=at?new Date(at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'время неизвестно';
-    note.textContent=(showingReadOnlyCache?'Сохранённые данные · ':'Сверено с сервером · ')+time+' · Алматы'+(showingReadOnlyCache?' · проверяем обновления…':'');
+    note.textContent='Сохранённые данные · '+time+' · Алматы · проверяем обновления…';
     note.hidden=false;
   }
 }

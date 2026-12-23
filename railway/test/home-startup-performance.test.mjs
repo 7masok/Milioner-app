@@ -211,3 +211,18 @@ test('warehouse snapshots preserve live marketplace status and UI paint errors d
   assert.ok(boot.indexOf("cloudStatus('сервер подключён','ok')")<boot.indexOf("try{render()}catch"));
   assert.match(html,/window\.refreshCompactMarketStatus\?\.\(\)/);
 });
+
+test('healthy warehouse hides redundant verification line but cached data still shows its time',()=>{
+ const begin=cloud.indexOf('function setReadOnlyCache(');
+ const end=cloud.indexOf('warehouseSnapshot=function',begin);
+ const note={hidden:true,textContent:''};let readOnly=false,cache={verifiedAt:Date.parse('2026-12-23T22:30:00Z')};
+ const ctx={showingReadOnlyCache:false,readFastCache:()=>cache,Date,
+  document:{documentElement:{toggleAttribute(name,value){assert.equal(name,'data-warehouse-readonly-cache');readOnly=value}},getElementById(id){assert.equal(id,'warehouseSnapshotNote');return note}}};
+ vm.runInNewContext(cloud.slice(begin,end),ctx);
+ ctx.setReadOnlyCache(true);assert.equal(readOnly,true);assert.equal(note.hidden,false);assert.match(note.textContent,/Сохранённые данные.*24\.12.*03:30.*Алматы/);
+ ctx.setReadOnlyCache(false);assert.equal(readOnly,false);assert.equal(note.hidden,true);assert.equal(note.textContent,'');
+ ctx.setReadOnlyCache(true);cache={};ctx.setReadOnlyCache(true);assert.match(note.textContent,/время неизвестно/);
+ ctx.setReadOnlyCache(false);assert.equal(note.hidden,true);
+ assert.match(html,/id="warehouseSnapshotNote"[^>]*hidden/);
+ assert.match(html,/cloud-sync-v3\.js\?v=20261224-compact-verify-note/);
+});
