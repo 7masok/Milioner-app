@@ -59,3 +59,22 @@ export function normalizeQueryStats(data,campaignId,nmId){
  const seen=new Set(),number=(v,integer=true)=>{if(v===null||v===undefined)return null;const n=Number(v);if(!Number.isFinite(n)||n<0||(integer&&!Number.isSafeInteger(n)))throw Error('Некорректный счётчик WB');return n;};
  return rows.map(x=>{const query=String(x.norm_query??'').trim();if(!query||query.length>2000||seen.has(query))throw Error('Некорректный или повторный запрос WB');seen.add(query);return {query,views:number(x.views),clicks:number(x.clicks),cartAdds:number(x.atbs),orders:number(x.orders),spend:number(x.spend,false),currency:String(x.currency??'')};});
 }
+
+// CPC requires WB's daily query endpoint. Aggregate only the exact campaign/item
+// and requested disjoint segment; never mix duplicate days or unknown currency.
+export function normalizeDailyQueryStats(data,campaignId,nmId,from,to){
+ if(!Array.isArray(data?.items))throw Error('WB не подтвердил дневную статистику запросов');
+ const groups=data.items.filter(x=>Number(x.advertId)===Number(campaignId)&&Number(x.nmId)===Number(nmId));
+ if(groups.length!==1||!Array.isArray(groups[0].dailyStats))throw Error('WB не вернул однозначную дневную группу запросов');
+ const seen=new Set(),totals=new Map();
+ for(const item of groups[0].dailyStats){
+  const date=String(item.date||'').slice(0,10),stat=item.stat;
+  if(!stat||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<from||date>to)throw Error('Некорректная дата запроса WB');
+  const row=normalizeQueryStats({stats:[{advert_id:campaignId,nm_id:nmId,stats:[{...stat,norm_query:stat.normQuery,spend:stat.currency?stat.spend:null}]}]},campaignId,nmId)[0];
+  const key=date+'|'+row.query;if(seen.has(key))throw Error('Повтор дневного запроса WB');seen.add(key);
+  const old=totals.get(row.query);if(!old){totals.set(row.query,row);continue;}
+  for(const k of ['views','clicks','cartAdds','orders','spend'])old[k]=old[k]==null||row[k]==null?null:old[k]+row[k];
+  if(old.currency!==row.currency){old.currency='';old.spend=null;}
+ }
+ return [...totals.values()];
+}

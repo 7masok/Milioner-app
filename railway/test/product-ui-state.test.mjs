@@ -93,7 +93,7 @@ test('Product details show progress before waiting on combined finance',()=>{
 
 
 test('Advertising page exposes a 30-day audit of unresolved expenses for WB1 and WB2',()=>{
-  assert.match(html,/onclick="openAdsLinkAudit\(\)">Аудит привязки<\/button>/);
+  assert.match(html,/onclick="adsCloseSettings\(\);openAdsLinkAudit\(\)">Аудит привязки<\/button>/);
   assert.match(html,/async function openAdsLinkAudit\(period\)/);
   assert.match(html,/function openReportAdsLinkAudit\(\)/);
   assert.match(report,/openReportAdsLinkAudit\(\)/);
