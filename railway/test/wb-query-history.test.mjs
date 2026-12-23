@@ -393,7 +393,7 @@ test('query settings changed banner reflects actual edited numbers and checkbox,
  const change=id=>vm.runInContext('updateWbQueryDirty({target:{id:'+JSON.stringify(id)+'}})',ctx);
  change('wbQueryMinClicks');assert.equal(note.textContent,'');assert.equal(ctx.view.dirty,false);
  nodes.wbQueryMinClicks.value='01';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,false);
- nodes.wbQueryMinClicks.value='2';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,true);assert.match(note.textContent,/Настройки изменены/);
+ nodes.wbQueryMinClicks.value='2';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,true);assert.match(note.textContent,/Сохраните изменения/);
  nodes.wbQueryMinClicks.value='1';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,false);assert.equal(note.textContent,'');
  nodes.wbQueryAuto.checked=false;change('wbQueryAuto');assert.equal(ctx.view.dirty,true);
  nodes.wbQueryAuto.checked=true;change('wbQueryAuto');assert.equal(ctx.view.dirty,false);
@@ -425,4 +425,20 @@ test('restore action appears only in confirmed or failed restoration rows, sends
  await vm.runInContext('restoreWbQueryHistory(3,button)',ctx);
  assert.deepEqual(calls,[{path:'/api/promotion/queries/WB2/88/restore',body:{nmId:'13',query:'фраза 3'}}]);
  assert.equal(ctx.button.disabled,false);
+});
+
+
+test('query history hides routine dates and expands details only when collection is incomplete',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),progress={},nodes={wbQueryProgress:progress,wbQueryResults:{},wqBrief:{}};
+ const rule=queryRule(),history={syncedAt:Date.parse('2026-12-24T00:00:00Z'),savedFrom:'2026-05-18',savedTo:'2026-12-24',pending:0};
+ const ctx={document:{getElementById:id=>nodes[id]},esc:s=>String(s).replaceAll('<','&lt;'),view:{data:{rule,history,rows:[],total:0}}};
+ vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;',ctx);
+ const paint=()=>vm.runInContext('paintWbQueryResults()',ctx);
+ paint();assert.equal(progress.hidden,true);assert.equal(progress.innerHTML,'');
+ history.pending=22;paint();assert.equal(progress.hidden,false);assert.match(progress.innerHTML,/<details ><summary>История: осталось 22 периодов<\/summary>/);
+ assert.match(progress.innerHTML,/<div class="wqHistoryDetail">Обновлено[^<]+<br>Сохранено: 2026-05-18 — 2026-12-24/);
+ progress.querySelector=()=>({open:true});paint();assert.match(progress.innerHTML,/<details open>/);
+ history.error='<ошибка>';history.pending=0;paint();assert.match(progress.innerHTML,/История: ошибка загрузки/);assert.match(progress.innerHTML,/&lt;ошибка>/);
+ delete history.error;paint();assert.equal(progress.hidden,true);assert.equal(progress.innerHTML,'');
+ history.syncedAt=0;history.savedFrom='';paint();assert.equal(progress.hidden,false);assert.equal(progress.innerHTML,'История загружается');
 });

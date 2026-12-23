@@ -25,7 +25,7 @@ function updateWbQueryDirty(event){
  const v=wbQueryView;if(!v||v.saving||!WB_QUERY_FORM_FIELDS.includes(event.target?.id))return;
  v.dirty=wbQueryFormSignature()!==v.formBaseline;
  const note=document.getElementById('wqSaveStatus');
- if(note){note.textContent=v.dirty?'Настройки изменены · сохраните':v.data?.rule?.mode!=='counts'&&v.data?.tracked?'До сохранения действуют прежние пороги':'';note.style.color=v.dirty?'#895400':'';}
+ if(note){note.textContent=v.dirty?'Сохраните изменения':v.data?.rule?.mode!=='counts'&&v.data?.tracked?'Сохраните новые пороги':'';note.style.color=note.textContent?'#895400':'';}
 }
 function scheduleWbQueryPoll(request){
  clearTimeout(wbQueryPollTimer);wbQueryPollTimer=setTimeout(async()=>{if(request!==wbQueryRequest||!wbQueryView||!document.getElementById('modal')?.classList.contains('open')||!document.getElementById('wbQueryPanel'))return;
@@ -81,7 +81,13 @@ function paintWbQueryHistory(){
  #wqSettings .wqGrid span{font-size:11px;text-align:center;color:#53625d}
  #wqSettings .wqGrid input{text-align:center}
  #wqSettings .wqActions{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:6px;flex-wrap:wrap;font-size:12px}
- #wqSaveStatus:empty{display:none}
+ #wqSaveStatus:empty,#wbQueryProgress[hidden]{display:none!important}
+ #wqSaveStatus{font-size:11px}
+ #wbQueryProgress summary{cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#895400;list-style:none}
+ #wbQueryProgress summary::-webkit-details-marker{display:none}
+ #wbQueryProgress summary:after{content:'⌄'}
+ #wbQueryProgress details[open] summary:after{transform:rotate(180deg)}
+ #wbQueryProgress .wqHistoryDetail{font-size:11px;color:#616a70;margin:3px 0;overflow-wrap:anywhere}
  </style>`+
  '<div class="wqFilters">'+
  '<select aria-label="Фильтр" id="wbQueryFilter" onchange="changeWbQueryList(\'filter\',this.value)">'+options({'':'Все запросы',active:'Активные',collecting:'Копят данные',ready:'Набрали порог',poor:'Мало корзин',poorClicks:'Мало кликов',unknown:'Нет данных для оценки',excluded:'Исключённые'},view.filter||'')+'</select>'+
@@ -100,13 +106,13 @@ function paintWbQueryHistory(){
  </div><div class="wqActions"><label class="wqToggle"><input id="wbQueryAuto" type="checkbox" ${r.autoExclude?'checked':''}> Автоисключение</label>
  <button type="button" class="btn dark" onclick="saveWbQueryHistory(this)">Сохранить</button></div></details>`+
  '<div id="wqSaveStatus" role="status" aria-live="polite" style="font-weight:600;margin:5px 0"></div>'+
- '<div id="wbQueryProgress" role="status"></div>'+
+ '<div id="wbQueryProgress" aria-live="polite"></div>'+
 
 
 
  '<div id="wbQueryResults"></div>';
  view.formBaseline=wbQueryFormSignature();
- if(r.mode!=='counts'&&view.data.tracked){const msg=document.getElementById('wqSaveStatus');if(msg)msg.textContent='До сохранения действуют прежние пороги'}
+ if(r.mode!=='counts'&&view.data.tracked){const msg=document.getElementById('wqSaveStatus');if(msg){msg.textContent='Сохраните новые пороги';msg.style.color='#895400'}}
  paintWbQueryResults();
 }
 function paintWbQueryResults(){
@@ -116,8 +122,18 @@ function paintWbQueryResults(){
  const page=data.page||1,pages=data.pages||1;view.page=page;
  const brief=document.getElementById('wqBrief');
  if(brief)brief.textContent=r.mode==='counts'?'Клики '+n(r.minClicks)+' · Корзина '+n(r.minCarts):n(r.minSamples)+' '+basis+' · '+n(r.minCartPercent)+'%'+(r.clickEnabled?' · CTR':'')+(r.autoExclude?' · Авто':'');
- const savedRange=h.savedFrom?' · Сохранено с '+esc(String(h.savedFrom).slice(0,10))+(h.savedTo?' по '+esc(String(h.savedTo).slice(0,10)):''):'';
- progress.innerHTML=(h.syncedAt?'Обновлено '+esc(new Date(h.syncedAt).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'Загрузка истории')+savedRange+(h.pending?' · осталось периодов '+n(h.pending):'')+(h.error?'<br>'+esc(h.error):'');
+ // Keep the normal list uncluttered. The archive remains on the server;
+ // only show a compact, expandable warning while history is incomplete.
+ const historyPending=Number(h.pending)||0,needsHistory=Boolean(h.error||historyPending>0||!h.syncedAt);
+ progress.hidden=!needsHistory;
+ if(needsHistory){
+  const opened=progress.querySelector?.('details')?.open??false;
+  const headline=h.error?'История: ошибка загрузки':historyPending>0?'История: осталось '+n(historyPending)+' периодов':'История загружается';
+  const savedRange=h.savedFrom?'Сохранено: '+esc(String(h.savedFrom).slice(0,10))+(h.savedTo?' — '+esc(String(h.savedTo).slice(0,10)):''):'';
+  const last=h.syncedAt?'Обновлено '+esc(new Date(h.syncedAt).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'';
+  const detail=[last,savedRange,h.error?esc(h.error):''].filter(Boolean).join('<br>');
+  progress.innerHTML=detail?'<details '+(opened?'open':'')+'><summary>'+headline+'</summary><div class="wqHistoryDetail">'+detail+'</div></details>':headline;
+ }else progress.innerHTML='';
  results.innerHTML='<div class="muted">'+n(data.total)+(data.allTotal!=null&&data.allTotal!==data.total?' из '+n(data.allTotal):'')+' запросов</div>'+
  data.rows.map((row,i)=>{
   const e=row.exclusion,state=e?.state,immune=row.state==='immune'&&!['confirmed','pending','checking','error','restore_pending','restore_checking','restore_error','restored'].includes(state);
@@ -166,7 +182,7 @@ async function saveWbQueryHistory(button){
    if(!saved?.rule||Object.keys(rule).some(k=>saved.rule[k]!==rule[k]))throw Error('Сервер не подтвердил настройки');
    v.data=request===wbQueryRequest?saved:{...v.data,rule:saved.rule};
    v.dirty=false;v.formBaseline=wbQueryFormSignature();settings.open=true;
-   status('✓ Сохранено · '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Almaty'}),'#087355');
+   status('✓ Сохранено','#087355');
    paintWbQueryResults();
    if(request!==wbQueryRequest)void reloadWbQueryHistory(true);
  }catch(e){
