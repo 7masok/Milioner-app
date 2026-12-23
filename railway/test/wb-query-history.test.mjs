@@ -333,3 +333,96 @@ test('compact query cards keep all counts, spend, immune remainder and exact exc
  assert.match(html,/Исключён/);
  assert.match(src,/row\.nmId/); // preserved in the actual manual exclusion and confirmation
 });
+
+test('restore exact confirmed cluster through WB, retains other minus phrases and cannot auto-exclude again',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),minus=['оставить','вернуть'],writes=[],reads=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ // No active campaigns in collector; route still validates the stored campaign.
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async market=>market==='WB'?'restore-token':null,snapshot:async market=>({campaigns:market==='WB'?[{id:1,nmIds:[2]}]:[]}),request:async(url,token,opts)=>{
+  if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
+  if(url.endsWith('/set-minus')){writes.push({...opts.body});minus=opts.body.norm_queries;return {};}
+  if(url.endsWith('/stats'))return {stats:[{advert_id:1,nm_id:2,stats:[{norm_query:'вернуть',views:300,clicks:0,atbs:0,orders:0}]}]};
+  throw Error('Unexpected request');
+ }});
+ const ctl=make(),app=express();app.use(express.json());app.use('/q',ctl.router);app.use((e,req,res,next)=>res.status(e.status||500).json({error:e.message}));const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.on('listening',r));const url='http://127.0.0.1:'+server.address().port,headers={Origin:url,Authorization:'Bearer '+createSessionToken().token,'Content-Type':'application/json'};
+ const action=(name,query='вернуть',nmId=2)=>fetch(url+'/q/WB/1/'+name,{method:'POST',headers,body:JSON.stringify({nmId,query})});
+ const list=async filter=>(await (await fetch(url+'/q/WB/1?filter='+filter,{headers})).json()).rows;
+ const state=async()=>(await db.query("SELECT state,source FROM wb_query_exclusions WHERE market='WB' AND nm_id=2 AND query='вернуть'")).rows[0];
+ try{
+  await window(db,'WB','2026-10-25','2026-10-30',[{...row('вернуть',300,0),clicks:0}],now);
+  await db.query("INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at) VALUES('WB',1,$1::jsonb,$2)",[JSON.stringify(queryRule({autoExclude:true,mode:'counts',clickMinViews:100,minClicks:1,minSamples:200,minCarts:1})),now]);
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at) VALUES('WB',1,2,'вернуть','confirmed','auto',1),('WB2',1,2,'вернуть','confirmed','auto',1)");
+  assert.equal((await action('restore','нет такого')).status,409);
+  assert.equal((await action('restore','вернуть',3)).status,409);
+  assert.equal((await fetch(url+'/q/WB/1/restore',{method:'POST',headers:{...headers,Origin:'https://evil.invalid'},body:JSON.stringify({nmId:2,query:'вернуть'})})).status,403);
+  assert.equal((await action('restore')).status,200);assert.equal((await action('restore')).status,200);
+  assert.equal((await state()).state,'restore_pending');assert.equal((await list('excluded'))[0].exclusion.state,'restore_pending');
+  await ctl.tick();assert.deepEqual(writes,[{advert_id:1,nm_id:2,norm_queries:['оставить']}]);assert.equal((await state()).state,'restore_checking');
+  assert.equal((await list('active')).length,0);assert.equal((await list('excluded'))[0].exclusion.state,'restore_checking');
+  await make().tick();assert.equal(reads,1);
+  now+=13*60*1000;await make().tick();assert.equal(reads,2);assert.deepEqual(await state(),{state:'restored',source:'manual'});
+  assert.equal((await list('excluded')).length,0);assert.equal((await list('active'))[0].exclusion.state,'restored');
+  now+=13*60*1000;await make().tick();assert.equal(writes.length,1);assert.equal((await state()).state,'restored');
+  assert.equal((await db.query("SELECT state FROM wb_query_exclusions WHERE market='WB2'")).rows[0].state,'confirmed');
+  assert.equal((await action('exclude')).status,200);assert.equal((await state()).state,'pending');
+  await make().tick();assert.deepEqual(minus,['оставить','вернуть']);
+ }finally{await new Promise(r=>server.close(r));await db.close();}
+});
+
+test('restoring last minus phrase sends an empty list only after exact WB read and verifies absence',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),minus=['x'],writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'last-token',snapshot:async()=>({campaigns:[]}),request:async(url,_,opts)=>{
+  if(url.endsWith('/get-minus'))return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};
+  if(url.endsWith('/set-minus')){writes++;assert.deepEqual(opts.body.norm_queries,[]);minus=[];return {};}
+  throw Error('Unexpected request');
+ }});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB',1,2,'x','restore_pending',1)");
+  await make().tick();assert.equal(writes,1);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'restore_checking');
+  now+=13*60*1000;await make().tick();assert.equal(writes,1);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'restored');
+ }finally{await db.close();}
+});
+
+test('query settings changed banner reflects actual edited numbers and checkbox, not change events alone',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),note={style:{}},nodes={wqSaveStatus:note};
+ const values={Immunity:1000,Minimum:200,Carts:1,ClickViews:100,MinClicks:1,Auto:true};
+ for(const [k,value] of Object.entries(values))nodes['wbQuery'+k]={value,checked:value};
+ const ctx={document:{getElementById:id=>nodes[id]},view:{data:{rule:{mode:'counts'},tracked:true}}};
+ vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;view.formBaseline=wbQueryFormSignature();',ctx);
+ const change=id=>vm.runInContext('updateWbQueryDirty({target:{id:'+JSON.stringify(id)+'}})',ctx);
+ change('wbQueryMinClicks');assert.equal(note.textContent,'');assert.equal(ctx.view.dirty,false);
+ nodes.wbQueryMinClicks.value='01';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,false);
+ nodes.wbQueryMinClicks.value='2';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,true);assert.match(note.textContent,/Настройки изменены/);
+ nodes.wbQueryMinClicks.value='1';change('wbQueryMinClicks');assert.equal(ctx.view.dirty,false);assert.equal(note.textContent,'');
+ nodes.wbQueryAuto.checked=false;change('wbQueryAuto');assert.equal(ctx.view.dirty,true);
+ nodes.wbQueryAuto.checked=true;change('wbQueryAuto');assert.equal(ctx.view.dirty,false);
+});
+
+test('restore refuses an unknown WB minus list and keeps the exclusion visibly unconfirmed',async()=>{
+ const db=await fixture();let writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const c=createWbQueryHistory({db:pg,clock:()=>1000000,tokenFor:async()=> 'bad-list-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{
+  if(url.endsWith('/get-minus'))return {items:[{advert_id:1,nm_id:3,norm_queries:[]}]};
+  if(url.endsWith('/set-minus'))writes++;
+  throw Error('Unexpected request');
+ }});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB',1,2,'x','restore_pending',1)");
+  await c.tick();assert.equal(writes,0);const r=(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];assert.equal(r.state,'restore_error');assert.match(r.last_error,/не подтвердил текущий список/);
+ }finally{await db.close();}
+});
+
+test('restore action appears only in confirmed or failed restoration rows, sends exact article and query',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),nodes={wbQueryPanel:{},wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const rows=['confirmed','restore_pending','restore_checking','restore_error','restored'].map((state,i)=>({nmId:String(i+10),query:'фраза '+i,views:300,clicks:1,cartAdds:1,orders:0,state:'good',exclusion:{state}}));
+ const calls=[],ctx={document:{getElementById:id=>nodes[id]},esc:String,view:{market:'WB2',id:88,data:{rule:queryRule(),total:rows.length,rows}},confirm:()=>true,adsApi:async(path,opts)=>calls.push({path,body:JSON.parse(opts.body)}),button:{},alert:()=>assert.fail('unexpected error')};
+ vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;paintWbQueryHistory();reloadWbQueryHistory=()=>{};',ctx);
+ const html=nodes.wbQueryResults.innerHTML;
+ assert.deepEqual([...html.matchAll(/restoreWbQueryHistory\((\d+),this\)/g)].map(x=>Number(x[1])),[0,3]);
+ assert.match(html,/Возврат в очереди WB/);assert.match(html,/Проверяем возврат в WB/);assert.match(html,/Возвращён вручную · без авто/);
+ assert.match(html,/excludeWbQueryHistory\(4,this\)/);
+ await vm.runInContext('restoreWbQueryHistory(3,button)',ctx);
+ assert.deepEqual(calls,[{path:'/api/promotion/queries/WB2/88/restore',body:{nmId:'13',query:'фраза 3'}}]);
+ assert.equal(ctx.button.disabled,false);
+});

@@ -6,10 +6,26 @@ async function openWbQueryHistory(id){
  try{
   let data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id));if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;
   wbQueryView.data=data;paintWbQueryHistory();
-  const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=event=>{if(['wbQueryMinimum','wbQueryCarts','wbQueryAuto','wbQueryClickViews','wbQueryMinClicks','wbQueryImmunity'].includes(event.target?.id)&&wbQueryView){wbQueryView.dirty=true;const note=document.getElementById('wqSaveStatus');if(note){note.textContent='Не сохранено';note.style.color='#895400';}}};
+  const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=updateWbQueryDirty;
   if(!data.tracked){data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id)+'/collect',{method:'POST',body:'{}'});if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;if(!wbQueryView.dirty){wbQueryView.data=data;paintWbQueryHistory();}}
  }catch(e){if(request===wbQueryRequest&&document.getElementById('wbQueryPanel')){if(wbQueryView.data){const note=document.createElement('div');note.className='ad-warning';note.textContent='Не удалось загрузить кластеры: '+e.message;document.getElementById('wbQueryPanel').prepend(note);}else document.getElementById('wbQueryPanel').textContent='Не удалось загрузить: '+e.message;}}
  finally{if(request===wbQueryRequest)scheduleWbQueryPoll(request);}
+}
+const WB_QUERY_FORM_FIELDS=['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity','wbQueryAuto'];
+function wbQueryFormSignature(){
+ return JSON.stringify(WB_QUERY_FORM_FIELDS.map(id=>{
+  const input=document.getElementById(id);
+  if(!input)return null;
+  if(id==='wbQueryAuto')return Boolean(input.checked);
+  const raw=String(input.value??'').trim();
+  return raw&&Number.isFinite(Number(raw))?Number(raw):raw;
+ }));
+}
+function updateWbQueryDirty(event){
+ const v=wbQueryView;if(!v||v.saving||!WB_QUERY_FORM_FIELDS.includes(event.target?.id))return;
+ v.dirty=wbQueryFormSignature()!==v.formBaseline;
+ const note=document.getElementById('wqSaveStatus');
+ if(note){note.textContent=v.dirty?'Настройки изменены · сохраните':v.data?.rule?.mode!=='counts'&&v.data?.tracked?'До сохранения действуют прежние пороги':'';note.style.color=v.dirty?'#895400':'';}
 }
 function scheduleWbQueryPoll(request){
  clearTimeout(wbQueryPollTimer);wbQueryPollTimer=setTimeout(async()=>{if(request!==wbQueryRequest||!wbQueryView||!document.getElementById('modal')?.classList.contains('open')||!document.getElementById('wbQueryPanel'))return;
@@ -89,6 +105,7 @@ function paintWbQueryHistory(){
 
 
  '<div id="wbQueryResults"></div>';
+ view.formBaseline=wbQueryFormSignature();
  if(r.mode!=='counts'&&view.data.tracked){const msg=document.getElementById('wqSaveStatus');if(msg)msg.textContent='До сохранения действуют прежние пороги'}
  paintWbQueryResults();
 }
@@ -103,19 +120,19 @@ function paintWbQueryResults(){
  progress.innerHTML=(h.syncedAt?'Обновлено '+esc(new Date(h.syncedAt).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'Загрузка истории')+savedRange+(h.pending?' · осталось периодов '+n(h.pending):'')+(h.error?'<br>'+esc(h.error):'');
  results.innerHTML='<div class="muted">'+n(data.total)+(data.allTotal!=null&&data.allTotal!==data.total?' из '+n(data.allTotal):'')+' запросов</div>'+
  data.rows.map((row,i)=>{
-  const e=row.exclusion,state=e?.state,immune=row.state==='immune'&&!['confirmed','pending','checking','error'].includes(state);
-  const txt=state==='confirmed'?'Исключён':state==='pending'?'В очереди WB':state==='checking'?'Проверяем в WB':state==='error'?'Исключение не подтверждено':immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
+  const e=row.exclusion,state=e?.state,immune=row.state==='immune'&&!['confirmed','pending','checking','error','restore_pending','restore_checking','restore_error','restored'].includes(state);
+  const txt=state==='restore_pending'?'Возврат в очереди WB':state==='restore_checking'?'Проверяем возврат в WB':state==='restore_error'?'Возврат не подтверждён':state==='restored'?'Возвращён вручную · без авто':state==='confirmed'?'Исключён':state==='pending'?'В очереди WB':state==='checking'?'Проверяем в WB':state==='error'?'Исключение не подтверждено':immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
   const spend=n(row.spend)+(row.spend==null?'':row.currency==='KZT'?' ₸':row.currency?' '+esc(row.currency):'');
   const stats=[['Показы','Пок.',row.views],['Клики','Кл.',row.clicks],['Корзины','Корз.',row.cartAdds],['Заказы','Зак.',row.orders]].map(([label,short,value])=>'<span title="'+label+'" aria-label="'+label+': '+n(value)+'">'+short+'<b>'+n(value)+'</b></span>').join('');
   const metrics=[row.sinceOrder==null||immune?'':'После заказа '+n(row.sinceOrder)+' пок.',row.clickPercent==null?'':'CTR '+n(row.clickPercent)+'%',row.percent==null?'':'Корз. '+n(row.percent)+'% от '+(basis==='показов'?'пок.':'кл.')].filter(Boolean).map(t=>'<span class="muted">'+t+'</span>').join('');
   const status='<span class="'+(['poor','poorClicks'].includes(row.state)?'warn':'muted')+'">'+txt+(row.state==='collecting'?' · '+n(row.samples)+' / '+(row.nextAt??r.minSamples)+' '+basis:'')+'</span>';
-  return '<div class="item wqCard"><div class="wqHead"><b>'+esc(row.query)+'</b><span class="wqSpend" title="Расход">'+spend+'</span></div><div class="wqStats">'+stats+'</div><div class="wqFoot"><div class="wqInfo">'+status+metrics+'</div>'+(!e||['error','cancelled'].includes(e.state)?'<button type="button" class="btn wqExclude" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div>'+(e?.lastError?'<div class="wqError">'+esc(e.lastError)+'</div>':'')+'</div>';
+  return '<div class="item wqCard"><div class="wqHead"><b>'+esc(row.query)+'</b><span class="wqSpend" title="Расход">'+spend+'</span></div><div class="wqStats">'+stats+'</div><div class="wqFoot"><div class="wqInfo">'+status+metrics+'</div>'+(['confirmed','restore_error'].includes(state)?'<button type="button" class="btn wqExclude" style="color:#087355" onclick="restoreWbQueryHistory('+i+',this)">Вернуть</button>':!e||['error','cancelled','restored'].includes(state)?'<button type="button" class="btn wqExclude" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div>'+(e?.lastError?'<div class="wqError">'+esc(e.lastError)+'</div>':'')+'</div>';
  }).join('')+(data.rows.length?'':'<div class="empty">'+(data.allTotal?'По выбранным условиям запросов нет.':'Запросов пока нет. Статистика поступает в фоне.')+'</div>')+
  (pages>1?'<div class="row" style="justify-content:space-between;margin-top:10px"><button type="button" class="btn" '+(page===1?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page-1)+')">Назад</button><span class="muted">'+page+' / '+pages+'</span><button type="button" class="btn" '+(page===pages?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page+1)+')">Дальше</button></div>':'');
 }
 async function reloadWbQueryHistory(silent=false){
  const v=wbQueryView;if(!v)return;const key=++wbQueryRequest;
- try{const data=await adsApi(wbQueryHistoryUrl(v));if(key!==wbQueryRequest||wbQueryView!==v)return;v.data=data;paintWbQueryResults();}
+ try{const data=await adsApi(wbQueryHistoryUrl(v));if(key!==wbQueryRequest||wbQueryView!==v)return;const ruleChanged=JSON.stringify(v.data?.rule)!==JSON.stringify(data.rule);v.data=data;if(ruleChanged&&!v.dirty&&!v.saving)paintWbQueryHistory();else paintWbQueryResults();}
  catch(e){if(key===wbQueryRequest&&!silent)alert(e.message);}
  finally{if(key===wbQueryRequest)scheduleWbQueryPoll(key);}
 }
@@ -148,7 +165,7 @@ async function saveWbQueryHistory(button){
    if(wbQueryView!==v)return;
    if(!saved?.rule||Object.keys(rule).some(k=>saved.rule[k]!==rule[k]))throw Error('Сервер не подтвердил настройки');
    v.data=request===wbQueryRequest?saved:{...v.data,rule:saved.rule};
-   v.dirty=false;settings.open=true;
+   v.dirty=false;v.formBaseline=wbQueryFormSignature();settings.open=true;
    status('✓ Сохранено · '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Almaty'}),'#087355');
    paintWbQueryResults();
    if(request!==wbQueryRequest)void reloadWbQueryHistory(true);
@@ -161,3 +178,13 @@ async function saveWbQueryHistory(button){
  }
 }
 async function excludeWbQueryHistory(index,button){const v=wbQueryView,row=v?.data?.rows?.[index];if(!row||!confirm('Исключить поисковый кластер «'+row.query+'» для артикула '+row.nmId+'?'))return;button.disabled=true;try{await adsApi('/api/promotion/queries/'+v.market+'/'+v.id+'/exclude',{method:'POST',body:JSON.stringify({nmId:row.nmId,query:row.query})});if(wbQueryView===v)await reloadWbQueryHistory();}catch(e){alert(e.message);}finally{button.disabled=false;}}
+
+async function restoreWbQueryHistory(index,button){
+ const v=wbQueryView,row=v?.data?.rows?.[index];if(!row||!['confirmed','restore_error'].includes(row.exclusion?.state))return;
+ if(!confirm('Вернуть «'+row.query+'»? Склад больше не будет автоматически исключать этот запрос. При необходимости можно исключить вручную.'))return;
+ button.disabled=true;
+ try{
+  await adsApi('/api/promotion/queries/'+v.market+'/'+v.id+'/restore',{method:'POST',body:JSON.stringify({nmId:row.nmId,query:row.query})});
+  if(wbQueryView===v)await reloadWbQueryHistory();
+ }catch(e){alert(e.message);}finally{button.disabled=false;}
+}
