@@ -246,6 +246,7 @@ test('WB campaign rows keep aligned metrics and query access in expanded control
     ['function adsStatusLabel(', 'let adsDashboardData='],
     ['function wbAdsMoneyText(', 'function adsErrorText('],
     ['function adsCardKey(', 'function adsOpenSchedule('],
+    ['function adsStockFilterMatch(', 'function adsAdvice('],
     ['function adsPriceRangeBadge(', 'function adsAutoStartLabel('],
     ['function drawAdsDashboard(){', 'function adsAuditReasonLabel('],
     ['function wbAdGroupMetric(', 'function toggleWbAdGroup('],

@@ -95,3 +95,19 @@ test('legacy compact summary styles no longer offset WB table headings and total
  assert.doesNotMatch(legacy,/#adsSummary\b/);
  assert.match(html,/#adsTableGrid>#adsSummary\{margin:0;padding:0\}/);
 });
+
+test('stock filter includes confirmed shortage and stock pauses, not unlinked campaigns',()=>{
+ const from=html.indexOf('function adsStockFilterMatch('),to=html.indexOf('function adsAdvice(',from);
+ const ctx=vm.createContext({});
+ vm.runInContext(html.slice(from,to),ctx);
+ const risk={key:'risk'},paused={key:'paused'};
+ for(const status of ['low','empty'])assert.equal(ctx.adsMatchesFilter({inventory:{status}},risk,'risk'),true);
+ for(const status of ['unknown','no_demand','ok','inbound'])assert.equal(ctx.adsMatchesFilter({inventory:{status}},risk,'risk'),false);
+ assert.equal(ctx.adsMatchesFilter({inventory:{status:'ok'},rule:{stockPaused:true}},paused,'risk'),true);
+ assert.equal(ctx.adsMatchesFilter({inventory:{status:'low'},rule:{manualPaused:true}},paused,'risk'),false);
+ assert.equal(ctx.adsMatchesFilter({inventory:{status:'unknown'}},risk,'all'),true);
+ assert.equal(ctx.adsMatchesFilter({inventory:{status:'unknown'}},{key:'review'},'review'),true);
+ assert.match(html,/\['risk','Запас',counts\('risk'\)\]/);
+ assert.doesNotMatch(html,/Запас \/ привязка/);
+ assert.match(html,/if\(inv.status==='unknown'\)return \{key:'risk',title:'Проверьте привязку к складу'/);
+});
