@@ -1,3 +1,4 @@
+import {readonlyRehearsalGuard} from './readonly-rehearsal.js';
 import {startPreparedCalendars} from './business-dashboard-cache.js';
 import {startKaspiWeeklyLoop} from './kaspi-weekly.js';
 import {startKaspiIdentityLoop} from './kaspi-product-identities.js';
@@ -145,6 +146,11 @@ app.use(helmet({
   }
 }));
 app.use(exactCors);
+// Isolated Inferno rehearsal is explicitly read-only at the HTTP boundary.
+// No background worker or marketplace synchronization is started in this mode.
+const readonlyRehearsal=process.env.WAREHOUSE_READONLY_REHEARSAL==='true';
+if(readonlyRehearsal)app.use(readonlyRehearsalGuard);
+
 // Stream the request to the isolated service before JSON body consumption.
 if (config.infernoApiUrl && config.storeProfile !== 'WB3') {
   const proxy = createInfernoProxy(config.infernoApiUrl);
@@ -471,6 +477,7 @@ async function verifyBackupRestoreReadiness() {
 
 const server = app.listen(config.port, '::', () => {
   console.log(`millioner Railway API listening on ${config.port}`);
+  if(readonlyRehearsal)return;
   setTimeout(()=>verifyBackupRestoreReadiness(),4000).unref();
   setTimeout(()=>logWbHourlyOrders(30),7000).unref();
   startBusinessReportProcess();
