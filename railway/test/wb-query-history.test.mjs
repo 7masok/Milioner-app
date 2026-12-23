@@ -202,7 +202,7 @@ test('opening the panel starts collection automatically but does not overwrite e
  assert.match(readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),/id="wbQuerySort"/);
  for(const tracked of [false,true]){
   const calls=[],box={},saved={tracked,rule:{autoExclude:false,minSamples:100},rows:[]};let paints=0,polls=0;
-  const ctx={wbQueryPollTimer:0,wbQuerySearchTimer:0,wbQueryRequest:0,wbQueryView:null,adsMarket:'WB2',clearTimeout(){},showSheet(){},document:{getElementById:id=>id==='wbQueryPanel'?box:null},paintWbQueryHistory:()=>paints++,scheduleWbQueryPoll:()=>polls++,adsApi:async(path,options)=>{calls.push({path,options});if(options){box.oninput({target:{id:'wbQueryMinimum'}});return {...saved,tracked:true};}return saved;}};
+  const ctx={wbQueryPollTimer:0,wbQuerySearchTimer:0,wbQueryRequest:0,wbQueryView:null,wbQueryOpenPending:null,adsMarket:'WB2',AbortController,setTimeout:()=>0,clearTimeout(){},showSheet(){},document:{getElementById:id=>id==='wbQueryPanel'?box:null},paintWbQueryHistory:()=>paints++,scheduleWbQueryPoll:()=>polls++,adsApi:async(path,options)=>{calls.push({path,options});if(options?.method==='POST'){box.oninput({target:{id:'wbQueryMinimum'}});return {...saved,tracked:true};}return saved;}};
   vm.createContext(ctx);vm.runInContext(source,ctx);await ctx.openWbQueryHistory(777);
   assert.equal(calls.length,tracked?1:2);assert.equal(paints,1);assert.equal(polls,1);assert.equal(ctx.wbQueryView.data.rule.autoExclude,false);
   if(!tracked){assert.equal(calls[1].path,'/api/promotion/queries/WB2/777/collect');assert.equal(calls[1].options.method,'POST');assert.equal(ctx.wbQueryView.dirty,true);}
@@ -554,4 +554,33 @@ test('choosing a vector sort closes the menu, updates labels, and reloads only t
  assert.equal(ctx.view.page,1);assert.equal(ctx.view.sort,'clicksDesc');assert.equal(buttons[3].attrs['aria-pressed'],'true');
  assert.ok(buttons.filter((_,i)=>i!==3).every(b=>b.attrs['aria-pressed']==='false'));
  assert.deepEqual(ctx.reads,['/api/promotion/queries/WB2/7?filter=&sort=clicksDesc&page=1']);
+});
+
+
+test('query shortcut spins without opening a loading sheet, then opens the ready panel once and clears spinner',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),box={},classes=new Set(),attrs={},button={classList:{toggle:(k,v)=>v?classes.add(k):classes.delete(k)},setAttribute(k,v){attrs[k]=v;},removeAttribute(k){delete attrs[k];}},sheets=[],calls=[];
+ let resolve;
+ const ctx={document:{getElementById:id=>id==='wbQueryPanel'?box:null},button,adsMarket:'WB2',AbortController,setTimeout:()=>0,clearTimeout(){},showSheet:html=>sheets.push(html),alert:()=>assert.fail('unexpected alert'),esc:String,adsApi:(path,options)=>{calls.push({path,options});return new Promise(r=>resolve=r);}};
+ vm.createContext(ctx);const promise=vm.runInContext(src+'\npaintWbQueryHistory=()=>{};scheduleWbQueryPoll=()=>{};openWbQueryHistory(42,button)',ctx);
+ assert.equal(sheets.length,0);assert.equal(button.disabled,true);assert.ok(classes.has('query-loading'));assert.equal(attrs['aria-busy'],'true');
+ assert.equal(calls[0].path,'/api/promotion/queries/WB2/42');
+ resolve({tracked:true,rule:queryRule(),rows:[]});await promise;
+ assert.equal(sheets.length,1);assert.match(sheets[0],/Поисковые кластеры/);assert.doesNotMatch(sheets[0],/Загрузка сохранённой статистики/);
+ assert.equal(button.disabled,false);assert.ok(!classes.has('query-loading'));assert.equal(attrs['aria-busy'],undefined);
+});
+
+test('query shortcut suppresses stale responses after second tap, navigation or a different sheet, and reports genuine failures only',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),box={},calls=[],sheets=[],alerts=[];
+ const makeButton=()=>({classList:{toggle(){}},setAttribute(){},removeAttribute(){}});
+ const first=makeButton(),second=makeButton();
+ const ctx={document:{getElementById:id=>id==='wbQueryPanel'?box:null},first,second,adsMarket:'WB2',AbortController,setTimeout:()=>0,clearTimeout(){},showSheet:html=>sheets.push(html),alert:msg=>alerts.push(msg),esc:String,adsApi:(path,options)=>new Promise((resolve,reject)=>calls.push({path,options,resolve,reject}))};
+ vm.createContext(ctx);vm.runInContext(src+'\npaintWbQueryHistory=()=>{};scheduleWbQueryPoll=()=>{};',ctx);
+ const a=vm.runInContext('openWbQueryHistory(1,first)',ctx),b=vm.runInContext('openWbQueryHistory(2,second)',ctx);
+ assert.equal(calls[0].options.signal.aborted,true);assert.equal(first.disabled,false);assert.equal(second.disabled,true);
+ calls[0].resolve({tracked:true,rule:queryRule()});await a;assert.equal(sheets.length,0);assert.equal(second.disabled,true);
+ vm.runInContext('cancelWbQueryOpen()',ctx);calls[1].resolve({tracked:true,rule:queryRule()});await b;assert.equal(sheets.length,0);assert.equal(second.disabled,false);
+ const fail=vm.runInContext('openWbQueryHistory(3,first)',ctx);calls[2].reject(Error('Нет связи'));await fail;
+ assert.equal(first.disabled,false);assert.equal(sheets.length,0);assert.equal(alerts.length,1);assert.match(alerts[0],/Нет связи/);
+ const switched=vm.runInContext('openWbQueryHistory(4,second)',ctx);ctx.adsMarket='WB';calls[3].resolve({tracked:true,rule:queryRule()});await switched;
+ assert.equal(second.disabled,false);assert.equal(sheets.length,0);assert.equal(alerts.length,1);
 });
