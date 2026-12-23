@@ -35,7 +35,7 @@ export async function manualBids(call,id,nm){
 }
 const refused=note=>/creating CPM campaigns with unified bid is not available/i.test(note||'');
 const rejection='WB отклонил создание кампании с единой ставкой за показы. Автоповтор отключён.';
-export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
+export function priceAds({db,api,check,status,profile,choices=async()=>[],states=async()=>new Map()}){
  let ready;
  async function query(sql,args){
    ready??=db.query(`CREATE TABLE IF NOT EXISTS wb_price_ads(
@@ -60,17 +60,21 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
    const {items,at}=await prices(m);
    return new Map(rows.map(r=>[Number(r.cid),{
      enabled:true,reason:priceReason(r,items.get(Number(r.nm)),at),
-     running:!!r.running,note:String(r.note||'')
+     running:!!r.running,note:String(r.note||''),...(Number(r.retry)>Date.now()&&String(r.note||'').startsWith('Пауза не подтверждена')?{retryAt:Number(r.retry)}:{})
    }]));
  }
  const duplicateKey=list=>list.map(c=>c.id).sort((a,b)=>a-b).join(',');
- async function apply(r,p,at,confirmed){
+ async function apply(r,p,at,confirmed,observedStatus){
    const m=r.market,n=Number(r.nm),args=[m,n];
    const update=(sql,...values)=>query('UPDATE wb_price_ads SET '+sql+' WHERE market=$1 AND nm=$2',args.concat(values));
    const call=(path,method='GET',body)=>api(m,path,method,body);
    let id=Number(r.cid);
    const reason=priceReason(r,p,at);
-   if(Number(r.retry)>Date.now()&&!(reason&&r.running&&!r.note.startsWith('Пауза')))return;
+   // WB can be started outside Warehouse. Treat its observed active status as
+   // running even when our persisted flag is false. Never start it twice.
+   const observedActive=Number(observedStatus)===9;
+   const running=Boolean(r.running)||observedActive;
+   if(Number(r.retry)>Date.now()&&!(reason&&running&&!String(r.note||'').startsWith('Пауза')))return;
    try{
      if(!id&&r.enabled){
        if(refused(r.note)){
@@ -101,15 +105,19 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        await update('cid=$3,creating=false',id);
      }
      if(reason){
-       if(id&&r.running){
+       if(id&&running){
          await call('/adv/v0/pause?id='+id);
          await update('running=false,retry=0');
          await status(m,id,11);
+         console.info('WB price ads pause confirmed',m,id,reason);
        }
        if(reason!==r.note)await update('note=$3',reason);
        return;
      }
-     if(r.running)return;
+     if(running){
+       if(observedActive&&!r.running)await update("running=true,note='Запущена',retry=0");
+       return;
+     }
      const blocked=await check(m,id,n,p);
      if(blocked){if(blocked!==r.note)await update('note=$3',blocked);return;}
      const manual=r.manual_cpm?await manualBids(call,id,n):null;
@@ -134,7 +142,9 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
      await status(m,id,9);
    }catch(e){
      const note=e.status===429?'Лимит WB · повтор автоматически':String(e.message).slice(0,180);
-     await update('note=$3,retry=$4',reason&&r.running?'Пауза не подтверждена · '+note:note,Number(e.retryAt)||Date.now()+900000);
+     const retryAt=Number(e.retryAt)||Date.now()+900000;
+     await update('note=$3,retry=$4',reason&&running?'Пауза не подтверждена · '+note:note,retryAt);
+     if(reason&&running)console.warn('WB price ads pause pending',m,id,Number(e.status)||0,new Date(retryAt).toISOString());
    }
  }
  const jobs=new Map();
@@ -145,8 +155,9 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
  const run=m=>serial(m,async()=>{
    const rows=(await records(m)).filter(r=>r.enabled||r.running);
    if(!rows.length)return;
-   const {items,at}=await prices(m);
-   for(const row of rows.sort((a,b)=>Number(b.running)-Number(a.running)))await apply(row,items.get(Number(row.nm)),at);
+   const [{items,at},observed]=await Promise.all([prices(m),states(m)]);
+   const running=r=>Boolean(r.running)||Number(observed.get(Number(r.cid)))===9;
+   for(const row of rows.sort((a,b)=>Number(running(b))-Number(running(a))))await apply(row,items.get(Number(row.nm)),at,undefined,observed.get(Number(row.cid)));
  });
  async function handle(req,res){
    const m=req.params.market,n=Number(req.params.nm);
@@ -211,7 +222,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[]}){
        }
      }
      const row=await read(m,n);
-     if(row)await apply(row,p,at,req.body.confirmDuplicate);
+     if(row)await apply(row,p,at,req.body.confirmDuplicate,(await states(m)).get(Number(row.cid)));
    });
    const r=await read(m,n);
    const blocked=!r?.cid&&refused(r?.note);

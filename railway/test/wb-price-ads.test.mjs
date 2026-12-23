@@ -160,3 +160,43 @@ test('campaign list price indicator uses current seller price, cabinet and confi
   assert.deepEqual(await service.records('WB2'),before);
  }finally{await db.close()}
 });
+
+test('external launch in WB outside range pauses despite false running flag, respects retry and never starts active campaign twice',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  const outside={...p,finalPrice:350},inside={...p,finalPrice:290};
+  await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[outside]}),Date.now()]);
+  const actual=new Map([[8,9],[9,9]]),calls=[];let fail=true;const retryAt=Date.now()+60000;
+  const service=priceAds({db,states:async market=>market==='WB2'?actual:new Map(),check:async()=>assert.fail('must not start'),status:async(m,id,status)=>{assert.equal(m,'WB2');actual.set(id,status)},api:async(m,path)=>{
+   assert.equal(m,'WB2');calls.push(path);assert.equal(path,'/adv/v0/pause?id=8');
+   if(fail)throw Object.assign(Error('WB API cooldown'),{status:429,retryAt});
+  }});
+  await service.records('WB2');
+  await db.exec("insert into wb_price_ads(market,nm,lo,hi,enabled,cid,running,note) values ('WB2',42,25000,30000,true,8,false,'Цена вне диапазона'),('WB2',43,25000,30000,false,9,false,'Выключено')");
+  await service.run('WB2');assert.deepEqual(calls,['/adv/v0/pause?id=8']);
+  let row=(await service.records('WB2')).find(r=>Number(r.cid)===8);assert.match(row.note,/Пауза не подтверждена/);assert.equal(row.running,false);assert.equal(actual.get(8),9);assert.equal((await service.displayStatuses('WB2')).get(8).retryAt,retryAt);
+  await service.run('WB2');assert.equal(calls.length,1,'respect WB cooldown even if local flag is false');
+  await db.query('update wb_price_ads set retry=0 where market=$1 and cid=$2',['WB2',8]);fail=false;await service.run('WB2');assert.equal(calls.length,2);assert.equal(actual.get(8),11);assert.equal(actual.get(9),9,'disabled rule must not control manual WB launch');
+  await service.run('WB2');assert.equal(calls.length,2,'confirmed pause is not sent again');
+  await db.query('update wb_price_snapshots set payload=$1,fetched_at=$2 where market=$3',[JSON.stringify({rows:[inside]}),Date.now(),'WB2']);actual.set(8,9);
+  await service.run('WB2');assert.equal(calls.length,2,'already active inside range: no start, bids or funding');
+  row=(await service.records('WB2')).find(r=>Number(r.cid)===8);assert.equal(row.running,true);
+ }finally{await db.close()}
+});
+
+
+test('price returns inside range after Warehouse manual stop: no restart or bid change until explicit release',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[{...p,finalPrice:350}]}),Date.now()]);
+  let manual=true;const actual=new Map([[8,11]]),calls=[];
+  const svc=priceAds({db,states:async()=>actual,check:async()=>manual?'Ручная пауза':'',status:async(m,id,status)=>actual.set(id,status),api:async(m,path,method,body)=>{calls.push(path);if(path.endsWith('/min'))return {bids:[{nm_id:42,bids:[{type:'combined',value:12000}]}]};}});
+  await svc.records('WB2');await db.exec("insert into wb_price_ads(market,nm,lo,hi,enabled,cid,running,note) values ('WB2',42,25000,30000,true,8,false,'Пауза')");
+  await svc.run('WB2');
+  await db.query('update wb_price_snapshots set payload=$1,fetched_at=$2 where market=$3',[JSON.stringify({rows:[{...p,finalPrice:280}]}),Date.now(),'WB2']);
+  await svc.run('WB2');await svc.run('WB2');assert.deepEqual(calls,[]);assert.equal(actual.get(8),11);
+  manual=false;await svc.run('WB2');assert.equal(actual.get(8),9);assert.equal(calls.filter(v=>v.includes('/start?')).length,1);
+ }finally{await db.close()}
+});

@@ -871,7 +871,7 @@ function adsAdvice(row,metric=adsMetricsForRow(row)){
 function adsPriceRangeBadge(row){
  const price=row.priceRule,rule=row.rule||{},status=Number(row.status);
  if(!price?.enabled||price.reason!=='Цена вне диапазона')return '';
- if(status===9)return 'Вне диапазона · ждём паузу';
+ if(status===9){if(Number(price.retryAt)>Date.now())return 'Вне диапазона · повтор паузы '+new Date(Number(price.retryAt)).toLocaleTimeString('ru-RU',{timeZone:'Asia/Almaty',hour:'2-digit',minute:'2-digit'});return 'Вне диапазона · ждём паузу';}
  if((status===4||status===11)&&!price.running&&!rule.manualPaused&&!rule.stockPaused&&!rule.weekPaused&&!(rule.autoPaused&&rule.autoPausedDay===adsIsoDateOffset()))return 'Пауза по диапазону';
  return '';
 }

@@ -729,7 +729,10 @@ async function publicSnapshot(marketName) {
 }
 
 const priceControl=priceAds({
- db:pool,profile:config.storeProfile,status:async(m,id,status)=>{
+ db:pool,profile:config.storeProfile,
+ // The same cabinet snapshot the Ads tab displays; no additional WB calls.
+ states:async(m)=>new Map(((await storedSnapshot(m))?.campaigns||[]).map(row=>[Number(row.id),Number(row.status)])),
+ status:async(m,id,status)=>{
    await setStoredCampaignStatus(m,id,status);
    if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false WHERE market=$1 AND campaign_id=$2 AND week_paused AND NOT manual_paused',[m,id]);
  },
