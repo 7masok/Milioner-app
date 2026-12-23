@@ -228,7 +228,7 @@ function drawSections(panel,data,parts,tests){
  }
  nav.innerHTML='<button type="button" aria-pressed="'+!tests+'">Кампании <b>'+regular.length+'</b></button><button type="button" value="tests" aria-pressed="'+tests+'">Тесты <b>'+active.length+'</b></button>';
  panel.classList.toggle('wb-testing',tests);
- panel.querySelector('.ad-summary-details summary').textContent=tests?'Сводка тестовых кампаний':'Сводка обычных кампаний';
+
  const groups=panel.querySelector('#adsGroups'),list=panel.querySelector('#adsList');
  if(!tests){
   if(groups.children.length&&list.querySelector('.empty'))list.replaceChildren();
