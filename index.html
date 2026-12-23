@@ -223,6 +223,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 /* One exact track grid for headings, totals, groups and individual campaigns. */
 #adsTableScroll{overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;container-type:inline-size;max-width:100%;--ad-name-width:clamp(76px,24cqw,120px);--ad-shortcut-width:clamp(33px,11cqw,44px);--ad-col-width:max(54px,calc((100cqw - var(--ad-name-width) - var(--ad-shortcut-width) - 14px)/3));--ad-grid:var(--ad-name-width) repeat(11,var(--ad-col-width));--ad-gap:3px}
 #adsTableGrid{width:calc(var(--ad-name-width) + 11 * var(--ad-col-width) + var(--ad-shortcut-width) + 12 * var(--ad-gap) + 2px);min-width:100%}
+#adsTableGrid>#adsSummary{margin:0;padding:0}
 #adsTableGrid .ad-card,#adsTableGrid .wb-ad-group{overflow:visible;box-sizing:border-box}
 #adsTableGrid .ad-card{border:1px solid var(--line);border-radius:8px;background:#fff;padding:0}
 #adsTableGrid .wb-ad-group{border:0;background:none;margin:4px 0;padding:0}
@@ -913,9 +914,12 @@ function adsNumber(value,digits=0){const n=Number(value);const formats=adsNumber
 function adsErrorText(value){const text=String(value||'');if(/rate limit|too many requests|\b429\b|X-RateLimit-Retry/i.test(text))return 'Wildberries временно ограничил частоту запросов. Приложение повторит попытку автоматически.';if(/advert has no budget|no budget/i.test(text))return 'WB отклонил запуск: у кампании нет бюджета. Пополните бюджет этой кампании в кабинете WB и нажмите «Возобновить». Лимит в складе не пополняет WB. Автопроверка — раз в 30 минут.';return text.slice(0,220)}
 const adsExpandedCards=new Set((()=>{try{const saved=JSON.parse(localStorage.getItem('adsExpandedCards')||'[]');return Array.isArray(saved)?saved:[]}catch{return []}})());
 function adsCardKey(id){return adsMarket+':'+id}
-function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}}
+function adsAnyExpanded(){return Array.from(document.querySelectorAll?.('#adsTableGrid .ad-card-head[aria-expanded="true"],#adsTableGrid .wb-ad-group-toggle[aria-expanded="true"]')||[]).some(button=>!button.closest('[hidden]'))}
+function adsSyncToggleAll(){const button=document.querySelector?.('#adsToggleAllButton');if(!button)return;const open=adsAnyExpanded();button.textContent=open?'Свернуть все':'Развернуть все';button.setAttribute('aria-expanded',String(open))}
+
+function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}adsSyncToggleAll()}
 function adsOpenSchedule(id){adsToggleCard(id,true);const settings=document.querySelector('#adsCard_'+id+' .ad-settings');if(settings){settings.open=true;settings.querySelector('input[type=time]')?.focus()}}
-function adsToggleAll(open){for(const group of adsDashboardData?.groups||[]){const key=adsMarket+':'+group.id;if(open)wbAdOpenGroups.add(key);else wbAdOpenGroups.delete(key)}rememberWbAdOpenGroups();for(const row of adsDashboardData?.campaigns||[]){const key=adsCardKey(row.id);if(open)adsExpandedCards.add(key);else adsExpandedCards.delete(key)}localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));drawAdsDashboard()}
+function adsToggleAll(open=!adsAnyExpanded()){for(const group of adsDashboardData?.groups||[]){const key=adsMarket+':'+group.id;if(open)wbAdOpenGroups.add(key);else wbAdOpenGroups.delete(key)}rememberWbAdOpenGroups();for(const row of adsDashboardData?.campaigns||[]){const key=adsCardKey(row.id);if(open)adsExpandedCards.add(key);else adsExpandedCards.delete(key)}localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));drawAdsDashboard()}
 function adsAdvice(row,metric=adsMetricsForRow(row)){
  const inv=row.inventory||{},s=metric.spend,r=metric.revenue,orders=metric.orders,clicks=metric.clicks;
  if(row.rule?.manualPaused)return {key:'paused',title:Number(row.status)===9?'Пауза ожидает подтверждения WB':'Вы остановили вручную',text:'Настройки сохранены. Автозапуск заблокирован до вашего возобновления.'};
@@ -961,7 +965,7 @@ function drawAdsDashboard(){
  const counts=key=>classified.filter(x=>x.advice.key===key).length;
  document.getElementById('adsSummary').innerHTML='<div class="wb-ad-table-heading" aria-label="Наименования показателей"><span class="wb-ad-name"><b>Кампания</b></span>'+wbAdTableMetrics(total,true)+'</div><div class="wb-ad-total" aria-label="Итого по всем кампаниям выбранного раздела"><span class="wb-ad-name"><b>Итого</b><small class="wb-ad-status">'+all.length+' камп.</small></span>'+wbAdTableMetrics(total)+'</div>';
  const filterBar=document.getElementById('adsFilters'), filterScroll=filterBar.scrollLeft;
- filterBar.innerHTML=[['all','Все',all.length],['risk','Запас / привязка',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button class="btn" onclick="adsToggleAll(false)">Свернуть все</button><button class="btn" onclick="adsToggleAll(true)">Развернуть все</button>';
+ filterBar.innerHTML=[['all','Все',all.length],['risk','Запас / привязка',counts('risk')],['review','Проверить расход',counts('review')],['growth','Потенциал',counts('growth')],['paused','На ручном контроле',counts('paused')]].map(([key,title,count])=>'<button class="btn '+(adsDashboardFilter===key?'dark':'')+'" onclick="adsFilter(\''+key+'\')">'+title+' <b>'+count+'</b></button>').join('')+'<button type="button" class="btn" onclick="openWbAdGroupEditor()">＋ Группа</button><button id="adsToggleAllButton" type="button" class="btn" aria-expanded="false" aria-controls="adsGroups adsList" onclick="adsToggleAll()">Развернуть все</button>';
  filterBar.scrollLeft=filterScroll;
  const rank={risk:0,review:1,growth:2,paused:3,wait:4};
  const groupedNames=new Map((data.groups||[]).flatMap(g=>(g.campaignIds||[]).map(id=>[Number(id),g.name])));
@@ -1021,6 +1025,7 @@ function drawAdsDashboard(){
  document.getElementById('adsGroups').innerHTML=wbAdGroupedCards(rows,cards,data.groups||[],false);
  const assigned=new Set((data.groups||[]).flatMap(g=>g.campaignIds.map(Number)));const free=rows.filter(x=>!assigned.has(Number(x.row.id)));document.getElementById('adsList').innerHTML=((data.groups||[]).length&&free.length?'<h3>Без группы</h3>':'')+wbAdGroupedCards(free,cards,[]);
  if(tableScroll)tableScroll.scrollLeft=tableLeft;
+ adsSyncToggleAll();
 }
 function adsAuditReasonLabel(reason){return ({no_nm_ids:'WB не передал товары',multiple_products:'Несколько товаров, сумма общая',partial_unlinked:'Часть товаров не привязана',unlinked_nmids:'Товар не привязан'}[String(reason||'')]||'Нет точной привязки')}
 function setAdsAuditMarket(market){if(!['all','WB1','WB2'].includes(market))return;window.__adsAuditMarket=market;paintAdsLinkAudit()}
@@ -1080,6 +1085,7 @@ function toggleWbAdGroup(id,button){const key=adsMarket+':'+id;if(wbAdOpenGroups
  body.hidden=!open;
  button.setAttribute('aria-expanded',String(open));
  button.querySelector('.ad-chevron').textContent=open?'⌃':'⌄';
+ adsSyncToggleAll();
 }
 function openWbAdGroupEditor(id=''){
  const groups=adsDashboardData?.groups||[],group=groups.find(g=>g.id===id),campaigns=[...(adsDashboardData?.campaigns||[])];if(id&&!group)return;
@@ -3729,7 +3735,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./kaspi-status-compat-v1.js?v=20261129-stock-adjustments"></script>
 <script src="./kaspi-ads-v2-original.js?v=20261119-manual-ad-links"></script>
 <script src="./reservation-compat-v1.js?v=20260820-2324"></script>
-<script src="./kaspi-ads-v2.js?v=20260924-home-lazy"></script>
+<script src="./kaspi-ads-v2.js?v=20261224-summary-alignment"></script>
 <script src="./kaspi-campaign-workbench.js?v=20261221-kaspi-campaign-places"></script>
 <script src="./ai-assistant-v1.js?v=20261119-no-header-button"></script>
 <script src="./purchase-arrival-sort-v1.js?v=20261129-stock-adjustments"></script>
