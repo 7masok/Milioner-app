@@ -29,7 +29,7 @@ function updateWbQueryDirty(event){
 }
 function scheduleWbQueryPoll(request){
  clearTimeout(wbQueryPollTimer);wbQueryPollTimer=setTimeout(async()=>{if(request!==wbQueryRequest||!wbQueryView||!document.getElementById('modal')?.classList.contains('open')||!document.getElementById('wbQueryPanel'))return;
-  if(document.visibilityState!=='hidden'&&!wbQueryView.dirty&&!document.getElementById('wbQueryPanel').contains(document.activeElement)){await reloadWbQueryHistory(true);return;}
+  if(document.visibilityState!=='hidden'&&!wbQueryView.saving&&!WB_QUERY_FORM_FIELDS.includes(document.activeElement?.id)){await reloadWbQueryHistory(true);return;}
   scheduleWbQueryPoll(request);
  },15000);
 }
@@ -71,8 +71,7 @@ function paintWbQueryHistory(){
  #wbQueryResults .wqFoot .wqInfo{display:flex;align-items:center;flex-wrap:wrap;gap:2px 7px;min-width:0}
  #wbQueryResults .wqFoot .wqExclude{flex:none;min-height:32px;padding:3px 8px;font-size:11px;margin:0}
  #wbQueryResults .wqError{color:#a71919;font-size:11px;margin:3px 0 0}
- #wbQueryPanel .wqFilters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:5px}
- #wbQueryPanel .wqFilters .btn{padding:0;font-size:18px}
+ #wbQueryPanel .wqFilters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
  #wqSettings{margin:6px 0;padding:0 8px}
  #wqSettings[open]{padding-bottom:7px}
  #wqSettings[open] small{display:none}
@@ -91,7 +90,7 @@ function paintWbQueryHistory(){
  </style>`+
  '<div class="wqFilters">'+
  '<select aria-label="Фильтр" id="wbQueryFilter" onchange="changeWbQueryList(\'filter\',this.value)">'+options({'':'Все запросы',active:'Активные',collecting:'Копят данные',ready:'Набрали порог',poor:'Мало корзин',poorClicks:'Мало кликов',unknown:'Нет данных для оценки',excluded:'Исключённые'},view.filter||'')+'</select>'+
- '<select aria-label="Сортировка" id="wbQuerySort" onchange="changeWbQueryList(\'sort\',this.value)">'+options({viewsAsc:'Показы ↑',viewsDesc:'Показы ↓',clicksAsc:'Клики ↑',clicksDesc:'Клики ↓',ordersDesc:'Заказы ↓'},view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</select><button class="btn" type="button" aria-label="Обновить" onclick="reloadWbQueryHistory()">↻</button></div>'+
+ '<select aria-label="Сортировка" id="wbQuerySort" onchange="changeWbQueryList(\'sort\',this.value)">'+options({viewsAsc:'Показы ↑',viewsDesc:'Показы ↓',clicksAsc:'Клики ↑',clicksDesc:'Клики ↓',ordersDesc:'Заказы ↓'},view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</select></div>'+
  '<details id="wqSettings" '+(opened?'open':'')+'><summary>Автонастройка <small id="wqBrief"></small></summary>'+
 
  `<div class="wqGrid"><span></span><span>Показы</span><span>Минимум, шт.</span>
@@ -137,12 +136,14 @@ function paintWbQueryResults(){
  results.innerHTML='<div class="muted">'+n(data.total)+(data.allTotal!=null&&data.allTotal!==data.total?' из '+n(data.allTotal):'')+' запросов</div>'+
  data.rows.map((row,i)=>{
   const e=row.exclusion,state=e?.state,immune=row.state==='immune'&&!['confirmed','pending','checking','error','restore_pending','restore_checking','restore_error','restored'].includes(state);
-  const txt=state==='restore_pending'?'Возврат в очереди WB':state==='restore_checking'?'Проверяем возврат в WB':state==='restore_error'?'Возврат не подтверждён':state==='restored'?'Возвращён вручную · без авто':state==='confirmed'?'Исключён':state==='pending'?'В очереди WB':state==='checking'?'Проверяем в WB':state==='error'?'Исключение не подтверждено':immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
+  const unconfirmedLegacy=state==='error'&&e?.lastError==='WB не подтвердил текущий список минус-фраз';
+  const waiting=['pending','checking','restore_pending','restore_checking'].includes(state)||unconfirmedLegacy;
+  const txt=waiting?'':state==='restore_error'?(e?.lastError?'':'Ошибка возврата'):state==='restored'?'Возвращён вручную · без авто':state==='confirmed'?'Исключён':state==='error'?(e?.lastError?'':'Ошибка исключения'):immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
   const spend=n(row.spend)+(row.spend==null?'':row.currency==='KZT'?' ₸':row.currency?' '+esc(row.currency):'');
   const stats=[['Показы','Пок.',row.views],['Клики','Кл.',row.clicks],['Корзины','Корз.',row.cartAdds],['Заказы','Зак.',row.orders]].map(([label,short,value])=>'<span title="'+label+'" aria-label="'+label+': '+n(value)+'">'+short+'<b>'+n(value)+'</b></span>').join('');
   const metrics=[row.sinceOrder==null||immune?'':'После заказа '+n(row.sinceOrder)+' пок.',row.clickPercent==null?'':'CTR '+n(row.clickPercent)+'%',row.percent==null?'':'Корз. '+n(row.percent)+'% от '+(basis==='показов'?'пок.':'кл.')].filter(Boolean).map(t=>'<span class="muted">'+t+'</span>').join('');
-  const status='<span class="'+(['poor','poorClicks'].includes(row.state)?'warn':'muted')+'">'+txt+(row.state==='collecting'?' · '+n(row.samples)+' / '+(row.nextAt??r.minSamples)+' '+basis:'')+'</span>';
-  return '<div class="item wqCard"><div class="wqHead"><b>'+esc(row.query)+'</b><span class="wqSpend" title="Расход">'+spend+'</span></div><div class="wqStats">'+stats+'</div><div class="wqFoot"><div class="wqInfo">'+status+metrics+'</div>'+(['confirmed','restore_error'].includes(state)?'<button type="button" class="btn wqExclude" style="color:#087355" onclick="restoreWbQueryHistory('+i+',this)">Вернуть</button>':!e||['error','cancelled','restored'].includes(state)?'<button type="button" class="btn wqExclude" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div>'+(e?.lastError?'<div class="wqError">'+esc(e.lastError)+'</div>':'')+'</div>';
+  const status=txt?'<span class="'+(['poor','poorClicks'].includes(row.state)?'warn':'muted')+'">'+txt+(row.state==='collecting'?' · '+n(row.samples)+' / '+(row.nextAt??r.minSamples)+' '+basis:'')+'</span>':'';
+  return '<div class="item wqCard"><div class="wqHead"><b>'+esc(row.query)+'</b><span class="wqSpend" title="Расход">'+spend+'</span></div><div class="wqStats">'+stats+'</div><div class="wqFoot"><div class="wqInfo">'+status+metrics+'</div>'+(['confirmed','restore_error'].includes(state)?'<button type="button" class="btn wqExclude" style="color:#087355" onclick="restoreWbQueryHistory('+i+',this)">Вернуть</button>':!e||['error','cancelled','restored'].includes(state)?'<button type="button" class="btn wqExclude" onclick="excludeWbQueryHistory('+i+',this)">Исключить</button>':'')+'</div>'+(e?.lastError&&!waiting&&['error','restore_error'].includes(state)?'<div class="wqError">'+esc(e.lastError)+'</div>':'')+'</div>';
  }).join('')+(data.rows.length?'':'<div class="empty">'+(data.allTotal?'По выбранным условиям запросов нет.':'Запросов пока нет. Статистика поступает в фоне.')+'</div>')+
  (pages>1?'<div class="row" style="justify-content:space-between;margin-top:10px"><button type="button" class="btn" '+(page===1?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page-1)+')">Назад</button><span class="muted">'+page+' / '+pages+'</span><button type="button" class="btn" '+(page===pages?'disabled':'')+' onclick="changeWbQueryList(\'page\','+(page+1)+')">Дальше</button></div>':'');
 }

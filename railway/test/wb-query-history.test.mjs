@@ -409,7 +409,7 @@ test('restore refuses an unknown WB minus list and keeps the exclusion visibly u
  }});
  try{
   await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB',1,2,'x','restore_pending',1)");
-  await c.tick();assert.equal(writes,0);const r=(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];assert.equal(r.state,'restore_error');assert.match(r.last_error,/не подтвердил текущий список/);
+  await c.tick();assert.equal(writes,0);const r=(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];assert.equal(r.state,'restore_pending');assert.match(r.last_error,/не подтвердил текущий список/);
  }finally{await db.close();}
 });
 
@@ -420,7 +420,7 @@ test('restore action appears only in confirmed or failed restoration rows, sends
  vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;paintWbQueryHistory();reloadWbQueryHistory=()=>{};',ctx);
  const html=nodes.wbQueryResults.innerHTML;
  assert.deepEqual([...html.matchAll(/restoreWbQueryHistory\((\d+),this\)/g)].map(x=>Number(x[1])),[0,3]);
- assert.match(html,/Возврат в очереди WB/);assert.match(html,/Проверяем возврат в WB/);assert.match(html,/Возвращён вручную · без авто/);
+ assert.doesNotMatch(html,/Возврат в очереди WB|Проверяем возврат в WB|Ждём подтверждения возврата/);assert.match(html,/Возвращён вручную · без авто/);
  assert.match(html,/excludeWbQueryHistory\(4,this\)/);
  await vm.runInContext('restoreWbQueryHistory(3,button)',ctx);
  assert.deepEqual(calls,[{path:'/api/promotion/queries/WB2/88/restore',body:{nmId:'13',query:'фраза 3'}}]);
@@ -441,4 +441,88 @@ test('query history hides routine dates and expands details only when collection
  history.error='<ошибка>';history.pending=0;paint();assert.match(progress.innerHTML,/История: ошибка загрузки/);assert.match(progress.innerHTML,/&lt;ошибка>/);
  delete history.error;paint();assert.equal(progress.hidden,true);assert.equal(progress.innerHTML,'');
  history.syncedAt=0;history.savedFrom='';paint();assert.equal(progress.hidden,false);assert.equal(progress.innerHTML,'История загружается');
+});
+
+test('query panel refreshes server snapshots automatically without duplicate refresh button, even after filter focus',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),frames=[],panel={},doc={visibilityState:'visible',activeElement:{id:'wbQueryFilter'},getElementById:id=>id==='modal'?{classList:{contains:()=>true}}:id==='wbQueryPanel'?panel:null};
+ const view={dirty:true,saving:false},ctx={document:doc,view,frames,clearTimeout(){},setTimeout:fn=>frames.push(fn)};
+ vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;wbQueryRequest=1;reloadWbQueryHistory=async()=>{view.reads=(view.reads||0)+1};scheduleWbQueryPoll(1)',ctx);
+ await frames.shift()();assert.equal(view.reads,1);
+ vm.runInContext('scheduleWbQueryPoll(1)',ctx);doc.activeElement={id:'wbQueryMinClicks'};await frames.shift()();assert.equal(view.reads,1);
+ doc.activeElement={id:'wbQuerySort'};view.saving=true;await frames.shift()();assert.equal(view.reads,1);
+ doc.visibilityState='hidden';view.saving=false;await frames.shift()();assert.equal(view.reads,1);
+ doc.visibilityState='visible';await frames.shift()();assert.equal(view.reads,2);
+ assert.doesNotMatch(src,/onclick="reloadWbQueryHistory\(\)"/);
+ assert.match(src,/\.wqFilters\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});
+
+test('WB 429 keeps minus-phrase work in the existing queue without declaring an exclusion failure',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),calls=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'cooldown-token',snapshot:async()=>({campaigns:[]}),request:async()=>{calls++;throw Object.assign(Error('Rate limit'),{status:429,retryAt:now+3600000});}});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,updated_at) VALUES('WB',1,2,'x',1)");
+  await make().tick();assert.equal(calls,1);const row=(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];assert.deepEqual(row,{state:'pending',last_error:''});
+  await make().tick();assert.equal(calls,1);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'pending');
+ }finally{await db.close();}
+});
+
+test('minus-list failures report exact structural reason without sending any destructive write',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),response={},writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'diagnostic-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/get-minus'))return response;writes++;throw Error('unexpected write');}});
+ try{
+  const cases=[[{},'нет массива items'],[{items:[]},'нет списка для кампании и артикула'],[{items:[{advert_id:1,nm_id:2,norm_queries:null}]},'norm_queries = null']];
+  for(const [res,reason] of cases){
+   response=res;await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB',1,2,'x','pending',1) ON CONFLICT(market,campaign_id,nm_id,query) DO UPDATE SET state='pending'");
+   await make().tick();const row=(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];assert.equal(row.state,'pending');assert.ok(row.last_error.includes(reason));assert.equal(writes,0);now+=13*60*1000;
+  }
+ }finally{await db.close();}
+});
+
+
+test('unconfirmed WB responses wait and recheck only; old false errors return to queue, no duplicate write',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),minus=null,writes=0,reads=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'waiting-token',snapshot:async()=>({campaigns:[]}),request:async(url,_,opts)=>{
+  if(url.endsWith('/get-minus')){reads++;return minus===null?{items:[]}:{items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
+  if(url.endsWith('/set-minus')){writes++;assert.deepEqual(opts.body.norm_queries,['other','x']);return {};}
+  throw Error('Unexpected request');
+ }});
+ const state=async()=>(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at,last_error) VALUES('WB',1,2,'x','error',1,'WB не подтвердил текущий список минус-фраз')");
+  await make().tick();assert.equal((await state()).state,'pending');assert.equal(writes,0);assert.equal(reads,1);
+  await make().tick();assert.equal(reads,1);
+  now+=13*60*1000;minus=['other'];await make().tick();assert.equal((await state()).state,'checking');assert.equal(writes,1);
+  now+=13*60*1000;await make().tick();assert.equal((await state()).state,'checking');assert.equal(writes,1);
+  now+=13*60*1000;minus=null;await make().tick();assert.equal((await state()).state,'checking');assert.equal(writes,1);
+  now+=13*60*1000;minus=['other','x'];await make().tick();assert.deepEqual(await state(),{state:'confirmed',last_error:''});assert.equal(writes,1);
+ }finally{await db.close();}
+});
+
+test('pending exclusion and read-back render no warning, confirmed and actual error still visible',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),nodes={wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const error='WB HTTP 403',waiting='WB не подтвердил текущий список минус-фраз';
+ const rows=[['pending',waiting],['checking',waiting],['restore_pending',waiting],['restore_checking',waiting],['confirmed',''],['error',error]].map(([state,lastError],i)=>({query:'фраза '+i,nmId:2,state:'poor',views:200,clicks:1,cartAdds:0,orders:0,exclusion:{state,lastError}}));
+ vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryResults()', {document:{getElementById:id=>nodes[id]},esc:String,view:{data:{rule:queryRule(),rows,total:rows.length}}});
+ const html=nodes.wbQueryResults.innerHTML;
+ assert.doesNotMatch(html,/Ждём|В очереди WB|WB не подтвердил текущий список|Проверяем в WB/);
+ assert.match(html,/Исключён/);assert.match(html,/class="wqError">WB HTTP 403/);
+ assert.equal([...html.matchAll(/class="wqError"/g)].length,1);
+});
+
+test('old auto non-confirmations are retried only after fresh qualifying stats and never as an unverified write',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),reads=0,writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'old-auto-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['x']}]};}writes++;throw Error('unexpected write');}});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES('WB',1,2,'x','error','auto',1,'WB не подтвердил текущий список минус-фраз')");
+  const rule=queryRule({mode:'counts',autoExclude:true,clickMinViews:100,minClicks:1,minSamples:200,minCarts:1});
+  await db.query("INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at) VALUES('WB',1,$1::jsonb,$2)",[JSON.stringify(rule),now]);
+  await window(db,'WB','2026-10-25','2026-10-30',[{...row('x',300,0),clicks:0}],now-48*60*60*1000);
+  await make().tick();assert.equal(reads,0);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'error');
+  await window(db,'WB','2026-10-25','2026-10-30',[{...row('x',300,0),clicks:0}],now);
+  await make().tick();assert.equal(reads,1);assert.equal(writes,0);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'confirmed');
+ }finally{await db.close();}
 });
