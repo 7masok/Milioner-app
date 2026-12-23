@@ -302,3 +302,13 @@ test('WB table uses a single horizontal viewport and identical weighted total co
  assert.match(html,/#adsTableGrid \.wb-ad-name\{position:sticky;left:0/);
  assert.doesNotMatch(html,/<details class="ad-summary-details">/);
 });
+
+
+test('WB search occupies full width; removed swipe hint and DRR input have no stale DOM lookups',()=>{
+ const markup=html.slice(html.indexOf('<div id="adsWbPanel">'),html.indexOf('</section>',html.indexOf('<div id="adsWbPanel">')));
+ assert.doesNotMatch(markup,/Цель ДРР|Листай влево и вправо|adsTargetInput/);
+ assert.doesNotMatch(html,/getElementById\('adsTargetInput'\)/);
+ assert.match(markup,/<div class="ad-toolbar"><label>Найти кампанию<input[^>]*type="search"[^>]*><\/label><\/div>/);
+ assert.match(html,/#adsWbPanel \.ad-toolbar label:last-child\{flex:1;max-width:none\}/);
+ assert.match(html,/ratio\('ДРР',spend,revenue\)/);
+});
