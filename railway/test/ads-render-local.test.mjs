@@ -44,5 +44,16 @@ test('campaign card shows price-range badge without changing WB status or safety
  assert.equal(context.adsAutoStartLabel(row,'2026-12-23',false),'Реклама по цене');
  assert.equal(context.adsAutoStartLabel({...row,rule:{manualPaused:true}},'2026-12-23',false),'Автозапуск выключен вручную');
  assert.match(html,/const priceBadge=adsPriceRangeBadge\(row\)/);
- assert.match(html,/wb-ad-price-status">\$\{esc\(priceBadge\)\}/);
+ assert.match(html,/\[autoLabel,currentDetails,priceBadge\]\.filter/);
+});
+
+test('campaign title colors distinguish confirmed active, inactive and manual stop',()=>{
+ const context={};
+ vm.runInNewContext(html.slice(html.indexOf('function adsCampaignNameState('),html.indexOf('function adsProductLine(')),context);
+ for(const row of [{status:9},{status:'9',rule:{manualPaused:true}},{status:9,priceRule:{reason:'Цена вне диапазона'}}])assert.equal(context.adsCampaignNameState(row),'active');
+ for(const row of [{status:4},{status:11},{status:11,rule:{stockPaused:true}},{status:11,rule:{autoPaused:true}},{status:0}])assert.equal(context.adsCampaignNameState(row),'inactive');
+ for(const row of [{status:4,rule:{manualPaused:true}},{status:11,rule:{manualPaused:true}},{status:7},{status:8}])assert.equal(context.adsCampaignNameState(row),'stopped');
+ assert.match(html,/data-campaign-state="active"\]\{color:#087443\}/);
+ assert.match(html,/data-campaign-state="inactive"\]\{color:#b42318\}/);
+ assert.match(html,/data-campaign-state="stopped"\]\{color:#111\}/);
 });

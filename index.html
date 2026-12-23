@@ -154,9 +154,9 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 .wb-ad-name>b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:11px}
 .ad-card:not(.collapsed) .wb-ad-name>b,.wb-ad-group-toggle[aria-expanded=true] .wb-ad-name>b{display:block}
 .wb-ad-name .wb-ad-status{display:block;color:var(--muted);font-size:9px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-ad-status[data-status="9"]{color:#176443}
-.wb-ad-status[data-status="11"]{color:#894500}
-.wb-ad-name .wb-ad-price-status{display:block;color:#894500;font-size:9px;line-height:1.15;margin-top:2px;white-space:normal;overflow-wrap:anywhere}
+.wb-ad-name>b[data-campaign-state="active"]{color:#087443}
+.wb-ad-name>b[data-campaign-state="inactive"]{color:#b42318}
+.wb-ad-name>b[data-campaign-state="stopped"]{color:#111}
 .wb-ad-metric{display:grid;gap:1px;min-width:0;min-height:29px;align-content:center;text-align:center;background:#f3f4f6;border-radius:4px;padding:2px;color:#27384a;font-variant-numeric:tabular-nums;line-height:1.15}
 .wb-ad-metric>small,.wb-ad-metric>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-ad-metric>small{font-size:9px}
@@ -859,6 +859,7 @@ async function updateKaspiMarketing(action,button){
  finally{button.disabled=false}
 }
 function adsStatusLabel(status){return status===9?'Активна':status===11?'На паузе':status===4?'Готова к запуску':status===7?'Завершена':status===8?'Отменена':'Статус '+(status||'—')}
+function adsCampaignNameState(row){const status=Number(row.status);return status===9?'active':row.rule?.manualPaused||[7,8].includes(status)?'stopped':'inactive'}
 function adsProductLine(row){const titles=Array.isArray(row.productTitles)?row.productTitles.filter(Boolean):[],codes=Array.isArray(row.vendorCodes)?row.vendorCodes.filter(Boolean):[];if(titles.length)return 'Товары: '+titles.slice(0,3).map(esc).join(' · ')+(titles.length>3?' · ещё '+(titles.length-3):'');if(codes.length)return 'Артикулы: '+codes.slice(0,3).map(esc).join(' · ')+(codes.length>3?' · ещё '+(codes.length-3):'');return 'Товары кампании пока загружаются'}
 const wbAdCompactNumber = new Intl.NumberFormat('ru-RU',{notation:'compact',maximumFractionDigits:1});
 function wbAdMetric(label, value, display=value) {
@@ -942,6 +943,7 @@ function drawAdsDashboard(){
   const managedByTest=(data.groups||[]).some(g=>g.test?.enabled&&g.test.plan?.campaignIds?.some(cid=>Number(cid)===id));
   const autoLabel=adsAutoStartLabel(row,day,managedByTest);
   const priceBadge=adsPriceRangeBadge(row);
+  const state=adsCampaignNameState(row),statusLabel=rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status);
   const priceDetail=row.priceRule?.enabled&&!priceBadge?row.priceRule.reason||((status!==9&&row.priceRule.note!=='Запущена'&&row.priceRule.note!=='Цена вне диапазона')?row.priceRule.note:''):'';
 
   const startControl=`<button type="button" class="btn dark" ${row.startBlocked?'disabled':''} aria-label="Возобновить и разрешить автозапуск" onclick="changeAdsCampaignState(${id},'start',this)">Возобновить</button>`;
@@ -955,14 +957,14 @@ function drawAdsDashboard(){
   const currentDetails=[budget?'Сегодня '+budget:'', inv.known&&inv.available!=null?'Запас '+adsNumber(inv.available)+' шт.':'', inv.fboAvailable>0?'FBO '+adsNumber(inv.fboAvailable)+' шт.':''].filter(Boolean).join(' · ');
   return [id, `<article id="adsCard_${id}" class="ad-card ad-${advice.key}${expanded?'':' collapsed'}">
    <div class="wb-ad-line">
-    <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc(row.name||('Кампания '+id))}"
+    <button type="button" class="ad-card-head" aria-expanded="${expanded}" aria-controls="adsDetails_${id}" title="${esc([row.name||('Кампания '+id),statusLabel,priceBadge].filter(Boolean).join(' · '))}"
       onclick="adsToggleCard(${id})">
-     <span class="wb-ad-name"><b>${esc(row.name||('Кампания '+id))}</b><small class="wb-ad-status" data-status="${status}">${rule.manualPaused&&status!==9?'Ручной стоп':adsStatusLabel(status)}</small>${priceBadge?`<small class="wb-ad-price-status">${esc(priceBadge)}</small>`:''}<span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span></span>
+     <span class="wb-ad-name"><b data-campaign-state="${state}" title="${esc(statusLabel)}">${esc(row.name||('Кампания '+id))}</b><span class="ad-chevron" aria-hidden="true">${expanded?'⌃':'⌄'}</span></span>
      ${wbAdTableMetrics(metric)}
     </button>
    </div>
    <div id="adsDetails_${id}" class="ad-card-body">
-    <div class="ad-meta">${esc([autoLabel,currentDetails].filter(Boolean).join(' · '))}</div>
+    <div class="ad-meta">${esc([autoLabel,currentDetails,priceBadge].filter(Boolean).join(' · '))}</div>
     ${priceDetail?`<div class="ad-meta">${esc(priceDetail)}</div>`:''}
     ${typeof wbAdTestCardNote==='function'?wbAdTestCardNote(id):''}
     <div class="ad-actions">${controls}<button type="button" class="btn" onclick="adsOpenSchedule(${id})">Расписание</button><button type="button" class="btn" aria-label="Запросы · корзины" onclick="openWbQueryHistory(${id})">Запросы</button></div>
