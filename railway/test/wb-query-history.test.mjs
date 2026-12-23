@@ -208,7 +208,8 @@ test('compact query sheet keeps results visible and both thresholds visible',()=
  assert.deepEqual([...html.matchAll(/<input id="(.*?)" aria-label="[^"]+" type="number"/g)].map(m=>m[1]),['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity']);
  assert.doesNotMatch(html,/type="radio"|Дополнительно/);
  assert.match(nodes.wbQueryResults.innerHTML,/котики/);
- assert.match(nodes.wbQueryResults.innerHTML,/Заказы<b>1/);
+ assert.match(nodes.wbQueryResults.innerHTML,/aria-label="Заказы: 1">Зак\.<b>1/);
+ assert.doesNotMatch(nodes.wbQueryResults.innerHTML,/WB 123/);
  assert.match(nodes.wqBrief.textContent,/100 показов/);
  }
 });
@@ -289,4 +290,30 @@ test('collector registers campaigns without opening their UI and keeps auto-excl
   await controller.tick();
   const sources=(await db.query('SELECT campaign_id,first_day::text AS first FROM wb_query_sources')).rows;assert.equal(sources.length,1);assert.equal(Number(sources[0].campaign_id),1);assert.equal(sources[0].first,'2026-09-01');assert.match(calls[0].url,/adv\/v1\/normquery\/stats/);assert.equal((await db.query('SELECT * FROM wb_query_rules')).rows.length,0);assert.equal((await db.query('SELECT * FROM wb_query_exclusions')).rows.length,0);
  }finally{await db.close();}
+});
+
+
+test('compact query cards keep all counts, spend, immune remainder and exact exclusion action without visible article',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8');
+ const nodes={wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const view={data:{rule:{mode:'counts',basis:'views',minSamples:200,minClicks:4,minCarts:2,immunityViews:1000},total:3,rows:[
+  {query:'нож брелок',nmId:'1511443423',state:'immune',views:413,clicks:18,cartAdds:3,orders:1,spend:227.64,currency:'KZT',sinceOrder:0,remaining:1000},
+  {query:'нож',nmId:'1511443423',state:'good',views:234,clicks:15,cartAdds:1,orders:0,spend:129.32,currency:'KZT',clickPercent:6.41,percent:.43},
+  {query:'брелоки',nmId:'1511443423',state:'poor',views:376,clicks:11,cartAdds:0,orders:0,exclusion:{state:'confirmed'}},
+ ]}};
+ vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryResults()', {document:{getElementById:id=>nodes[id]},esc:String,view});
+ const html=nodes.wbQueryResults.innerHTML;
+ assert.equal((html.match(/class="item wqCard"/g)||[]).length,3);
+ assert.doesNotMatch(html,/1511443423|WB 151/);
+ assert.match(html,/нож брелок<\/b><span class="wqSpend" title="Расход">227,64 ₸/);
+ for(const [label,value] of [['Показы',413],['Клики',18],['Корзины',3],['Заказы',1]])assert.ok(html.includes('aria-label="'+label+': '+value+'"'));
+ assert.match(html,/Иммунитет · 1[\s\u00a0]000 пок\. осталось/);
+ assert.match(html,/title="После заказа 0 показов"/);
+ assert.match(html,/CTR 6,41%/);
+ assert.match(html,/Корз\. 0,43% от пок\./);
+ assert.match(html,/excludeWbQueryHistory\(0,this\)/);
+ assert.match(html,/excludeWbQueryHistory\(1,this\)/);
+ assert.doesNotMatch(html,/excludeWbQueryHistory\(2,this\)/);
+ assert.match(html,/Исключён/);
+ assert.match(src,/row\.nmId/); // preserved in the actual manual exclusion and confirmation
 });
