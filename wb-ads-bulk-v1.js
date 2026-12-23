@@ -58,13 +58,14 @@ window.openWbAdsBulkSettings=function(){
   const id=Number(row.id),rule=row.rule||{};
   const limit=rule.enabled?wbAdsMoneyText(rule.dailyLimit):'без лимита';
   const time=rule.scheduleEnabled?esc(rule.startTime):'без расписания';
-  return `<label><input type="checkbox" name="campaign" value="${id}"><span><b>${esc(row.name||('Кампания '+id))}</b><br><small class="muted">${limit} · ${time} · ${rule.lowStockMode==='pause'?'пауза при малом запасе':'предупреждение о запасе'}</small></span></label>`;
+  return `<label><input type="checkbox" name="campaign" value="${id}"><span><b>${esc(row.name||('Кампания '+id))}</b><br><small class="muted">${limit} · ${time} · ${rule.lowStockMode==='pause'?'пауза при запасе < '+(rule.lowStockDays||5)+' дн.':'предупреждение при запасе < '+(rule.lowStockDays||5)+' дн.'}</small></span></label>`;
  }).join('');
  showSheet(`<h3>Массовые настройки · ${name}</h3><form data-market="${selected}" onsubmit="event.preventDefault();saveWbAdsBulkSettings(this)">
   <div class="wb-ad-bulk-options">
    <label>Лимит в день, ₸<input name="dailyLimit" type="number" min="0" step="1" placeholder="Без изменений"></label>
    <label>Ежедневный запуск<select name="scheduleEnabled"><option value="">Без изменений</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
-   <label>Запас меньше 5 дней<select name="lowStockMode"><option value="">Без изменений</option><option value="warn">Предупреждать</option><option value="pause">Ставить на паузу</option></select></label>
+   <label>Запас, дней<input name="lowStockDays" type="number" min="1" max="365" step="1" placeholder="Без изменений"></label>
+   <label>Если запаса меньше<select name="lowStockMode"><option value="">Без изменений</option><option value="warn">Предупреждать</option><option value="pause">Ставить на паузу</option></select></label>
    <label>Время запуска, Алматы<input name="startTime" type="time"></label>
   </div>
   <div class="muted">Пустое поле сохраняет текущую настройку. Лимит 0 ₸ отключает остановку по лимиту.</div>
@@ -79,8 +80,8 @@ window.saveWbAdsBulkSettings=async function(form){
  if(selected!==adsMarket||form.dataset.saving)return;
  const values=new FormData(form),campaignIds=values.getAll('campaign').map(Number);
  const limit=String(values.get('dailyLimit')||'').trim(),startTime=values.get('startTime');
- const schedule=values.get('scheduleEnabled'),stock=values.get('lowStockMode');
- if(!campaignIds.length||(!limit&&!startTime&&!schedule&&!stock)){
+ const schedule=values.get('scheduleEnabled'),stock=values.get('lowStockMode'),stockDays=String(values.get('lowStockDays')||'').trim();
+ if(!campaignIds.length||(!limit&&!startTime&&!schedule&&!stock&&!stockDays)){
   error.textContent=campaignIds.length?'Выберите настройки для изменения.':'Выберите кампании.';
   return;
  }
@@ -89,6 +90,7 @@ window.saveWbAdsBulkSettings=async function(form){
  if(startTime)body.startTime=startTime;
  if(schedule)body.scheduleEnabled=schedule==='on';
  if(stock)body.lowStockMode=stock;
+ if(stockDays){const days=Number(stockDays);if(!Number.isSafeInteger(days)||days<1||days>365){error.textContent='Запас: от 1 до 365 дней.';return;}body.lowStockDays=days;}
  form.dataset.saving='1';
  const button=form.querySelector('button[type=submit]');
  button.disabled=true;
@@ -175,7 +177,7 @@ function compactCampaign(detail){
  settings.querySelector('summary').remove();
  box.append(...settings.childNodes);
  settings.replaceWith(box);
- const [schedule,time,limit,money,stock]=grid.querySelectorAll('label');
+ const [schedule,time,limit,money,stockDays,stock]=grid.querySelectorAll('label');
  function pair(toggle,field,label,caption){
   const input=toggle.querySelector('input');
   toggle.lastChild.textContent=label;
@@ -187,7 +189,8 @@ function compactCampaign(detail){
  }
  pair(schedule,time,'Запуск · Алматы','Время запуска по Алматы');
  pair(limit,money,'Лимит в день, ₸','Дневной лимит в тенге');
- stock.firstChild.textContent='Запас < 5 дней';
+ stockDays.firstChild.textContent='Запас, дней';
+ stock.firstChild.textContent='Если запаса меньше';
  grid.prepend(limit,money);
  const save=box.querySelector('.dark');
  save.textContent='Сохранить';

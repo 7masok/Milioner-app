@@ -77,24 +77,24 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const next=new Set(seen);next.add(String(p.id));
     return Math.max(0,...parts(p).map(x=>dailyRate(byId.get(String(x.productId)),next)/Math.max(1,num(x.qty))));
   }
-  function productRisk(p, fboUnits = 0) {
+  function productRisk(p, fboUnits = 0, thresholdDays=5) {
     const ownAvailable=available(p.id),stock=(useFbs?ownAvailable:0)+fboUnits,daily=dailyRate(p);
     const days=daily>0?stock/daily:null;
     const inbound=list(state.purchases).filter(x=>String(x.productId)===String(p.id)&&num(x.qty)>0&&['to_forwarder','to_me','at_warehouse'].includes(x.status)).map(x=>({qty:num(x.qty),days:arrivalDays(x,state.settings,now)})).sort((a,b)=>(a.days??Infinity)-(b.days??Infinity));
-    // Simulate arrivals through day 5. Late or insufficient lots cannot hide a gap.
+    // Simulate arrivals through the campaign stock horizon. Late or insufficient lots cannot hide a gap.
     let balance=stock, time=0, gap=false;
     if(daily>0) {
-      for(const lot of inbound.filter(x=>x.days!==null&&x.days<=5)) {
+      for(const lot of inbound.filter(x=>x.days!==null&&x.days<=thresholdDays)) {
         balance-=daily*(lot.days-time);if(balance<0)gap=true;
         balance+=lot.qty;time=lot.days;
       }
-      balance-=daily*(5-time);
+      balance-=daily*(thresholdDays-time);
     }
     const covered=useFbs&&daily>0&&!gap&&balance>=0;
-    return {productId:String(p.id),name:String(p.name||''),available:stock,ownAvailable,fboAvailable:fboUnits,daily,days,inbound:inbound.reduce((s,x)=>s+x.qty,0),arrivalDays:inbound.find(x=>x.days!==null)?.days??null,overdue:inbound.some(x=>x.days===null),status:stock<=0?'empty':days!==null&&days<5&&!covered?'low':days!==null&&days<5&&covered?'inbound':daily>0?'ok':'no_demand'};
+    return {productId:String(p.id),name:String(p.name||''),available:stock,ownAvailable,fboAvailable:fboUnits,daily,days,inbound:inbound.reduce((s,x)=>s+x.qty,0),arrivalDays:inbound.find(x=>x.days!==null)?.days??null,overdue:inbound.some(x=>x.days===null),status:stock<=0?'empty':days!==null&&days<thresholdDays&&!covered?'low':days!==null&&days<thresholdDays&&covered?'inbound':daily>0?'ok':'no_demand'};
   }
-  const risks=new Map(products.map(p=>[String(p.id),productRisk(p)]));
   return new Map(campaigns.map(c=>{
+    const thresholdDays=Number.isSafeInteger(c.lowStockDays)&&c.lowStockDays>=1&&c.lowStockDays<=365?c.lowStockDays:5;
     const codesWanted=list(c.vendorCodes).map(String).filter(Boolean);
     const nms=[...new Set(list(c.nmIds).map(String).filter(nm=>/^[1-9]\d*$/.test(nm)))];
     const codeByArticle=c.vendorCodesByNm;
@@ -120,13 +120,13 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const items=matches.map(p=>{
       const nm=article(p)||(nms.length===1&&matches.length===1?nms[0]:'');
       const cardQty=fboByNm.get(nm)||0;
-      if(!cardQty)return risks.get(String(p.id));
+      if(!cardQty)return productRisk(p,0,thresholdDays);
       const peers=matches.filter(other=>article(other)===nm),chrt=String(identity(p).chrtId||'');
       const sizeQty=fbo.sizes?.[nm+':'+chrt]?.quantity;
       const qty=chrt
         ? peers.filter(other=>String(identity(other).chrtId||'')===chrt).length<=1&&Number.isSafeInteger(sizeQty)&&sizeQty>0?Math.min(sizeQty,cardQty):0
         : p.kind!=='variant'&&peers.length<=1?cardQty:0;
-      return qty?productRisk(p,qty):risks.get(String(p.id));
+      return productRisk(p,qty,thresholdDays);
     });
     const ownAvailable=items.reduce((sum,p)=>sum+p.ownAvailable,0);
     const unallocatedFbo=fboAvailable>items.reduce((sum,p)=>sum+p.fboAvailable,0);
@@ -137,27 +137,16 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const allEmpty=known&&available===0;
     const allRisky=confirmed&&items.length>0&&!unallocatedFbo&&items.every(p=>['empty','low'].includes(p.status));
     const status=!known?'unknown':allEmpty?'empty':!unallocatedFbo&&items.some(p=>['low','empty'].includes(p.status))?'low':items.some(p=>p.status==='inbound')?'inbound':items.every(p=>p.daily===0)?'no_demand':'ok';
-    return [Number(c.id),{known,status,allEmpty,allRisky,products:items,periodDays:25,thresholdDays:5,
+    return [Number(c.id),{known,status,allEmpty,allRisky,products:items,periodDays:25,thresholdDays,
       available:known?available:null,fboAvailable:fboKnown||fboAvailable>0?fboAvailable:null,
       fboUnconfirmed:zeroPossible,source,checkedAt:now}];
   }));
 }
 
 export function stockBlock(inventory, rule = {}) {
-  if(inventory?.weekLow)return 'Запас меньше 7 дней · недельная защита в «Ценах»';
   if(inventory?.fboUnconfirmed)return 'Нет свободного остатка на своём складе. Ждём подтверждения остатков FBO WB';
   if(!inventory?.known)return 'Не удалось проверить остаток: проверьте привязку товаров к складу';
   if(inventory.allEmpty)return 'Нет свободного остатка. Сначала оприходуйте товар';
-  if(rule.lowStockMode==='pause'&&inventory.allRisky)return 'Запас меньше 5 дней, поставка не перекрывает нехватку';
+  if(rule.lowStockMode==='pause'&&inventory.allRisky)return 'Запас меньше '+(inventory.thresholdDays||rule.lowStockDays||5)+' дн., поставка не перекрывает нехватку';
   return '';
-}
-
-export function applyWeekAdGuard(inventory,campaigns,blocked){
-  for(const campaign of campaigns){
-    const ids=campaign.nmIds;
-    if(!Array.isArray(ids)||ids.length!==1||!blocked.has(String(ids[0])))continue;
-    const id=Number(campaign.id);
-    inventory.set(id,{...inventory.get(id),weekLow:true});
-  }
-  return inventory;
 }

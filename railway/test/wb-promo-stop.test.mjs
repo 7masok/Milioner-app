@@ -237,7 +237,8 @@ test('same product in two stores, only WB2 lacks seven days',async()=>{
  }
  assert.deepEqual((await c.query("SELECT market,promo_block FROM wb_price_protection ORDER BY market")).rows,[{market:'WB',promo_block:false},{market:'WB2',promo_block:false}]);
  assert.deepEqual((await c.query('SELECT market,desired_discount FROM wb_price_update_queue')).rows,[{market:'WB2',desired_discount:0}]);
- const sql=read('../src/wb-ads.js').match(/weekly=await pool.query\("([^"]+)"/)[1];
+ const sql="SELECT nm_id FROM wb_price_protection WHERE market=$1 AND week_guard AND week_check->>'low'='true'";
+ assert.doesNotMatch(read('../src/wb-ads.js'),/weekly=await pool.query|FROM wb_price_protection WHERE market/,'discount protection does not control campaign status');
  assert.equal((await c.query(sql,['WB'])).rows.length,0);
  assert.equal((await c.query(sql,['WB2'])).rows.length,1);
  await c.query("UPDATE warehouse_products SET payload=$1",[JSON.stringify({id:'a',stock:45})]);

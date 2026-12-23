@@ -9,7 +9,7 @@ import { config } from './config.js';
 import { credentialFor } from './connections.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
 import { readWbGuardSource, wbGuardStore } from './wb-store-stock-guard.js';
-import { applyWeekAdGuard, campaignInventory, parseAdWarehouse, stockBlock } from './wb-ad-inventory.js';
+import { campaignInventory, parseAdWarehouse, stockBlock } from './wb-ad-inventory.js';
 import { hydrateWarehousePurchases } from './warehouse-purchases.js';
 import { hydrateWarehouseReservations } from './warehouse-reservations.js';
 import { hydrateWarehouseProducts } from './warehouse-products.js';
@@ -552,7 +552,9 @@ async function fetchCampaigns(marketName, previous) {
   return { campaigns, archivedCampaignMetrics, archiveDay, statsError, historyFrom, historyTo, listAt, listDelay, statsDelay, statsAt:statsCheckedAt||Number(previous?.statsAt||0) };
 }
 
-async function inventoryFor(marketName, campaigns) {
+async function inventoryFor(marketName, campaigns, configured) {
+  // Use the same campaign-specific horizon for display and enforcement.
+  configured??=await rules(marketName);
   const now=Date.now();
   const store=wbGuardStore(marketName,config.storeProfile);
   const source=await readWbGuardSource(pool,marketName,config.storeProfile) || (store==='WB1'||store==='WB2'?'fbs':'both');
@@ -565,12 +567,11 @@ async function inventoryFor(marketName, campaigns) {
   ]);
   const state = await hydrateWarehouseProducts(pool, await hydrateWarehouseReservations(pool, await hydrateWarehousePurchases(pool, parseAdWarehouse(warehouse.rows[0]?.payload))));
   const fbo=stock.rows[0];
-  const inventory=campaignInventory(state, orders.rows, marketName, campaigns, now, {
+  const inventory=campaignInventory(state, orders.rows, marketName, campaigns.map(c=>({...c,lowStockDays:Number(configured.get(Number(c.id))?.lowStockDays)||5})), now, {
     items:fbo?.last_error||fbo?.payload?.staging?null:fbo?.payload?.items, sizes:fbo?.payload?.sizes, fetchedAt:Number(fbo?.fetched_at),
     fullCatalog:config.storeProfile==='WB3'&&Boolean(fbo?.payload?.sizes),
   },source);
-  const weekly=await pool.query("SELECT nm_id FROM wb_price_protection WHERE market=$1 AND week_guard AND week_check->>'low'='true'",[marketName]);
-  return applyWeekAdGuard(inventory,campaigns,new Set(weekly.rows.map(r=>String(r.nm_id))));
+  return inventory;
 }
 
 
@@ -588,7 +589,7 @@ function actionErrorInfo(value) {
 
 async function rules(marketName) {
   const result = await pool.query(
-    'SELECT low_stock_mode AS "lowStockMode",stock_paused AS "stockPaused",week_paused AS "weekPaused",campaign_id AS "campaignId",daily_limit AS "dailyLimit",enabled,schedule_enabled AS "scheduleEnabled",start_time AS "startTime",last_scheduled_start_day AS "lastScheduledStartDay",last_checked_at AS "lastCheckedAt",last_action_at AS "lastActionAt",last_action_error AS "lastActionError",auto_paused AS "autoPaused",auto_paused_day AS "autoPausedDay",manual_paused AS "manualPaused",last_action_type AS "lastActionType" FROM wb_ad_limits WHERE market=$1',
+    'SELECT low_stock_mode AS "lowStockMode",low_stock_days AS "lowStockDays",stock_paused AS "stockPaused",week_paused AS "weekPaused",campaign_id AS "campaignId",daily_limit AS "dailyLimit",enabled,schedule_enabled AS "scheduleEnabled",start_time AS "startTime",last_scheduled_start_day AS "lastScheduledStartDay",last_checked_at AS "lastCheckedAt",last_action_at AS "lastActionAt",last_action_error AS "lastActionError",auto_paused AS "autoPaused",auto_paused_day AS "autoPausedDay",manual_paused AS "manualPaused",last_action_type AS "lastActionType" FROM wb_ad_limits WHERE market=$1',
     [marketName],
   );
   return new Map(result.rows.map(row => [Number(row.campaignId), row]));
@@ -705,7 +706,7 @@ async function publicSnapshot(marketName) {
     lastError: '',
     nextAttemptAt: 0,
   };
-  const inventory = await inventoryFor(marketName, value.campaigns);
+  const inventory = await inventoryFor(marketName, value.campaigns, configured);
   const {archivedCampaignMetrics:_archive,archiveDay:_archiveDay,...publicValue}=value;
   return {
     ...publicValue,
@@ -723,7 +724,7 @@ async function publicSnapshot(marketName) {
         inventory: inventory.get(Number(row.id)),
         priceRule: priceStatuses.get(Number(row.id)) || null,
         startBlocked: stockBlock(inventory.get(Number(row.id)), configured.get(Number(row.id))),
-        rule: configured.has(Number(row.id)) ? (()=>{const rule={...configured.get(Number(row.id))},info=actionErrorInfo(rule.lastActionError);if(info){rule.lastActionError=(info.status===429?'WB ограничил запросы':info.message)+' · '+new Date(info.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'})+(info.retryAt?' · повтор после '+new Date(info.retryAt).toLocaleTimeString('ru-RU',{timeZone:'Asia/Almaty'}):'');}return rule;})() : { dailyLimit: 0, enabled: false, scheduleEnabled: false, startTime: '09:00', manualPaused: false },
+        rule: configured.has(Number(row.id)) ? (()=>{const rule={...configured.get(Number(row.id))},info=actionErrorInfo(rule.lastActionError);if(info){rule.lastActionError=(info.status===429?'WB ограничил запросы':info.message)+' · '+new Date(info.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'})+(info.retryAt?' · повтор после '+new Date(info.retryAt).toLocaleTimeString('ru-RU',{timeZone:'Asia/Almaty'}):'');}return rule;})() : { dailyLimit: 0, enabled: false, scheduleEnabled: false, startTime: '09:00', manualPaused: false,lowStockMode:'warn',lowStockDays:5 },
       })),
   };
 }
@@ -734,7 +735,7 @@ const priceControl=priceAds({
  states:async(m)=>new Map(((await storedSnapshot(m))?.campaigns||[]).map(row=>[Number(row.id),Number(row.status)])),
  status:async(m,id,status)=>{
    await setStoredCampaignStatus(m,id,status);
-   if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false WHERE market=$1 AND campaign_id=$2 AND week_paused AND NOT manual_paused',[m,id]);
+   if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false WHERE market=$1 AND campaign_id=$2 AND stock_paused AND NOT manual_paused',[m,id]);
  },
  choices:async(m,n)=>{
    const snap=await storedSnapshot(m);
@@ -762,8 +763,6 @@ const priceControl=priceAds({
    if(!await campaignReady(pool,m,id))return 'Ожидаем настройки новой кампании';
    const snap=await storedSnapshot(m),row=snap?.campaigns?.find(c=>Number(c.id)===id);
    if(row)return experimentStartBlock(m,id,n,true,true);
-   const pending=await priceWeekBlock(m,n,false);
-   if(pending)return pending;
    const rule=(await rules(m)).get(id)||{};
    if(rule.manualPaused||rule.stockPaused||rule.enabled||rule.scheduleEnabled)return 'Проверьте защиту кампании в «Рекламе»';
    const stock=await inventoryFor(m,[{id,nmIds:[n],vendorCodes:[p.sku]}]);
@@ -826,28 +825,31 @@ wbAdsRouter.put('/promotion/limits/:market/:campaignId', asyncRoute(async (req, 
   const limit = Math.max(0, Number(req.body?.dailyLimit) || 0);
   const enabled = Boolean(req.body?.enabled);
   const lowStockMode = req.body?.lowStockMode === 'pause' ? 'pause' : 'warn';
+  const lowStockDays=req.body?.lowStockDays??null;
+  if(lowStockDays!==null&&(!Number.isSafeInteger(lowStockDays)||lowStockDays<1||lowStockDays>365))throw Object.assign(Error('Запас: целое число от 1 до 365 дней.'),{status:400});
   const scheduleEnabled = Boolean(req.body?.scheduleEnabled);
   const startTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(req.body?.startTime || '')) ? String(req.body.startTime) : '09:00';
   if (!allowed(marketName) || !id) throw new Error('Неверная кампания');
   await pool.query(
-    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode,low_stock_days)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::int,5))
      ON CONFLICT(market,campaign_id)
-     DO UPDATE SET daily_limit=excluded.daily_limit,enabled=excluded.enabled,schedule_enabled=excluded.schedule_enabled,start_time=excluded.start_time,low_stock_mode=excluded.low_stock_mode,updated_at=excluded.updated_at,
+     DO UPDATE SET daily_limit=excluded.daily_limit,enabled=excluded.enabled,schedule_enabled=excluded.schedule_enabled,start_time=excluded.start_time,low_stock_mode=excluded.low_stock_mode,low_stock_days=COALESCE($9::int,wb_ad_limits.low_stock_days),updated_at=excluded.updated_at,
        auto_paused=CASE WHEN excluded.enabled THEN wb_ad_limits.auto_paused ELSE FALSE END,
        auto_paused_day=CASE WHEN excluded.enabled THEN wb_ad_limits.auto_paused_day ELSE '' END`,
-    [marketName, id, limit, enabled, scheduleEnabled, startTime, Date.now(), lowStockMode],
+    [marketName, id, limit, enabled, scheduleEnabled, startTime, Date.now(), lowStockMode,lowStockDays],
   );
   res.json({ ok: true, market: marketName, campaignId: id, dailyLimit: limit, enabled, scheduleEnabled, startTime });
 }));
 
-async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null, scheduleEnabled = null, lowStockMode = null} = {}) {
+async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null, scheduleEnabled = null, lowStockMode = null,lowStockDays=null} = {}) {
   const reject = (message, status = 400) => Object.assign(new Error(message), {status});
   if (!allowed(marketName) || !Array.isArray(campaignIds) || !campaignIds.length
     || campaignIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw reject('Выберите кампании одного кабинета WB.');
-  if (dailyLimit === null && startTime === null && scheduleEnabled === null && lowStockMode === null) throw reject('Выберите настройки для изменения.');
+  if (dailyLimit === null && startTime === null && scheduleEnabled === null && lowStockMode === null && lowStockDays===null) throw reject('Выберите настройки для изменения.');
   if (scheduleEnabled !== null && typeof scheduleEnabled !== 'boolean') throw reject('Неверная настройка расписания.');
   if (lowStockMode !== null && !['warn', 'pause'].includes(lowStockMode)) throw reject('Неверная настройка защиты запаса.');
+  if(lowStockDays!==null&&(!Number.isSafeInteger(lowStockDays)||lowStockDays<1||lowStockDays>365))throw reject('Запас: целое число от 1 до 365 дней.');
   const schedule = scheduleEnabled ?? (startTime === null ? null : true);
   if (dailyLimit !== null && (!Number.isSafeInteger(dailyLimit) || dailyLimit < 0)) throw reject('Дневной лимит должен быть целым числом от 0 ₸.');
   if (startTime !== null && (typeof startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime))) {
@@ -861,8 +863,8 @@ async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, st
 
   // One statement keeps a bulk edit atomic, and updates only the supplied fields.
   await pool.query(
-    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode)
-     SELECT $1,id,COALESCE($3::numeric,0),COALESCE($3::numeric>0,FALSE),COALESCE($6::boolean,FALSE),COALESCE($4::text,'09:00'),$5,COALESCE($7::text,'warn')
+    `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode,low_stock_days)
+     SELECT $1,id,COALESCE($3::numeric,0),COALESCE($3::numeric>0,FALSE),COALESCE($6::boolean,FALSE),COALESCE($4::text,'09:00'),$5,COALESCE($7::text,'warn'),COALESCE($8::int,5)
      FROM unnest($2::bigint[]) AS picked(id) ORDER BY id
      ON CONFLICT(market,campaign_id) DO UPDATE SET
        daily_limit=COALESCE($3::numeric,wb_ad_limits.daily_limit),
@@ -872,8 +874,9 @@ async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, st
        auto_paused=CASE WHEN $3::numeric=0 THEN FALSE ELSE wb_ad_limits.auto_paused END,
        auto_paused_day=CASE WHEN $3::numeric=0 THEN '' ELSE wb_ad_limits.auto_paused_day END,
        low_stock_mode=COALESCE($7::text,wb_ad_limits.low_stock_mode),
+       low_stock_days=COALESCE($8::int,wb_ad_limits.low_stock_days),
        updated_at=EXCLUDED.updated_at`,
-    [marketName, ids, dailyLimit, startTime, Date.now(), schedule, lowStockMode],
+    [marketName, ids, dailyLimit, startTime, Date.now(), schedule, lowStockMode,lowStockDays],
   );
   return {ok: true, market: marketName, updated: ids.length};
 }
@@ -1003,13 +1006,13 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
     // cleared only by the explicit "Возобновить" action in the app.
     const stock = inventory.get(Number(row.id));
     const stockReason = stockBlock(stock, rule);
-    const mustPause = rule.manualPaused || stock?.weekLow || (stock?.known && (stock.allEmpty || (rule.lowStockMode === 'pause' && stock.allRisky)));
+    const mustPause = rule.manualPaused || (stock?.known && (stock.allEmpty || (rule.lowStockMode === 'pause' && stock.allRisky)));
     if (mustPause && active(row)) {
       // Save pause intent before the external request so schedules cannot undo it.
       if (!rule.manualPaused) await pool.query(
-        `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,updated_at,stock_paused,week_paused)
-         VALUES($1,$2,0,FALSE,$3,TRUE,$4) ON CONFLICT(market,campaign_id)
-         DO UPDATE SET stock_paused=TRUE,week_paused=wb_ad_limits.week_paused OR excluded.week_paused`, [marketName,row.id,Date.now(),Boolean(stock?.weekLow)]);
+        `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,updated_at,stock_paused)
+         VALUES($1,$2,0,FALSE,$3,TRUE) ON CONFLICT(market,campaign_id)
+         DO UPDATE SET stock_paused=TRUE`, [marketName,row.id,Date.now()]);
       try {
         await request(ADVERT_API + '/adv/v0/pause?id=' + encodeURIComponent(row.id), token);
         await setStoredCampaignStatus(marketName, row.id, 11);if(priceIds.has(Number(row.id)))await priceControl.paused(marketName,row.id);
@@ -1114,22 +1117,14 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
   }
 }
 
-async function priceWeekBlock(m,n,paused){
- const pref=(await pool.query('SELECT week_guard,week_check FROM wb_price_protection WHERE market=$1 AND nm_id=$2',[m,n])).rows[0];
- if(!pref?.week_guard)return paused?'Недельная защита отключена. Проверьте остаток перед возобновлением.':'';
- const check=pref.week_check,age=Date.now()-Number(check?.checkedAt);
- if(!check||!Number.isFinite(age)||age<0||age>20*60000)return 'Ждём свежей проверки недельного запаса';
- if(check.low!==false||!(check.stock>0))return 'Пауза до пополнения запаса на 7 дней';
- return '';
-}
 async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false,byPrice=false){
  const snap=await storedSnapshot(m),row=snap?.campaigns?.find(r=>Number(r.id)===id),rule=(await rules(m)).get(id)||{};
  if(expectedNmId&&(!Array.isArray(row?.nmIds)||row.nmIds.length!==1||String(row.nmIds[0])!==String(expectedNmId)))return 'Состав кампании изменился. Остановите тест и проверьте артикул.';
  if(rule.manualPaused)return 'Ручная пауза: возобновите кампанию вручную и снова поставьте на паузу в WB перед тестом.';
- if(byPrice){
-   const reason=await priceWeekBlock(m,expectedNmId,rule.weekPaused);
-   if(reason)return reason;
- }else if(rule.weekPaused)return 'Недельная защита. Автозапуск доступен только по диапазону цены.';
+ // An ordinary campaign paused for insufficient stock remains stopped until
+ // manually resumed; a price-controlled campaign may resume after a fresh
+ // successful stock check, provided the owner did not press Stop.
+ if(!byPrice&&rule.weekPaused)return 'Защита запаса: возобновите кампанию вручную.';
  if(rule.stockPaused&&!autoPrepare)return 'Автозапуск заблокирован защитой остатков.';
  const capped=rule.enabled&&Number(rule.dailyLimit)>0;
  if(autoPrepare&&!capped){if(!(snap?.listAt||snap?.updatedAt)||Date.now()-Number(snap.listAt||snap.updatedAt)>70*60*1000)return 'Ожидаем актуального состава кампании WB.';}
@@ -1144,7 +1139,7 @@ async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false,byPrice=
   if(snap?.day!==localDate()||!(fresh||fallback))return 'Для проверки лимита нужны свежие данные расхода WB за сегодня. Повтор автоматически.';
  }
  const stock=(await inventoryFor(m,row?[row]:[])).get(id),reason=stockBlock(stock,rule);if(reason)return reason;
- if(rule.stockPaused&&(!stock?.known||!(stock.available>0)||(stock.allRisky&&!(byPrice&&rule.weekPaused))))return 'Автозапуск заблокирован защитой остатков.';
+ if(rule.stockPaused&&(!stock?.known||!(stock.available>0)||(rule.lowStockMode==='pause'&&stock.allRisky)))return 'Автозапуск заблокирован защитой остатков.';
  if(!autoPrepare&&(!rule.enabled||Number(rule.dailyLimit)<=0))return 'Задайте каждой кампании дневной лимит и включите остановку по лимиту.';
  if(rule.scheduleEnabled)return 'Отключите отдельный ежедневный запуск кампании: расписанием управляет тест.';
  if(rule.autoPausedDay===localDate()&&rule.autoPaused)return 'Дневной лимит уже достигнут.';

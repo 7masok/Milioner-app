@@ -892,7 +892,7 @@ function adsAdvice(row,metric=adsMetricsForRow(row)){
  if(inv.status==='empty')return {key:'risk',title:'Нет товара — реклама на паузу',text:'Пополните свободный остаток. Запуск заблокирован.'};
  if(inv.fboUnconfirmed)return {key:'wait',title:'Ждём подтверждения остатков FBO WB',text:'На своём складе нет свободного остатка.'};
  if(inv.status==='unknown')return {key:'risk',title:'Проверьте привязку к складу',text:'Остаток не определён. Запуск заблокирован; отсутствие данных не считается нулём.'};
- if(inv.status==='low')return {key:'risk',title:'Запас заканчивается',text:inv.allRisky?'Меньше 5 дней без достаточной своевременной поставки. Снизьте расход или поставьте на паузу.':'В кампании есть дефицитные товары. Проверьте состав: вся кампания автоматически не останавливается.'};
+ if(inv.status==='low')return {key:'risk',title:'Запас заканчивается',text:inv.allRisky?'Меньше '+(inv.thresholdDays||row.rule?.lowStockDays||5)+' дн. без достаточной своевременной поставки. Снизьте расход или поставьте на паузу.':'В кампании есть дефицитные товары. Проверьте состав: вся кампания автоматически не останавливается.'};
  if(row.rule?.stockPaused)return {key:'paused',title:'Остановлена защитой склада',text:'Проверьте запас и возобновите вручную. Настройки сохранены.'};
  if(metric.applicable===false)return {key:'wait',title:Number(row.status)===4?'Кампания ещё не запускалась':'Нет статистики за выбранный период',text:'Лимиты и защита склада сохраняются.'};
  if(!metric.complete)return {key:'wait',title:'История периода ещё загружается',text:'Для выбранного периода пока нет полного набора статистики. Лимиты и защита склада продолжают работать по сегодняшним данным.'};
@@ -980,7 +980,8 @@ function drawAdsDashboard(){
       <label>Время Алматы<input id="adsStartTime_${id}" type="time" value="${esc(rule.startTime||'09:00')}"></label>
       <label><input id="adsEnabled_${id}" type="checkbox" ${rule.enabled?'checked':''}> Останавливать по лимиту</label>
       <label>Лимит в день, ₸<input id="adsLimit_${id}" type="number" min="0" step="1" value="${Math.round(limit)}"></label>
-      <label>Запас меньше 5 дней<select id="adsLowStock_${id}"><option value="warn" ${rule.lowStockMode!=='pause'?'selected':''}>Предупреждать</option><option value="pause" ${rule.lowStockMode==='pause'?'selected':''}>Ставить на паузу</option></select></label>
+      <label>Запас, дней<input id="adsLowStockDays_${id}" type="number" min="1" max="365" step="1" inputmode="numeric" value="${Number(rule.lowStockDays)||5}"></label>
+      <label>Если запаса меньше<select id="adsLowStock_${id}"><option value="warn" ${rule.lowStockMode!=='pause'?'selected':''}>Предупреждать</option><option value="pause" ${rule.lowStockMode==='pause'?'selected':''}>Ставить на паузу</option></select></label>
     </div><div class="ad-actions"><button class="btn dark" onclick="saveAdsLimit(${id})">Сохранить</button><button class="btn danger" onclick="changeAdsCampaignState(${id},'stop',this)">Завершить…</button></div></details>
    </div></article>`];
  }));
@@ -1186,9 +1187,10 @@ async function renderAds(force=false){
  catch(error){if(selected===adsMarket)document.getElementById(selected==='Kaspi'?'adsKaspiStatus':'adsSummary').textContent='Не удалось обновить: '+adsErrorText(error.message||error)}finally{adsRenderInFlight=false}
 }
 async function saveAdsLimit(id){
- const selected=adsMarket,limit=Math.max(0,Number(document.getElementById('adsLimit_'+id)?.value)||0),enabled=Boolean(document.getElementById('adsEnabled_'+id)?.checked),scheduleEnabled=Boolean(document.getElementById('adsScheduleEnabled_'+id)?.checked),startTime=document.getElementById('adsStartTime_'+id)?.value||'09:00',lowStockMode=document.getElementById('adsLowStock_'+id)?.value||'warn';
+ const selected=adsMarket,limit=Math.max(0,Number(document.getElementById('adsLimit_'+id)?.value)||0),enabled=Boolean(document.getElementById('adsEnabled_'+id)?.checked),scheduleEnabled=Boolean(document.getElementById('adsScheduleEnabled_'+id)?.checked),startTime=document.getElementById('adsStartTime_'+id)?.value||'09:00',lowStockMode=document.getElementById('adsLowStock_'+id)?.value||'warn',lowStockDays=Number(document.getElementById('adsLowStockDays_'+id)?.value);
+ if(!Number.isSafeInteger(lowStockDays)||lowStockDays<1||lowStockDays>365)return alert('Укажи запас от 1 до 365 дней.');
  if(enabled&&limit<=0)return alert('Укажите лимит больше нуля.');
- try{await adsApi('/api/promotion/limits/'+selected+'/'+id,{method:'PUT',body:JSON.stringify({dailyLimit:limit,enabled,scheduleEnabled,startTime,lowStockMode})});if(selected===adsMarket)await renderAds()}catch(error){alert('Не удалось сохранить: '+error.message)}
+ try{await adsApi('/api/promotion/limits/'+selected+'/'+id,{method:'PUT',body:JSON.stringify({dailyLimit:limit,enabled,scheduleEnabled,startTime,lowStockMode,lowStockDays})});if(selected===adsMarket)await renderAds()}catch(error){alert('Не удалось сохранить: '+error.message)}
 }
 async function changeAdsCampaignState(id,action,button){
  if(action==='stop'&&!confirm('Завершить навсегда? Возобновить эту кампанию в WB будет нельзя. Для временной остановки используйте паузу.'))return;
