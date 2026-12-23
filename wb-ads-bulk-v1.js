@@ -3,8 +3,14 @@
 const style = document.createElement('style');
 style.textContent = `
 .wb-sections{display:flex;background:#e6ebee;padding:4px;border-radius:15px;margin:12px 0;gap:4px}
-.wb-sections button{flex:1;border:none;background:transparent;color:#50606a;font-family:inherit;font-size:14px;font-weight:600;border-radius:12px;min-height:42px}
-.wb-sections button[aria-pressed=true]{color:#07664b;background:white;box-shadow:0 1px 4px #1232}
+.wb-sections button{flex:1;border:none;background:transparent;color:#50606a;font-family:inherit;font-size:14px;font-weight:600;border-radius:12px;min-height:42px;min-width:0;padding:4px}
+.wb-sections .wb-campaign-tab{flex:1;min-width:0;display:flex;align-items:center;border-radius:12px;color:#50606a}
+.wb-sections .wb-campaign-tab.selected,.wb-sections>button[aria-pressed=true]{color:#07664b;background:white;box-shadow:0 1px 4px #1232}
+.wb-sections .wb-campaign-tab button{color:inherit}
+.wb-sections .wb-campaign-tab>button:first-child{white-space:nowrap;font-size:13px;padding-inline:3px}
+.wb-sections .wb-campaign-search{flex:0 0 34px;display:grid;place-items:center;padding:0}
+.wb-sections .wb-campaign-search[aria-expanded=true]{background:#e5f3ed;color:#07664b}
+.wb-sections .wb-campaign-search svg{width:19px;height:19px;display:block}
 .wb-sections b{margin-left:4px;background:#1049380d;padding:2px 7px;border-radius:10px;font-size:12px}
 #adsWbPanel .ad-toolbar input{border:1px solid #dce3e4!important;border-radius:12px;background:white!important;color:#182521!important;box-shadow:none!important;padding:10px;min-height:44px}
 #adsWbPanel .ad-toolbar input:focus{outline:2px solid #138459}
@@ -130,7 +136,7 @@ function openCampaignName(row) {
   finally{delete form.dataset.saving;button.disabled=false;}
  };
 }
-let testMarket='';
+let testMarket='',campaignSearchOpen=false;
 function splitAds(data){
  const active=[],ordinary=[],history=[],ids=new Set();
  for(const group of data.groups||[]){
@@ -212,8 +218,8 @@ function compactCampaign(detail){
  }
  if(meta&&!meta.textContent.trim())meta.remove();
 }
-function drawSections(panel,data,parts,tests){
- const {active,regular,history}=parts;
+function drawCampaignTabs(panel,regularCount,testCount,tests){
+ const toolbar=panel.querySelector('#adsCampaignSearch'),input=toolbar.querySelector('input[type=search]');
  let nav=panel.querySelector('.wb-sections');
  if(!nav){
   nav=document.createElement('div');
@@ -222,14 +228,31 @@ function drawSections(panel,data,parts,tests){
   nav.onclick=e=>{
    const button=e.target.closest('button');
    if(!button)return;
+   if(button.value==='search'){
+    const wasTesting=testMarket===adsMarket;
+    campaignSearchOpen=wasTesting||!campaignSearchOpen;
+    if(wasTesting){testMarket='';adsDashboardFilter='all';}
+    if(!campaignSearchOpen){adsDashboardQuery='';input.value='';}
+    drawAdsDashboard();
+    if(campaignSearchOpen)input.focus();
+    else nav.querySelector('.wb-campaign-search')?.focus();
+    return;
+   }
    testMarket=button.value==='tests'?adsMarket:'';
+   campaignSearchOpen=false;
    adsDashboardFilter='all';
    adsDashboardQuery='';
-   panel.querySelector('input[type=search]').value='';
+   input.value='';
    drawAdsDashboard();
   };
  }
- nav.innerHTML='<button type="button" aria-pressed="'+!tests+'">Кампании <b>'+regular.length+'</b></button><button type="button" value="tests" aria-pressed="'+tests+'">Тесты <b>'+active.length+'</b></button>';
+ const searchVisible=!tests&&campaignSearchOpen;
+ toolbar.hidden=!searchVisible;
+ nav.innerHTML='<div class="wb-campaign-tab'+(!tests?' selected':'')+'"><button type="button" value="campaigns" aria-pressed="'+!tests+'">Кампании <b>'+regularCount+'</b></button><button type="button" value="search" class="wb-campaign-search" aria-label="'+(searchVisible?'Закрыть поиск':'Найти кампанию')+'" aria-expanded="'+searchVisible+'" aria-controls="adsCampaignSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button></div><button type="button" value="tests" aria-pressed="'+tests+'">Тесты <b>'+testCount+'</b></button>';
+}
+function drawSections(panel,data,parts,tests){
+ const {active,regular,history}=parts;
+ drawCampaignTabs(panel,regular.length,active.length,tests);
  panel.classList.toggle('wb-testing',tests);
 
  const groups=panel.querySelector('#adsGroups'),list=panel.querySelector('#adsList');
