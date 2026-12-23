@@ -526,3 +526,32 @@ test('old auto non-confirmations are retried only after fresh qualifying stats a
   await make().tick();assert.equal(reads,1);assert.equal(writes,0);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'confirmed');
  }finally{await db.close();}
 });
+
+test('sort picker uses the same vector arrows in closed and open states and preserves all choices',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),nodes={wbQueryPanel:{},wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const ctx={document:{getElementById:id=>nodes[id]},esc:String,view:{sort:'ordersDesc',data:{rule:queryRule(),rows:[],total:0}}};
+ vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryHistory()',ctx);
+ const html=nodes.wbQueryPanel.innerHTML;
+ const dropdown=html.match(/<details id="wbQuerySort"[\s\S]*?<\/details>/)[0];
+ assert.match(dropdown,/<summary aria-label="Сортировка: Заказы, по убыванию">[\s\S]*?class="wqSortDirection"/);
+ assert.deepEqual([...dropdown.matchAll(/data-sort="([^"]+)"/g)].map(m=>m[1]),['viewsAsc','viewsDesc','clicksAsc','clicksDesc','ordersDesc']);
+ assert.equal((dropdown.match(/class="wqSortDirection"/g)||[]).length,6);
+ assert.equal((dropdown.match(/aria-pressed="true"/g)||[]).length,1);
+ assert.match(dropdown,/data-sort="ordersDesc"[^>]+aria-pressed="true"/);
+ assert.doesNotMatch(dropdown,/↑|↓|<select/);
+ assert.match(dropdown,/M6 16V4/);assert.match(dropdown,/M6 4v12/);
+ assert.match(html,/<select aria-label="Фильтр" id="wbQueryFilter"/);
+});
+
+test('choosing a vector sort closes the menu, updates labels, and reloads only the existing server list',async()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),keys=['viewsAsc','viewsDesc','clicksAsc','clicksDesc','ordersDesc'];
+ const summary={attrs:{},setAttribute(k,v){this.attrs[k]=v;},focus(){this.focused=true;}},buttons=keys.map(sort=>({dataset:{sort},attrs:{},setAttribute(k,v){this.attrs[k]=v;}}));
+ const picker={open:true,querySelector:()=>summary,querySelectorAll:()=>buttons};
+ const ctx={document:{getElementById:id=>id==='wbQuerySort'?picker:null},view:{sort:'viewsAsc',page:3,market:'WB2',id:7,data:{rule:queryRule()}},clearTimeout(){},URLSearchParams,reads:[]};
+ vm.createContext(ctx);vm.runInContext(src+'\nwbQueryView=view;reloadWbQueryHistory=()=>reads.push(wbQueryHistoryUrl(wbQueryView));chooseWbQuerySort("clicksDesc")',ctx);
+ assert.equal(picker.open,false);assert.equal(summary.focused,true);assert.equal(summary.attrs['aria-label'],'Сортировка: Клики, по убыванию');
+ assert.match(summary.innerHTML,/Клики/);assert.match(summary.innerHTML,/M6 4v12/);
+ assert.equal(ctx.view.page,1);assert.equal(ctx.view.sort,'clicksDesc');assert.equal(buttons[3].attrs['aria-pressed'],'true');
+ assert.ok(buttons.filter((_,i)=>i!==3).every(b=>b.attrs['aria-pressed']==='false'));
+ assert.deepEqual(ctx.reads,['/api/promotion/queries/WB2/7?filter=&sort=clicksDesc&page=1']);
+});

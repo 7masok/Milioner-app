@@ -7,6 +7,8 @@ async function openWbQueryHistory(id){
   let data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id));if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;
   wbQueryView.data=data;paintWbQueryHistory();
   const box=document.getElementById('wbQueryPanel');box.oninput=box.onchange=updateWbQueryDirty;
+  box.onpointerdown=event=>{const sort=document.getElementById('wbQuerySort');if(sort?.open&&!sort.contains(event.target))sort.open=false;};
+  box.onkeydown=event=>{const sort=document.getElementById('wbQuerySort');if(event.key==='Escape'&&sort?.open){event.preventDefault();event.stopPropagation();sort.open=false;sort.querySelector('summary')?.focus();}};
   if(!data.tracked){data=await adsApi('/api/promotion/queries/'+market+'/'+Number(id)+'/collect',{method:'POST',body:'{}'});if(request!==wbQueryRequest||!document.getElementById('wbQueryPanel'))return;if(!wbQueryView.dirty){wbQueryView.data=data;paintWbQueryHistory();}}
  }catch(e){if(request===wbQueryRequest&&document.getElementById('wbQueryPanel')){if(wbQueryView.data){const note=document.createElement('div');note.className='ad-warning';note.textContent='Не удалось загрузить кластеры: '+e.message;document.getElementById('wbQueryPanel').prepend(note);}else document.getElementById('wbQueryPanel').textContent='Не удалось загрузить: '+e.message;}}
  finally{if(request===wbQueryRequest)scheduleWbQueryPoll(request);}
@@ -26,6 +28,26 @@ function updateWbQueryDirty(event){
  v.dirty=wbQueryFormSignature()!==v.formBaseline;
  const note=document.getElementById('wqSaveStatus');
  if(note){note.textContent=v.dirty?'Сохраните изменения':v.data?.rule?.mode!=='counts'&&v.data?.tracked?'Сохраните новые пороги':'';note.style.color=note.textContent?'#895400':'';}
+}
+const WB_QUERY_SORT_CHOICES={viewsAsc:['Показы','asc'],viewsDesc:['Показы','desc'],clicksAsc:['Клики','asc'],clicksDesc:['Клики','desc'],ordersDesc:['Заказы','desc']};
+function wbQuerySortIcon(direction){
+ const up=direction==='asc';
+ return '<span class="wqSortDirection" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+(up?'M6 16V4m-3 3 3-3 3 3':'M6 4v12m-3-3 3 3 3-3')+'"/><path d="'+(up?'M12 5h2m-2 5h4m-4 5h6':'M12 5h6m-6 5h4m-4 5h2')+'"/></svg></span>';
+}
+function wbQuerySortName(key){const [label,direction]=WB_QUERY_SORT_CHOICES[key]||WB_QUERY_SORT_CHOICES.viewsAsc;return label+', '+(direction==='asc'?'по возрастанию':'по убыванию');}
+function wbQuerySortLabel(key){const [label,direction]=WB_QUERY_SORT_CHOICES[key]||WB_QUERY_SORT_CHOICES.viewsAsc;return '<span class="wqSortLabel">'+label+'</span>'+wbQuerySortIcon(direction);}
+function wbQuerySortSummary(key){return wbQuerySortLabel(key)+'<svg class="wqSortChevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>';}
+function wbQuerySortMarkup(key){
+ if(!Object.hasOwn(WB_QUERY_SORT_CHOICES,key))key='viewsAsc';
+ return '<details id="wbQuerySort" class="wqSortPicker"><summary aria-label="Сортировка: '+wbQuerySortName(key)+'">'+wbQuerySortSummary(key)+'</summary><div class="wqSortMenu" role="group" aria-label="Сортировка">'+Object.keys(WB_QUERY_SORT_CHOICES).map(choice=>'<button type="button" data-sort="'+choice+'" aria-label="'+wbQuerySortName(choice)+'" aria-pressed="'+(choice===key)+'" onclick="chooseWbQuerySort(this.dataset.sort)">'+wbQuerySortLabel(choice)+'<svg class="wqSortCheck" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>').join('')+'</div></details>';
+}
+function chooseWbQuerySort(key){
+ if(!Object.hasOwn(WB_QUERY_SORT_CHOICES,key)||!wbQueryView)return;
+ const sort=document.getElementById('wbQuerySort'),summary=sort?.querySelector('summary');
+ if(summary){summary.innerHTML=wbQuerySortSummary(key);summary.setAttribute('aria-label','Сортировка: '+wbQuerySortName(key));}
+ sort?.querySelectorAll('button[data-sort]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.sort===key)));
+ if(sort){sort.open=false;summary?.focus();}
+ changeWbQueryList('sort',key);
 }
 function scheduleWbQueryPoll(request){
  clearTimeout(wbQueryPollTimer);wbQueryPollTimer=setTimeout(async()=>{if(request!==wbQueryRequest||!wbQueryView||!document.getElementById('modal')?.classList.contains('open')||!document.getElementById('wbQueryPanel'))return;
@@ -72,6 +94,22 @@ function paintWbQueryHistory(){
  #wbQueryResults .wqFoot .wqExclude{flex:none;min-height:32px;padding:3px 8px;font-size:11px;margin:0}
  #wbQueryResults .wqError{color:#a71919;font-size:11px;margin:3px 0 0}
  #wbQueryPanel .wqFilters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ #wbQuerySort{position:relative;min-width:0;margin:0}
+ #wbQuerySort summary{box-sizing:border-box;display:flex;align-items:center;gap:6px;height:36px;padding:0 9px;border:1px solid #d9dede;border-radius:10px;background:#fff;color:#171919;font-size:14px;cursor:pointer;list-style:none}
+ #wbQuerySort summary::-webkit-details-marker{display:none}
+ #wbQuerySort[open] summary{border-color:#7da79a}
+ #wbQuerySort .wqSortLabel{white-space:nowrap}
+ #wbQuerySort .wqSortDirection{display:grid;place-items:center;width:23px;height:23px;flex:none;border-radius:7px;background:#e8f5ef;color:#087355}
+ #wbQuerySort .wqSortDirection svg{width:17px;height:17px}
+ #wbQuerySort .wqSortChevron{width:16px;height:16px;margin-left:auto;flex:none;color:#54616a}
+ #wbQuerySort[open] .wqSortChevron{transform:rotate(180deg)}
+ #wbQuerySort .wqSortMenu{position:absolute;top:calc(100% + 5px);right:0;min-width:100%;width:max-content;max-width:min(260px,85vw);padding:4px;border:1px solid #d9dede;border-radius:12px;background:#fff;box-shadow:0 8px 24px #17252a25;z-index:9}
+ #wbQuerySort .wqSortMenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:5px 9px;border:0;border-radius:8px;background:transparent;font:inherit;font-size:13px;color:var(--text,#171919);text-align:left;white-space:nowrap}
+ #wbQuerySort .wqSortMenu button[aria-pressed="true"]{background:#e8f5ef;color:#087355;font-weight:650}
+ #wbQuerySort .wqSortCheck{width:16px;height:16px;margin-left:auto;color:#087355;visibility:hidden}
+ #wbQuerySort .wqSortMenu button[aria-pressed="true"] .wqSortCheck{visibility:visible}
+ #wbQuerySort summary:focus-visible,#wbQuerySort button:focus-visible{outline:2px solid #087355;outline-offset:1px}
+ @media(max-width:340px){#wbQuerySort summary{gap:4px;padding:0 6px;font-size:12px}#wbQuerySort .wqSortDirection{width:21px;height:21px}#wbQuerySort .wqSortChevron{width:14px;height:14px}}
  #wqSettings{margin:6px 0;padding:0 8px}
  #wqSettings[open]{padding-bottom:7px}
  #wqSettings[open] small{display:none}
@@ -90,7 +128,7 @@ function paintWbQueryHistory(){
  </style>`+
  '<div class="wqFilters">'+
  '<select aria-label="Фильтр" id="wbQueryFilter" onchange="changeWbQueryList(\'filter\',this.value)">'+options({'':'Все запросы',active:'Активные',collecting:'Копят данные',ready:'Набрали порог',poor:'Мало корзин',poorClicks:'Мало кликов',unknown:'Нет данных для оценки',excluded:'Исключённые'},view.filter||'')+'</select>'+
- '<select aria-label="Сортировка" id="wbQuerySort" onchange="changeWbQueryList(\'sort\',this.value)">'+options({viewsAsc:'Показы ↑',viewsDesc:'Показы ↓',clicksAsc:'Клики ↑',clicksDesc:'Клики ↓',ordersDesc:'Заказы ↓'},view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</select></div>'+
+ wbQuerySortMarkup(view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</div>'+
  '<details id="wqSettings" '+(opened?'open':'')+'><summary>Автонастройка <small id="wqBrief"></small></summary>'+
 
  `<div class="wqGrid"><span></span><span>Показы</span><span>Минимум, шт.</span>
