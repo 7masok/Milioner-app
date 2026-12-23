@@ -219,6 +219,7 @@ test('bulk advertising settings update selected campaigns atomically with indepe
       '013_wb_ads_start_schedule.sql','014_wb_ads_manual_pause.sql','016_wb_ads_stock_protection.sql']) {
       await db.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
     }
+    await db.exec('ALTER TABLE wb_ad_limits ADD COLUMN low_stock_days integer NOT NULL DEFAULT 5;');
     await db.query("INSERT INTO wb_ads_snapshots (market,payload) VALUES ('WB',$1),('WB2',$2)",[
       {campaigns:[campaign(1),campaign(2),campaign(3,7)]},{campaigns:[campaign(1)]},
     ]);
@@ -246,9 +247,14 @@ test('bulk advertising settings update selected campaigns atomically with indepe
     assert.equal(row.schedule_enabled,true);
     assert.equal(row.start_time,'08:30');
     assert.equal((await read('WB2',1)).daily_limit,'900');
-    await h.api.saveBulkAdsLimits('WB',{campaignIds:[2],lowStockMode:'pause',scheduleEnabled:false});
+    await h.api.saveBulkAdsLimits('WB',{campaignIds:[2],lowStockMode:'pause',lowStockDays:9,scheduleEnabled:false});
     row=await read('WB',2);
     assert.equal(row.low_stock_mode,'pause');
+    assert.equal(row.low_stock_days,9);
+    assert.equal((await read('WB',1)).low_stock_days,5);
+    assert.equal((await read('WB2',1)).low_stock_days,5);
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[2],lowStockDays:0}),{status:400});
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[2],lowStockDays:2.5}),{status:400});
     assert.equal(row.schedule_enabled,false);
     assert.equal(row.start_time,'08:30');
     assert.equal(row.daily_limit,'600');
@@ -312,9 +318,9 @@ test('bulk settings module adds a toolbar button and sends only edited fields', 
   assert.match(sheet,/Массовые настройки · WB2/);
   assert.match(sheet,/name="campaign" value="21"/);
   const status={},button={};
-  const form={dataset:{market:'WB2'},isConnected:true,fields:{campaign:['21'],dailyLimit:'',startTime:'08:30',lowStockMode:'pause'},querySelector:key=>key==='[data-bulk-error]'?status:button};
+  const form={dataset:{market:'WB2'},isConnected:true,fields:{campaign:['21'],dailyLimit:'',startTime:'08:30',lowStockMode:'pause',lowStockDays:'9'},querySelector:key=>key==='[data-bulk-error]'?status:button};
   await context.saveWbAdsBulkSettings(form);
-  assert.deepEqual(calls,[['/api/promotion/limits-bulk/WB2',{campaignIds:[21],startTime:'08:30',lowStockMode:'pause'}]]);
+  assert.deepEqual(calls,[['/api/promotion/limits-bulk/WB2',{campaignIds:[21],startTime:'08:30',lowStockMode:'pause',lowStockDays:9}]]);
   assert.equal(closed,1);
   context.adsMarket='Kaspi';
   context.drawAdsDashboard();
@@ -366,34 +372,29 @@ test('the next stats slot picks campaigns not checked in the preceding batch', a
  assert.deepEqual(ids.slice(0,10),[51,52,53,54,55,56,57,58,59,60]);
 });
 
-import {applyWeekAdGuard} from '../src/wb-ad-inventory.js';
-test('weekly price guard pauses all exact campaigns, blocks starts and leaves unrelated items alone',async()=>{
- const rows=[1,2,3,4,5].map(id=>({...campaign(id,id===5?11:9,0),nmIds:id===3?[44]:id===4?[11,44]:[11]}));
- const inv=applyWeekAdGuard(new Map(rows.map(r=>[r.id,{known:true,available:4}])),rows,new Set(['11']));
- assert.match(stockBlock(inv.get(5)),/7 дней/);
- assert.equal(stockBlock(inv.get(3)),'');
- const h=harness([limit(5,{scheduleEnabled:true,startTime:'00:00'})]);
- h.context.weekInv=inv;
- vm.runInContext('inventoryFor=async()=>weekInv',h.context);
+test('campaign-specific stock pause protects selected campaigns, not unrelated ones',async()=>{
+ const rows=[1,2,3,4,5].map(id=>({...campaign(id,id===5?11:9,0),nmIds:[11]}));
+ const inv=new Map(rows.map(r=>[r.id,{known:true,available:4,thresholdDays:r.id===3?3:7,allRisky:r.id!==3}]));
+ const h=harness([limit(1,{lowStockMode:'pause',lowStockDays:7}),limit(2,{lowStockMode:'pause',lowStockDays:7}),limit(3,{lowStockMode:'pause',lowStockDays:3}),limit(4,{lowStockMode:'warn',lowStockDays:7}),limit(5,{scheduleEnabled:true,startTime:'00:00',lowStockMode:'pause',lowStockDays:7})]);
+ h.context.campaignInv=inv;
+ vm.runInContext('inventoryFor=async()=>campaignInv',h.context);
  await h.api.enforce('WB',{day:h.api.localDate(),campaigns:rows});
  assert.equal(h.calls.length,2);
  for(const id of [1,2])assert.ok(h.calls.some(x=>x.endsWith('/pause?id='+id)));
- assert.equal(h.queries.filter(q=>q.sql.includes('week_paused=wb_ad_limits')&&q.args[3]).length,2);
+ assert.equal(h.queries.filter(q=>q.sql.includes('DO UPDATE SET stock_paused=TRUE')).length,2);
 });
 
-test('weekly pause resumes only via price controller with fresh restored stock and no manual pause',async()=>{
- const rule=limit(1,{enabled:false,weekPaused:true,stockPaused:true,week_guard:true});
+test('price controller resumes only with adequate confirmed stock and no manual pause',async()=>{
+ const rule=limit(1,{enabled:false,weekPaused:true,stockPaused:true,lowStockMode:'pause',lowStockDays:7});
  const h=harness([rule]);
- vm.runInContext("storedSnapshot=async()=>({listAt:Date.now(),campaigns:[{id:1,status:11,nmIds:[42]}]});inventoryFor=async()=>new Map([[1,{known:true,allEmpty:false,available:30,allRisky:false}]])",h.context);
+ vm.runInContext("storedSnapshot=async()=>({listAt:Date.now(),campaigns:[{id:1,status:11,nmIds:[42]}]});this.stock={known:false};inventoryFor=async()=>new Map([[1,stock]])",h.context);
  const check=(price=true)=>h.api.experimentStartBlock('WB2',1,42,true,price);
- assert.match(await check(),/свежей/);
- rule.week_check={checkedAt:Date.now(),stock:2,low:true};
- assert.match(await check(),/пополнения/);
- rule.week_check={checkedAt:Date.now(),stock:30,low:false};
- assert.equal(await check(),'');
+ assert.match(await check(),/проверить остаток/);
+ h.context.stock={known:true,allEmpty:false,available:2,allRisky:true,thresholdDays:7};assert.match(await check(),/7 дн./);
+ h.context.stock={known:true,allEmpty:false,available:30,allRisky:false,thresholdDays:7};assert.equal(await check(),'');
  assert.ok(await check(false));
  rule.manualPaused=true;assert.match(await check(),/Ручная/);
- rule.manualPaused=false;rule.week_check.checkedAt=1;assert.match(await check(),/свежей/);
+ rule.manualPaused=false;h.context.stock={known:false};assert.match(await check(),/проверить остаток/);
 });
 
 test('mandatory setup prevents scheduled starts before configuration',async()=>{

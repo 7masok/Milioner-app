@@ -107,3 +107,15 @@ test('an exact active article excludes a second warehouse row matched only by se
  assert.equal(stock.available,78);
  assert.deepEqual(stock.products.map(row=>row.productId),['black']);
 });
+
+
+test('identical product uses each campaign editable threshold including arrivals and exact boundary',()=>{
+ const state={products:[product('a',10)],purchases:[]},orders=[order('a',50)];
+ const entries=campaignInventory(state,orders,'WB',[{id:1,vendorCodes:['a'],lowStockDays:4},{id:2,vendorCodes:['a'],lowStockDays:5},{id:3,vendorCodes:['a'],lowStockDays:9}],now);
+ assert.equal(entries.get(1).status,'ok');assert.equal(entries.get(2).status,'ok');assert.equal(entries.get(3).status,'low');assert.equal(entries.get(3).thresholdDays,9);
+ assert.match(stockBlock(entries.get(3),{lowStockMode:'pause'}),/9 дн./);
+ assert.equal(stockBlock(entries.get(3),{lowStockMode:'warn'}),'');
+ state.purchases=[{productId:'a',qty:10,status:'to_me',workflowStageAt:now-18*DAY}];
+ const covered=campaignInventory(state,orders,'WB',[{id:3,vendorCodes:['a'],lowStockDays:9}],now).get(3);
+ assert.equal(covered.status,'inbound');assert.equal(stockBlock(covered,{lowStockMode:'pause'}),'');
+});

@@ -416,7 +416,7 @@ function priceInlineEditor(row,index){
       '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
         '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span>Не участвовать в акциях</span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас меньше 7 дней · скидка 0% и пауза рекламы</span></label>'+
+        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас меньше 7 дней · скидка 0%</span></label>'+
       '</div></details>'+
       pricePromoStopEditor(row,index)+
 
@@ -1085,14 +1085,14 @@ window.openPriceBulkProtection=function(){
       (activeRows().some(row=>row.manualPriceLock&&priceSelection().has(priceSelectionId(row)))?'<button type="button" class="btn" onclick="applyPriceBulkProtection(\'manualPriceLock\',false)">Снять ручной замок</button>':'')+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',true)">Блок скидок · 0%</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'promoBlock\',false)">Снять блок скидок</button>'+
-      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',true)">Скидка 0% и пауза рекламы · 7 дней</button>'+
+      '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',true)">Скидка 0% · запас меньше 7 дней</button>'+
       '<button type="button" class="btn" onclick="applyPriceBulkProtection(\'weekGuard\',false)">Недельная защита · выкл</button>'+
     '</div>');
 };
 window.applyPriceBulkProtection=async function(field,enabled){
   if(!priceIsWbMarket())return;
   const ids=[...priceSelection()].filter(Boolean);if(!ids.length)return;
-  const label=field==='weekGuard'?'обнуление скидки и паузу рекламы при запасе меньше 7 дней':field==='manualPriceLock'?'ручную защиту цены':'запрет акций';
+  const label=field==='weekGuard'?'обнуление скидки при запасе меньше 7 дней':field==='manualPriceLock'?'ручную защиту цены':'запрет акций';
   const body={market:priceUi.market,remoteIds:ids};body[field]=Boolean(enabled);
   if(!confirm((enabled?'Включить ':'Выключить ')+label+' для '+ids.length+' товаров?'))return;
   try{

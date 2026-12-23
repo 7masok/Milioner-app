@@ -103,7 +103,8 @@ test('Prices UI isolates WB shops and exposes group and protection controls',()=
   assert.match(ui,/manualPriceLock/);
   assert.match(ui,/promoBlock/);
   assert.doesNotMatch(ui,/autoZeroEnabled|Зафиксировать цену|при нуле/);
-  assert.match(ui,/Запас меньше 7 дней · скидка 0% и пауза рекламы/);
+  assert.match(ui,/Запас меньше 7 дней · скидка 0%/);
+  assert.doesNotMatch(ui,/скидка 0% и пауза рекламы/);
   assert.match(ui,/overrideProtection:true/);
 });
 
