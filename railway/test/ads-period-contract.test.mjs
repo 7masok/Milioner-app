@@ -316,7 +316,40 @@ test('WB search occupies full width; removed swipe hint and DRR input have no st
  const markup=html.slice(html.indexOf('<div id="adsWbPanel">'),html.indexOf('</section>',html.indexOf('<div id="adsWbPanel">')));
  assert.doesNotMatch(markup,/Цель ДРР|Листай влево и вправо|adsTargetInput/);
  assert.doesNotMatch(html,/getElementById\('adsTargetInput'\)/);
- assert.match(markup,/<div class="ad-toolbar"><label>Найти кампанию<input[^>]*type="search"[^>]*><\/label><\/div>/);
- assert.match(html,/#adsWbPanel \.ad-toolbar label:last-child\{flex:1;max-width:none\}/);
+ assert.match(markup,/<div id="adsCampaignSearch" class="ad-toolbar" hidden><input type="search" aria-label="Найти кампанию"[^>]*><\/div>/);
+ assert.match(html,/#adsWbPanel \.ad-toolbar\[hidden\]\{display:none\}/);
+ assert.match(html,/#adsWbPanel \.ad-toolbar input\{flex:1;min-width:0\}/);
  assert.match(html,/ratio\('ДРР',spend,revenue\)/);
+});
+
+test('WB campaign search button is inside the campaign cell and toggles the local filter',()=>{
+ const module=readFileSync(new URL('../../wb-ads-bulk-v1.js',import.meta.url),'utf8');
+ const input={value:'',focus(){this.focused=(this.focused||0)+1}},toolbar={hidden:true,querySelector:()=>input};
+ const icon={focus(){this.focused=true}};
+ let nav,draws=0;
+ const panel={querySelector:s=>s==='#adsCampaignSearch'?toolbar:nav,prepend:n=>{nav=n}};
+ const ctx=vm.createContext({adsMarket:'WB2',adsDashboardQuery:'',adsDashboardFilter:'all',
+  document:{createElement:()=>({innerHTML:'',querySelector:()=>icon})},
+  drawAdsDashboard(){draws++;render();}});
+ vm.runInContext("let testMarket='',campaignSearchOpen=false;"+module.slice(module.indexOf('function drawCampaignTabs('),module.indexOf('function drawSections(')),ctx);
+ const render=()=>ctx.drawCampaignTabs(panel,3,1,vm.runInContext('testMarket===adsMarket',ctx));
+ const click=value=>nav.onclick({target:{closest:()=>({value})}});
+ render();
+ assert.equal(toolbar.hidden,true);
+ assert.match(nav.innerHTML,/<div class="wb-campaign-tab selected"><button[^>]*>Кампании <b>3<\/b><\/button><button[^>]*class="wb-campaign-search"[^>]*aria-expanded="false"/);
+ click('search');
+ assert.equal(toolbar.hidden,false);
+ assert.match(nav.innerHTML,/aria-expanded="true"/);
+ assert.equal(input.focused,1);
+ input.value='нож';ctx.adsDashboardQuery='нож';
+ render();
+ assert.equal(toolbar.hidden,false);assert.equal(input.value,'нож');assert.equal(ctx.adsDashboardQuery,'нож');
+ click('search');
+ assert.equal(toolbar.hidden,true);assert.equal(input.value,'');assert.equal(ctx.adsDashboardQuery,'');assert.equal(icon.focused,true);
+ click('search');ctx.adsDashboardQuery='123';input.value='123';
+ click('tests');assert.equal(toolbar.hidden,true);assert.equal(input.value,'');assert.equal(ctx.adsDashboardQuery,'');
+ assert.match(nav.innerHTML,/value="tests" aria-pressed="true"/);
+ click('search');assert.equal(toolbar.hidden,false);
+ assert.match(nav.innerHTML,/value="campaigns" aria-pressed="true"/);
+ assert.equal(draws,5);
 });
