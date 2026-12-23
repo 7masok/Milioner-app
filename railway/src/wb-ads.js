@@ -10,7 +10,7 @@ import { config } from './config.js';
 import { credentialFor } from './connections.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
 import { readWbGuardSource, wbGuardStore } from './wb-store-stock-guard.js';
-import { campaignInventory, parseAdWarehouse, stockBlock } from './wb-ad-inventory.js';
+import { campaignInventory, parseAdWarehouse, stockBlock, demandWindow } from './wb-ad-inventory.js';
 import { hydrateWarehousePurchases } from './warehouse-purchases.js';
 import { hydrateWarehouseReservations } from './warehouse-reservations.js';
 import { hydrateWarehouseProducts } from './warehouse-products.js';
@@ -559,19 +559,23 @@ async function inventoryFor(marketName, campaigns, configured) {
   const now=Date.now();
   const store=wbGuardStore(marketName,config.storeProfile);
   const source=await readWbGuardSource(pool,marketName,config.storeProfile) || (store==='WB1'||store==='WB2'?'fbs':'both');
-  const [warehouse, orders, stock] = await Promise.all([
+  const from=demandWindow(now), end=from+30*86400000;
+  const [warehouse, orders, stock, movements] = await Promise.all([
     pool.query('SELECT payload FROM warehouse_state WHERE id=1'),
-    pool.query(`SELECT market,sku,status,state,SUM(qty) AS qty FROM marketplace_order_lines
-      WHERE creation_date >= $1 AND creation_date <= $2 GROUP BY market,sku,status,state`,
-      [now-25*86400000, now]),
+    pool.query(`SELECT market,sku,status,state, FLOOR((creation_date+18000000)/86400000.0)*86400000-18000000 AS day,SUM(qty) AS qty FROM marketplace_order_lines
+      WHERE creation_date >= $1 AND creation_date < $2 GROUP BY market,sku,status,state,day`,
+      [from, end]),
     source==='fbs'?{rows:[]}:pool.query('SELECT payload, fetched_at, last_error FROM wb_stock_snapshots WHERE market=$1',[marketName]),
+    source!=='fbs'?{rows:[]}:pool.query(`SELECT payload FROM warehouse_movements WHERE movement_date >= $1 AND COALESCE(payload->>'stockScope',payload->'stockBalance'->>'scope','sale')='sale'
+      UNION ALL SELECT payload FROM (SELECT payload,DENSE_RANK() OVER(PARTITION BY product_id ORDER BY movement_date DESC) AS pos FROM warehouse_movements WHERE movement_date<$1 AND movement_date>0 AND COALESCE(payload->>'stockScope',payload->'stockBalance'->>'scope','sale')='sale') opening WHERE pos=1`,[from]),
   ]);
   const state = await hydrateWarehouseProducts(pool, await hydrateWarehouseReservations(pool, await hydrateWarehousePurchases(pool, parseAdWarehouse(warehouse.rows[0]?.payload))));
+  state.movements=movements.rows.map(r=>r.payload);
   const fbo=stock.rows[0];
-  const inventory=campaignInventory(state, orders.rows, marketName, campaigns.map(c=>({...c,lowStockDays:Number(configured.get(Number(c.id))?.lowStockDays)||5})), now, {
+  const inventory=campaignInventory(state, orders.rows, marketName, campaigns.map(c=>{const r=configured.get(Number(c.id));return {...c,lowStockDays:Number(r?.lowStockDays)||5,stockHold:r?.stockHold,stockPauseAt:r?.stockPaused?Number(r.lastActionAt)||now:0}}), now, {
     items:fbo?.last_error||fbo?.payload?.staging?null:fbo?.payload?.items, sizes:fbo?.payload?.sizes, fetchedAt:Number(fbo?.fetched_at),
     fullCatalog:config.storeProfile==='WB3'&&Boolean(fbo?.payload?.sizes),
-  },source);
+  },source,true);
   return inventory;
 }
 
@@ -590,7 +594,7 @@ function actionErrorInfo(value) {
 
 async function rules(marketName) {
   const result = await pool.query(
-    'SELECT low_stock_mode AS "lowStockMode",low_stock_days AS "lowStockDays",stock_paused AS "stockPaused",week_paused AS "weekPaused",campaign_id AS "campaignId",daily_limit AS "dailyLimit",enabled,schedule_enabled AS "scheduleEnabled",start_time AS "startTime",last_scheduled_start_day AS "lastScheduledStartDay",last_checked_at AS "lastCheckedAt",last_action_at AS "lastActionAt",last_action_error AS "lastActionError",auto_paused AS "autoPaused",auto_paused_day AS "autoPausedDay",manual_paused AS "manualPaused",last_action_type AS "lastActionType" FROM wb_ad_limits WHERE market=$1',
+    'SELECT low_stock_mode AS "lowStockMode",low_stock_days AS "lowStockDays",stock_paused AS "stockPaused",stock_hold AS "stockHold",week_paused AS "weekPaused",campaign_id AS "campaignId",daily_limit AS "dailyLimit",enabled,schedule_enabled AS "scheduleEnabled",start_time AS "startTime",last_scheduled_start_day AS "lastScheduledStartDay",last_checked_at AS "lastCheckedAt",last_action_at AS "lastActionAt",last_action_error AS "lastActionError",auto_paused AS "autoPaused",auto_paused_day AS "autoPausedDay",manual_paused AS "manualPaused",last_action_type AS "lastActionType" FROM wb_ad_limits WHERE market=$1',
     [marketName],
   );
   return new Map(result.rows.map(row => [Number(row.campaignId), row]));
@@ -736,7 +740,7 @@ const priceControl=priceAds({
  states:async(m)=>new Map(((await storedSnapshot(m))?.campaigns||[]).map(row=>[Number(row.id),Number(row.status)])),
  status:async(m,id,status)=>{
    await setStoredCampaignStatus(m,id,status);
-   if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false WHERE market=$1 AND campaign_id=$2 AND stock_paused AND NOT manual_paused',[m,id]);
+   if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false,stock_hold=NULL WHERE market=$1 AND campaign_id=$2 AND stock_paused AND NOT manual_paused',[m,id]);
  },
  choices:async(m,n)=>{
    const snap=await storedSnapshot(m);
@@ -981,7 +985,7 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
        auto_paused=FALSE,
        auto_paused_day='',
        manual_paused=EXCLUDED.manual_paused,
-       stock_paused=FALSE,week_paused=FALSE,
+       stock_paused=CASE WHEN EXCLUDED.manual_paused THEN wb_ad_limits.stock_paused ELSE FALSE END,stock_hold=CASE WHEN EXCLUDED.manual_paused THEN wb_ad_limits.stock_hold ELSE NULL END,week_paused=FALSE,
        last_action_type=EXCLUDED.last_action_type,
        last_action_at=EXCLUDED.last_action_at,
        last_action_error='',
@@ -1029,14 +1033,18 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
     // A manual pause is a hard opt-out from every automatic start. It is
     // cleared only by the explicit "Возобновить" action in the app.
     const stock = inventory.get(Number(row.id));
+    // Existing paused campaigns acquire a durable hold before any new start.
+    if(rule.stockPaused&&!rule.stockHold&&stock?.stockHold&&stock.known){
+      await pool.query('UPDATE wb_ad_limits SET stock_hold=$3 WHERE market=$1 AND campaign_id=$2 AND stock_paused AND stock_hold IS NULL',[marketName,row.id,stock.stockHold]);
+    }
     const stockReason = stockBlock(stock, rule);
-    const mustPause = rule.manualPaused || (stock?.known && (stock.allEmpty || (rule.lowStockMode === 'pause' && stock.allRisky)));
+    const mustPause = rule.manualPaused || (stock?.known && (stock.allEmpty || (rule.lowStockMode === 'pause' && stock.allRisky))) || (rule.stockPaused && !stock?.recoveryReady);
     if (mustPause && active(row)) {
       // Save pause intent before the external request so schedules cannot undo it.
       if (!rule.manualPaused) await pool.query(
-        `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,updated_at,stock_paused)
-         VALUES($1,$2,0,FALSE,$3,TRUE) ON CONFLICT(market,campaign_id)
-         DO UPDATE SET stock_paused=TRUE`, [marketName,row.id,Date.now()]);
+        `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,updated_at,stock_paused,stock_hold)
+         VALUES($1,$2,0,FALSE,$3,TRUE,$4) ON CONFLICT(market,campaign_id)
+         DO UPDATE SET stock_paused=TRUE,stock_hold=COALESCE(wb_ad_limits.stock_hold,EXCLUDED.stock_hold)`, [marketName,row.id,Date.now(),stock?.stockHold||null]);
       try {
         await request(ADVERT_API + '/adv/v0/pause?id=' + encodeURIComponent(row.id), token);
         await setStoredCampaignStatus(marketName, row.id, 11);if(priceIds.has(Number(row.id)))await priceControl.paused(marketName,row.id);
@@ -1050,7 +1058,21 @@ async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts
       continue;
     }
     if (rule.manualPaused) continue;
-    if (mustPause || rule.stockPaused) continue;
+    if (mustPause) continue;
+    if(rule.stockPaused && !testManaged.has(Number(row.id))){
+      // Only confirmed receipt + present reserve can release a shortage pause.
+      if(!allowStarts||stockReason||overLimit(rule)||!stock?.recoveryReady||
+        (rule.autoPaused&&String(rule.autoPausedDay||'')===day)||
+        (rule.scheduleEnabled&&(!allowSchedule||localClock<String(rule.startTime||'09:00'))))continue;
+      if(![4,9,11].includes(Number(row.status)))continue;
+      try{
+        if(!await campaignReady(pool,marketName,row.id)||(await rules(marketName)).get(Number(row.id))?.manualPaused)continue;
+        if(!active(row))await request(ADVERT_API+'/adv/v0/start?id='+encodeURIComponent(row.id),token);
+        await pool.query("UPDATE wb_ad_limits SET stock_paused=FALSE,stock_hold=NULL,week_paused=FALSE,auto_paused=FALSE,auto_paused_day='',last_action_type='stock_resume',last_action_at=$3,last_action_error='' WHERE market=$1 AND campaign_id=$2 AND NOT manual_paused",[marketName,row.id,Date.now()]);
+        await setStoredCampaignStatus(marketName,row.id,9);
+      }catch(error){await pool.query('UPDATE wb_ad_limits SET last_action_error=$3 WHERE market=$1 AND campaign_id=$2',[marketName,row.id,actionErrorText(error)]);}
+      continue;
+    }
 
     // Rotation owns automatic starts; stock/manual/budget stops retain priority.
     if (testManaged.has(Number(row.id))) {
@@ -1145,9 +1167,8 @@ async function experimentStartBlock(m,id,expectedNmId,autoPrepare=false,byPrice=
  const snap=await storedSnapshot(m),row=snap?.campaigns?.find(r=>Number(r.id)===id),rule=(await rules(m)).get(id)||{};
  if(expectedNmId&&(!Array.isArray(row?.nmIds)||row.nmIds.length!==1||String(row.nmIds[0])!==String(expectedNmId)))return 'Состав кампании изменился. Остановите тест и проверьте артикул.';
  if(rule.manualPaused)return 'Ручная пауза: возобновите кампанию вручную и снова поставьте на паузу в WB перед тестом.';
- // An ordinary campaign paused for insufficient stock remains stopped until
- // manually resumed; a price-controlled campaign may resume after a fresh
- // successful stock check, provided the owner did not press Stop.
+ // Price-controlled campaigns may resume only after a confirmed receipt
+ // and the retained stock reserve. Manual stop always wins.
  if(!byPrice&&rule.weekPaused)return 'Защита запаса: возобновите кампанию вручную.';
  if(rule.stockPaused&&!autoPrepare)return 'Автозапуск заблокирован защитой остатков.';
  const capped=rule.enabled&&Number(rule.dailyLimit)>0;

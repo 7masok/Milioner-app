@@ -1,3 +1,4 @@
+import { movementBalance } from './kaspi-price-stock-history.js';
 const DAY = 86400000;
 const FBO_MAX_AGE = 60 * 60_000;
 const list = value => Array.isArray(value) ? value : [];
@@ -23,10 +24,41 @@ export function arrivalDays(row, settings = {}, now = Date.now()) {
   return due < now ? null : (due-now)/DAY;
 }
 
-export function campaignInventory(state, orders, market, campaigns, now = Date.now(), fbo = null, source = fbo ? 'both' : 'fbs') {
+// Complete Almaty calendar days. Do not treat missing history as stockout.
+export const demandWindow = now => Math.floor((now+5*3600000)/DAY)*DAY-5*3600000-30*DAY;
+export function zeroStockDays(product, movements, start, end, now) {
+  const zero=new Set();
+  if(product.stock==null||product.stock===''||!Number.isSafeInteger(Number(product.stock)))return zero;
+  let balance=Number(product.stock),cursor=now;
+  const rows=movements.filter(m=>String(m.productId)===String(product.id)&&Number(m.date)<=now&&
+    (m.stockScope||m.stockBalance?.scope||'sale')==='sale').sort((a,b)=>Number(b.date)-Number(a.date));
+  function mark(from,to){if(balance!==0)return;for(let d=start;d<end;d+=DAY)if(d>=from&&d+DAY<=to)zero.add(d);}
+  for(let i=0;i<rows.length;){
+    const stamp=Number(rows[i].date),group=[];
+    do{group.push(movementBalance(rows[i++]));}while(i<rows.length&&Number(rows[i].date)===stamp);
+    // The recorded post-balance must agree with the current continuous chain.
+    if(group.some(b=>!b))break;
+    const before=balance;
+    while(group.length){
+      const k=group.findIndex(b=>b.after===balance);
+      if(k<0||group.findLastIndex(b=>b.after===balance)!==k)return zero;
+      balance=group.splice(k,1)[0].before;
+    }
+    const prior=balance;balance=before;mark(stamp,cursor);balance=prior;cursor=stamp;
+    if(cursor<=start)break;
+  }
+  return zero;
+}
+function receiptSince(row, since, now){
+  const at=Math.max(Number(row.receivedAt)||0,Number(row.receiptRecordedAt)||0);
+  return row.status==='received'&&num(row.qty)>0&&Number(row.receivedAt)>0&&at>since&&at<=now&&
+    !row.inventoryAdjustment&&!row.opening&&!row.relocation&&!row.returnAdjustment&&!row.adjustmentMovementId;
+}
+export function campaignInventory(state, orders, market, campaigns, now = Date.now(), fbo = null, source = fbo ? 'both' : 'fbs', historical = false) {
   const products = list(state.products).filter(p=>p.kind!=='variant-group');
   const byId = new Map(products.map(p=>[String(p.id),p]));
-  const demand = new Map(), reserved = new Map();
+  const demand = new Map(), reserved = new Map(), dailyOrders=new Map();
+  const from=demandWindow(now), end=from+30*DAY;
   const field = market==='WB2'?'wb2':'wb';
   const identity = p => ({...p[field+'Identity'], ...(p.wbVariant?.market===market?p.wbVariant:{})});
   const article = p => String(identity(p).nmId || (p.variantMarket===market?p.variantNmId:'') || '');
@@ -56,7 +88,10 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const key=keyFor(order.market); if(!key)continue;
     const matches=skuIndex.get(key+':'+String(order.sku).trim())||[];
     // Ambiguous variant articles do not provide a reliable rate for one size.
-    if(matches.length===1)add(demand,matches[0].id,num(order.qty));
+    if(matches.length===1){
+      add(demand,matches[0].id,num(order.qty));
+      if(historical){const day=Number(order.day);if(day>=from&&day<end){const counts=dailyOrders.get(day)||new Map();add(counts,matches[0].id,num(order.qty));dailyOrders.set(day,counts);}}
+    }
   }
   for(const row of list(state.reservations))if(row.active===true)add(reserved,row.productId,num(row.qty));
   function available(id, seen=new Set()) {
@@ -71,9 +106,19 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const next=new Set(seen);next.add(String(p.id));
     return parts(p).length>0&&parts(p).every(x=>stockKnown(byId.get(String(x.productId)),next));
   }
+  const rateCache=new Map();
   function dailyRate(p, seen=new Set()) {
     if(!p||seen.has(String(p.id)))return 0;
-    if(p.kind!=='bundle')return (demand.get(String(p.id))||0)/25;
+    if(p.kind!=='bundle'){
+      const id=String(p.id);
+      if(!historical)return (demand.get(id)||0)/25;
+      if(rateCache.has(id))return rateCache.get(id);
+      // FBO history is not proven by own-warehouse movements.
+      const zeros=source==='fbs'?zeroStockDays(p,list(state.movements),from,end,now):new Set();
+      let days=30,qty=0;
+      for(let d=from;d<end;d+=DAY){const sold=dailyOrders.get(d)?.get(id)||0;qty+=sold;if(!sold&&zeros.has(d))days--;}
+      const rate=days>0?qty/days:0;rateCache.set(id,rate);return rate;
+    }
     const next=new Set(seen);next.add(String(p.id));
     return Math.max(0,...parts(p).map(x=>dailyRate(byId.get(String(x.productId)),next)/Math.max(1,num(x.qty))));
   }
@@ -137,7 +182,22 @@ export function campaignInventory(state, orders, market, campaigns, now = Date.n
     const allEmpty=known&&available===0;
     const allRisky=confirmed&&items.length>0&&!unallocatedFbo&&items.every(p=>['empty','low'].includes(p.status));
     const status=!known?'unknown':allEmpty?'empty':!unallocatedFbo&&items.some(p=>['low','empty'].includes(p.status))?'low':items.some(p=>p.status==='inbound')?'inbound':items.every(p=>p.daily===0)?'no_demand':'ok';
-    return [Number(c.id),{known,status,allEmpty,allRisky,products:items,periodDays:25,thresholdDays,
+    const hold=c.stockHold;
+    const reserve=Object.fromEntries(items.map(p=>[p.productId,Math.max(1,Math.ceil(p.daily*Math.max(7,thresholdDays)))]));
+    // Preserve the reserve calculated at the shortage pause. A long stockout
+    // must not erode it, nor can a stock correction or inbound lot release it.
+    const since=Number(hold?.since||c.stockPauseAt)||now;
+    const minimum=hold?.reserve&&Object.keys(hold.reserve).length?hold.reserve:reserve;
+    function received(p,seen=new Set()){
+      if(!p||seen.has(String(p.id)))return false;
+      const next=new Set(seen);next.add(String(p.id));
+      if(parts(p).length)return parts(p).some(x=>received(byId.get(String(x.productId)),next));
+      return list(state.purchases).some(x=>String(x.productId)===String(p.id)&&receiptSince(x,since,now));
+    }
+    const recoveryReady=confirmed&&!unallocatedFbo&&items.some(p=>Object.hasOwn(minimum,p.productId)&&
+      p.available>=Math.max(minimum[p.productId],reserve[p.productId])&&received(byId.get(p.productId)));
+    return [Number(c.id),{known,status,allEmpty,allRisky,products:items,periodDays:historical?30:25,thresholdDays,
+      stockHold:{since,reserve:minimum},recoveryReady,
       available:known?available:null,fboAvailable:fboKnown||fboAvailable>0?fboAvailable:null,
       fboUnconfirmed:zeroPossible,source,checkedAt:now}];
   }));
@@ -148,5 +208,6 @@ export function stockBlock(inventory, rule = {}) {
   if(!inventory?.known)return 'Не удалось проверить остаток: проверьте привязку товаров к складу';
   if(inventory.allEmpty)return 'Нет свободного остатка. Сначала оприходуйте товар';
   if(rule.lowStockMode==='pause'&&inventory.allRisky)return 'Запас меньше '+(inventory.thresholdDays||rule.lowStockDays||5)+' дн., поставка не перекрывает нехватку';
+  if(rule.stockPaused&&!inventory.recoveryReady)return 'Пауза по запасу: ждём поступления закупки и достаточного резерва';
   return '';
 }

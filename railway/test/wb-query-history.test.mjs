@@ -247,15 +247,17 @@ test('save feedback waits for the persisted rule, keeps edits on failures',async
  }
 });
 
-test('count checks start independently and use absolute minima',()=>{
+test('count checks start independently and multiply minima per completed block',()=>{
  const rule=queryRule({mode:'counts',clickMinViews:100,minClicks:2,minSamples:300,minCarts:1,autoExclude:true});
  const check=(views,clicks,cartAdds)=>queryVerdict({views,clicks,cartAdds},rule);
  assert.equal(check(99,0,0).state,'collecting');
  assert.equal(check(100,1,0).state,'poorClicks');
  assert.equal(check(180,2,0).nextAt,300);
- assert.equal(check(299,2,0).state,'collecting');
- assert.equal(check(300,2,0).state,'poor');
- assert.equal(check(1000,2,1).state,'good');
+ assert.equal(check(299,2,0).state,'poorClicks');
+ assert.equal(check(299,4,0).state,'collecting');
+ assert.equal(check(300,6,0).state,'poor');
+ assert.equal(check(1000,2,1).state,'poorClicks');
+ assert.equal(check(1000,20,3).state,'good');
  assert.equal(check(null,0,0).state,'unknown');
  assert.equal(queryVerdict({views:100,clicks:0,cartAdds:0},{...rule,clickMinViews:200,minSamples:100}).state,'poor');
  assert.throws(()=>queryRule({...rule,minClicks:1.5}));
@@ -277,7 +279,7 @@ test('order immunity resets once per order and compares only new events across w
   assert.equal(queryVerdict(await current(),rule).remaining,700);
   await update(913,2);
   assert.equal(queryVerdict(await current(),rule).remaining,1000);
-  const next=async views=>window(db,'WB','2026-10-08','2026-10-14',[{...row('нож',views,0),clicks:1}]);
+  const next=async views=>window(db,'WB','2026-10-08','2026-10-14',[{...row('нож',views,0),clicks:10}]);
   await next(999);
   assert.equal(canAutoExclude(await current(),rule),false);
   await next(1000);
@@ -583,4 +585,40 @@ test('query shortcut suppresses stale responses after second tap, navigation or 
  assert.equal(first.disabled,false);assert.equal(sheets.length,0);assert.equal(alerts.length,1);assert.match(alerts[0],/Нет связи/);
  const switched=vm.runInContext('openWbQueryHistory(4,second)',ctx);ctx.adsMarket='WB';calls[3].resolve({tracked:true,rule:queryRule()});await switched;
  assert.equal(second.disabled,false);assert.equal(sheets.length,0);assert.equal(alerts.length,1);
+});
+
+test('WB stepped basket threshold keeps a partial block and raises only at completed boundaries',()=>{
+ const rule=queryRule({mode:'counts',clickMinViews:100,minClicks:1,minSamples:200,minCarts:1,autoExclude:true});
+ const check=(views,cartAdds,clicks=30)=>queryVerdict({views,cartAdds,clicks,orders:0},rule).state;
+ assert.equal(check(374,1),'good');
+ assert.equal(check(399,1),'good');
+ assert.equal(check(400,1),'poor');
+ assert.equal(check(400,2),'good');
+ assert.equal(check(999,4),'good');
+ assert.equal(check(1000,4),'poor');
+ assert.equal(check(1000,5),'good');
+ assert.equal(check(199,0,1),'collecting');
+ assert.equal(check(200,1,1),'poorClicks');
+ assert.equal(check(200,1,2),'good');
+ assert.equal(check(999,4,8),'poorClicks');
+ assert.equal(check(999,4,9),'good');
+ assert.equal(check(1000,5,9),'poorClicks');
+ assert.equal(check(1000,5,10),'good');
+ assert.equal(queryVerdict({views:1000,clicks:0,cartAdds:5},{...rule,minClicks:0}).state,'good');
+ assert.equal(queryVerdict({views:1000,clicks:10,cartAdds:0},{...rule,minCarts:0}).state,'good');
+ assert.equal(queryVerdict({views:null,clicks:0,cartAdds:0},rule).state,'unknown');
+ assert.equal(canAutoExclude({views:400,clicks:15,cartAdds:1,orders:0},rule),true);
+ assert.equal(canAutoExclude({views:374,clicks:15,cartAdds:1,orders:0},rule),false);
+});
+
+test('stepped minima are based only on post-order impressions after immunity',()=>{
+ const rule=queryRule({mode:'counts',clickMinViews:100,minClicks:1,minSamples:200,minCarts:1,autoExclude:true});
+ const base={orderCount:1,orders:1,orderViews:5000,orderClicks:150,orderCarts:30};
+ const row=(views,clicks,carts)=>({...base,views:base.orderViews+views,clicks:base.orderClicks+clicks,cartAdds:base.orderCarts+carts});
+ assert.equal(queryVerdict(row(999,0,0),rule).state,'immune');
+ assert.equal(canAutoExclude(row(999,0,0),rule),false);
+ assert.equal(queryVerdict(row(1000,10,4),rule).state,'poor');
+ assert.equal(queryVerdict(row(1000,10,5),rule).state,'good');
+ assert.equal(queryVerdict(row(1199,11,5),rule).state,'good');
+ assert.equal(queryVerdict(row(1200,12,5),rule).state,'poor');
 });

@@ -92,7 +92,7 @@ window.openWbAdsBulkSettings=function(){
    <label>Автоисключение<select name="queryAutoExclude"><option value="">Без изменений</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
   </div>
   <div class="wb-ad-bulk-query">
-   <small></small><small>Показы</small><small>Минимум, шт.</small>
+   <small></small><small>Каждые, пок.</small><small>Минимум, шт.</small>
    <b>Клики</b><input name="queryClickViews" aria-label="Показов для проверки кликов" type="number" inputmode="numeric" min="1" max="10000000" placeholder="—"><input name="queryMinClicks" aria-label="Минимум кликов" type="number" inputmode="numeric" min="0" max="10000000" placeholder="—">
    <b>Корзина</b><input name="queryCartViews" aria-label="Показов для проверки корзин" type="number" inputmode="numeric" min="1" max="10000000" placeholder="—"><input name="queryMinCarts" aria-label="Минимум корзин" type="number" inputmode="numeric" min="0" max="10000000" placeholder="—">
    <b>Иммунитет</b><input name="queryImmunity" aria-label="Показов после заказа" type="number" min="1" max="10000000" inputmode="numeric" placeholder="—"><span></span>

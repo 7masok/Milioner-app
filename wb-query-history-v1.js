@@ -154,7 +154,7 @@ function paintWbQueryHistory(){
  wbQuerySortMarkup(view.sort||(r.basis==='clicks'?'clicksAsc':'viewsAsc'))+'</div>'+
  '<details id="wqSettings" '+(opened?'open':'')+'><summary>Автонастройка <small id="wqBrief"></small></summary>'+
 
- `<div class="wqGrid"><span></span><span>Показы</span><span>Минимум, шт.</span>
+ `<div class="wqGrid"><span></span><span>Каждые, пок.</span><span>Минимум, шт.</span>
  <b>Клики</b>
  <input id="wbQueryClickViews" aria-label="Показов для проверки кликов" type="number" inputmode="numeric" min="1" max="10000000" value="${r.clickMinViews??100}">
  <input id="wbQueryMinClicks" aria-label="Минимум кликов" type="number" inputmode="numeric" min="0" max="10000000" value="${r.mode==='counts'?r.minClicks:r.clickEnabled?Math.ceil((r.clickMinViews??100)*(r.minClickPercent??1)/100):0}">
@@ -181,7 +181,7 @@ function paintWbQueryResults(){
  const labels={collecting:'Копим данные',poor:'Мало корзин',poorClicks:'Мало кликов',good:'Норма',unknown:'Нет данных для оценки'};
  const page=data.page||1,pages=data.pages||1;view.page=page;
  const brief=document.getElementById('wqBrief');
- if(brief)brief.textContent=r.mode==='counts'?'Клики '+n(r.minClicks)+' · Корзина '+n(r.minCarts):n(r.minSamples)+' '+basis+' · '+n(r.minCartPercent)+'%'+(r.clickEnabled?' · CTR':'')+(r.autoExclude?' · Авто':'');
+ if(brief)brief.textContent=r.mode==='counts'?'Клики '+n(r.minClicks)+'/'+n(r.clickMinViews)+' · Корзина '+n(r.minCarts)+'/'+n(r.minSamples):n(r.minSamples)+' '+basis+' · '+n(r.minCartPercent)+'%'+(r.clickEnabled?' · CTR':'')+(r.autoExclude?' · Авто':'');
  // Keep the normal list uncluttered. The archive remains on the server;
  // only show a compact, expandable warning while history is incomplete.
  const historyPending=Number(h.pending)||0,needsHistory=Boolean(h.error||historyPending>0||!h.syncedAt);

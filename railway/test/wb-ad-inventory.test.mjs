@@ -119,3 +119,28 @@ test('identical product uses each campaign editable threshold including arrivals
  const covered=campaignInventory(state,orders,'WB',[{id:3,vendorCodes:['a'],lowStockDays:9}],now).get(3);
  assert.equal(covered.status,'inbound');assert.equal(stockBlock(covered,{lowStockMode:'pause'}),'');
 });
+
+test('30-day demand excludes only full proven zero-stock days without sales, holds seven-day reserve',()=>{
+ const start=Math.floor((now+5*3600000)/DAY)*DAY-5*3600000-30*DAY;
+ const movement=(date,before,after)=>({productId:'a',date,type:'инвентаризация',qty:after-before,extra:`было ${before}, стало ${after}`});
+ const movements=[movement(start-DAY,10,10),movement(start+10*DAY,10,0),movement(start+20*DAY,0,10)];
+ const orders=[{...order('a',40),day:start+DAY}];
+ const state={products:[product('a',10)],movements};
+ const c={id:1,vendorCodes:['a'],lowStockDays:7};
+ const get=(state,campaign=c)=>campaignInventory(state,orders,'WB',[campaign],now,null,'fbs',true).get(1);
+ const r=get(state);
+ assert.equal(r.periodDays,30);assert.equal(r.products[0].daily,2);assert.equal(r.stockHold.reserve.a,14);
+ const hold={since:now-DAY,reserve:{a:14}};
+ const held={...c,stockHold:hold};
+ const lot={productId:'a',status:'received',qty:20,receivedAt:now-1000};
+ const recovered={products:[product('a',20)],movements:[]};
+ assert.equal(get(recovered,held).recoveryReady,false);
+ for(const extra of [{inventoryAdjustment:true},{opening:true},{returnAdjustment:true},{relocation:true},{status:'at_warehouse'},{receivedAt:now-2*DAY}]){
+  assert.equal(get({...recovered,purchases:[{...lot,...extra}]},held).recoveryReady,false);
+ }
+ assert.equal(get({...state,purchases:[lot]},held).recoveryReady,false);
+ assert.equal(get({...recovered,purchases:[lot]},held).recoveryReady,true);
+ assert.match(stockBlock(get(recovered,held),{stockPaused:true}),/закупки/);
+ const unknown=get({...state,movements:[]});
+ assert.equal(unknown.products[0].daily,40/30);
+});
