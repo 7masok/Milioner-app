@@ -97,3 +97,15 @@ test('Products lists each SKU once and opens directions, shipment deadlines and 
  assert.match(list.innerHTML,/Казань/);assert.match(list.innerHTML,/Москва/);assert.match(list.innerHTML,/Прибытие: 5 шт/);assert.match(list.innerHTML,/На приёмке: 3 шт/);
  c.window.fboSelectCluster('id:10');assert.match(list.innerHTML,/Отправить не позднее завтра · 8 шт. · У нас не хватает 2 шт./);
 });
+
+test('Advertising navigation shows selected AD billboard, retaining its label and all destinations',()=>{
+ const page=withFboPage(withGrowthAnalyticsPage(read('index.html')));
+ const nav=page.slice(page.indexOf('<nav>'),page.indexOf('</nav>'));
+ const buttons=[...nav.matchAll(/<button[^>]*data-view="ads"[^>]*>(.*?)<\/button>/g)];
+ assert.equal(buttons.length,1);
+ assert.match(buttons[0][1],/<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"/);
+ assert.match(buttons[0][1],/<rect x="2.5" y="4" width="19" height="13" rx="2"\/>/);
+ assert.match(buttons[0][1],/<\/svg><\/span>Реклама$/);
+ assert.doesNotMatch(buttons[0][1],/◉/);
+ assert.equal((nav.match(/data-view="/g)||[]).length,10);
+});
