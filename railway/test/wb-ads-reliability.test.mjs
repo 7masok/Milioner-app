@@ -8,6 +8,7 @@ import { withGrowthAnalyticsPage } from '../src/growth-analytics-page.js';
 import {createWbAdGroups} from '../src/wb-ad-groups.js';
 import {createWbQueryHistory} from '../src/wb-query-history.js';
 import {stockBlock} from '../src/wb-ad-inventory.js';
+import {queryRule,patchBulkQueryRule} from '../src/wb-query-history-model.js';
 
 const source = readFileSync(new URL('../src/wb-ads.js', import.meta.url), 'utf8');
 function harness(configured = []) {
@@ -17,7 +18,7 @@ function harness(configured = []) {
     Date, Intl, URL, AbortController, setTimeout, clearTimeout, setInterval,
     express: { Router: () => ({ get() {}, put() {}, post() {}, use() {} }) },
     pool: { query: async (sql, args) => { queries.push({ sql, args }); return { rows: configured }; } },
-    campaignReady:async()=>true,syncSetupArticles:async()=>{},priceAds, readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
+    campaignReady:async()=>true,syncSetupArticles:async()=>{},priceAds, readAdApiWindow: async () => 0, stockBlock, createWbQueryHistory, createWbAdGroups, queryRule, patchBulkQueryRule, config: {}, credentialFor: async () => 'test-token', requireTrustedOrigin() {}, requireWritesEnabled() {}, asyncRoute: fn => fn,
   });
   vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/export /g, '') + '\nglobalThis.api = { enforce, fetchCampaigns, setStoredCampaignStatus, localDate, requestInterval, campaignName, campaignApiName, campaignPeriodMetrics, experimentStartBlock, saveBulkAdsLimits, saveWbCampaignName, storedSnapshot, saveSnapshot };', context);
   context.mockRequest = async url => { calls.push(url); return {}; };
@@ -264,6 +265,37 @@ test('bulk advertising settings update selected campaigns atomically with indepe
     assert.equal(row.enabled,false);
     assert.equal(row.schedule_enabled,true);
     assert.equal(row.manual_paused,true);
+    await db.exec(readFileSync(new URL('../migrations/153_wb_query_history.sql',import.meta.url),'utf8'));
+    h.context.pool.connect=async()=>({query:(...args)=>db.query(...args),release(){}});
+    const countRule=queryRule({mode:'counts',clickMinViews:100,minClicks:2,minSamples:200,minCarts:1,immunityViews:1000,autoExclude:true});
+    const legacy=queryRule({minSamples:300,minCartPercent:2,clickEnabled:true,clickMinViews:150,minClickPercent:3,autoExclude:true,immunityViews:1200});
+    for(const [market,id,rule] of [['WB',1,countRule],['WB',2,legacy],['WB2',1,countRule]])await db.query('INSERT INTO wb_query_rules VALUES($1,$2,$3::jsonb,0)',[market,id,JSON.stringify(rule)]);
+    const qread=async (market,id)=>(await db.query('SELECT rule FROM wb_query_rules WHERE market=$1 AND campaign_id=$2',[market,id])).rows[0].rule;
+    for(const [market,id,query,state,source] of [['WB',1,'auto-pending','pending','auto'],['WB',1,'manual-pending','pending','manual'],['WB',1,'already-excluded','confirmed','auto'],['WB',2,'other','pending','auto'],['WB2',1,'other-shop','pending','auto']])
+     await db.query('INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at) VALUES($1,$2,12,$3,$4,$5,0)',[market,id,query,state,source]);
+    await h.api.saveBulkAdsLimits('WB',{campaignIds:[1],queryPatch:{minClicks:0,minCarts:3,autoExclude:false}});
+    assert.deepEqual(await qread('WB',1),{...countRule,minClicks:0,minCarts:3,autoExclude:false});
+    assert.deepEqual(await qread('WB',2),legacy);
+    assert.deepEqual(await qread('WB2',1),countRule);
+    assert.equal((await read('WB',1)).daily_limit,'0');
+    const states=(await db.query('SELECT query,state FROM wb_query_exclusions ORDER BY query')).rows;
+    assert.deepEqual(Object.fromEntries(states.map(x=>[x.query,x.state])),{'already-excluded':'confirmed','auto-pending':'cancelled','manual-pending':'pending',other:'pending','other-shop':'pending'});
+    await h.api.saveBulkAdsLimits('WB',{campaignIds:[1,2],queryPatch:{immunityViews:1500}});
+    assert.equal((await qread('WB',1)).immunityViews,1500);
+    assert.deepEqual(await qread('WB',2),{...legacy,immunityViews:1500});
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[1,2],dailyLimit:777,queryPatch:{minCarts:4}}),{status:400});
+    assert.equal((await read('WB',1)).daily_limit,'0');assert.equal((await qread('WB',1)).minCarts,3);
+    await h.api.saveBulkAdsLimits('WB',{campaignIds:[2],dailyLimit:500,queryPatch:{clickMinViews:120,minClicks:2,minSamples:250,minCarts:1}});
+    assert.deepEqual(await qread('WB',2),queryRule({mode:'counts',clickMinViews:120,minClicks:2,minSamples:250,minCarts:1,immunityViews:1500,autoExclude:true}));
+    assert.equal((await read('WB',2)).daily_limit,'500');
+    await db.exec("ALTER TABLE wb_query_rules ADD CONSTRAINT fail_query_bulk CHECK (campaign_id<>2 OR (rule->>'immunityViews')::int<>777)");
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[1,2],dailyLimit:999,queryPatch:{immunityViews:777}}));
+    assert.equal((await read('WB',1)).daily_limit,'0');assert.equal((await read('WB',2)).daily_limit,'500');
+    assert.equal((await qread('WB',1)).immunityViews,1500);assert.equal((await qread('WB',2)).immunityViews,1500);
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[1],queryPatch:{minClicks:-1}}),{status:400});
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[1],queryPatch:{autoExclude:'false'}}),{status:400});
+    await assert.rejects(h.api.saveBulkAdsLimits('WB',{campaignIds:[1],queryPatch:{other:1}}),{status:400});
+    assert.deepEqual(h.calls,[]);
     await h.api.saveWbCampaignName('WB',1,'  Название продавца  ');
     await h.api.saveWbCampaignName('WB2',1,'Другое имя');
     await assert.rejects(h.api.saveWbCampaignName('WB',3,'Закрыта'),{status:409});
@@ -327,11 +359,22 @@ test('bulk settings module adds a toolbar button and sends only edited fields', 
   toolbar.children[0].click();
   assert.match(sheet,/Массовые настройки · WB2/);
   assert.match(sheet,/name="campaign" value="21"/);
+  assert.match(sheet,/class="wb-ad-bulk-form"/);
+  for(const name of ['queryClickViews','queryMinClicks','queryCartViews','queryMinCarts','queryImmunity','queryAutoExclude'])assert.match(sheet,new RegExp('name="'+name+'"'));
+  assert.match(sheet,/Автоисключение/);
+  assert.match(module,/\.wb-ad-bulk-form :is\(input:not\(\[type=checkbox\]\),select\)\{box-sizing:border-box;width:100%/);
   const status={},button={};
   const form={dataset:{market:'WB2'},isConnected:true,fields:{campaign:['21'],dailyLimit:'',startTime:'08:30',lowStockMode:'pause',lowStockDays:'9'},querySelector:key=>key==='[data-bulk-error]'?status:button};
   await context.saveWbAdsBulkSettings(form);
   assert.deepEqual(calls,[['/api/promotion/limits-bulk/WB2',{campaignIds:[21],startTime:'08:30',lowStockMode:'pause',lowStockDays:9}]]);
   assert.equal(closed,1);
+  form.fields={campaign:['21'],dailyLimit:'',queryMinClicks:'0',queryCartViews:'200',queryImmunity:'1000',queryAutoExclude:'off'};
+  await context.saveWbAdsBulkSettings(form);
+  assert.deepEqual(calls[1],['/api/promotion/limits-bulk/WB2',{campaignIds:[21],queryPatch:{minClicks:0,minSamples:200,immunityViews:1000,autoExclude:false}}]);
+  assert.equal(closed,2);
+  form.fields={campaign:['21'],queryImmunity:'0'};
+  await context.saveWbAdsBulkSettings(form);
+  assert.equal(calls.length,2);assert.match(status.textContent,/Иммунитет/);
   context.adsMarket='Kaspi';
   context.drawAdsDashboard();
   assert.equal(toolbar.hidden,true);

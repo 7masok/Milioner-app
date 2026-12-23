@@ -27,10 +27,22 @@ style.textContent = `
 .wb-testing .wb-ad-group>.ad-actions button{width:100%;color:#07664b;background:#eef8f4;border:none;min-height:42px}
 .wb-past{display:block;text-align:left;width:100%;padding:14px;background:white;border:1px solid var(--line);border-radius:14px;margin:8px 0;font:inherit;color:inherit}
 
-.wb-ad-bulk-options{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));margin-block:8px}
-.wb-ad-bulk-list{max-height:40dvh;overflow:auto;margin-block:6px}
-.wb-ad-bulk-list label{display:flex;align-items:center;gap:9px;padding:6px 4px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
-.wb-ad-bulk-list input{flex:none;width:18px;height:18px}
+.wb-ad-bulk-form{display:grid;gap:7px;font-size:13px}
+.wb-ad-bulk-form .wb-ad-bulk-options{display:grid;gap:5px 8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.wb-ad-bulk-form .wb-ad-bulk-options label{display:grid;gap:3px;min-width:0;color:#53625d;font-size:12px}
+.wb-ad-bulk-form :is(input:not([type=checkbox]),select){box-sizing:border-box;width:100%;min-width:0;height:36px;padding:5px 7px;border:1px solid #dae4df;background:#f7faf9;color:#18322a;border-radius:9px;font:inherit;appearance:auto}
+.wb-ad-bulk-form input::placeholder{color:#7a8586}
+.wb-ad-bulk-form .wb-ad-bulk-query{display:grid;grid-template-columns:minmax(0,.95fr) repeat(2,minmax(0,1fr));gap:5px;align-items:center;background:#f4f6f6;padding:7px;border-radius:10px}
+.wb-ad-bulk-query>small{font-size:11px;text-align:center;color:#53625d}
+.wb-ad-bulk-query>b{font-size:12px}
+.wb-ad-bulk-query input{text-align:center}
+.wb-ad-bulk-form .wb-ad-bulk-note{font-size:11px;color:#67727c;line-height:1.25;margin:0}
+.wb-ad-bulk-form .wb-ad-bulk-list{max-height:36dvh;overflow:auto;margin:0}
+.wb-ad-bulk-form .wb-ad-bulk-list label,.wb-ad-bulk-form .wb-ad-bulk-all{display:flex;align-items:center;gap:8px;padding:6px 2px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.wb-ad-bulk-form input[type=checkbox]{flex:none;width:17px;height:17px;margin:0;accent-color:#087355}
+.wb-ad-bulk-form .wb-ad-bulk-list small{font-size:11px;line-height:1.2}
+.wb-ad-bulk-form .wb-ad-bulk-apply{width:100%;margin:0;min-height:38px;padding:6px 9px;border-radius:10px;background:#078756;color:#fff;border:0;font-size:13px}
+.wb-ad-bulk-form [data-bulk-error]:empty{display:none}
 #adsWbPanel .wb-ad-filter-row{display:flex;align-items:center;gap:5px;margin:6px 0;min-width:0}
 #adsWbPanel .wb-ad-filter-row .ad-filters{flex:1;min-width:0;margin:0}
 #adsWbPanel .wb-ad-bulk-actions{flex:none;margin:0}
@@ -70,18 +82,25 @@ window.openWbAdsBulkSettings=function(){
   const time=rule.scheduleEnabled?esc(rule.startTime):'без расписания';
   return `<label><input type="checkbox" name="campaign" value="${id}"><span><b>${esc(row.name||('Кампания '+id))}</b><br><small class="muted">${limit} · ${time} · ${rule.lowStockMode==='pause'?'пауза при запасе < '+(rule.lowStockDays||5)+' дн.':'предупреждение при запасе < '+(rule.lowStockDays||5)+' дн.'}</small></span></label>`;
  }).join('');
- showSheet(`<h3>Массовые настройки · ${name}</h3><form data-market="${selected}" onsubmit="event.preventDefault();saveWbAdsBulkSettings(this)">
+ showSheet(`<h3 style="font-size:17px;margin:0 38px 10px 0">Массовые настройки · ${name}</h3><form class="wb-ad-bulk-form" data-market="${selected}" onsubmit="event.preventDefault();saveWbAdsBulkSettings(this)">
   <div class="wb-ad-bulk-options">
-   <label>Лимит в день, ₸<input name="dailyLimit" type="number" min="0" step="1" placeholder="Без изменений"></label>
+   <label>Лимит в день, ₸<input name="dailyLimit" type="number" min="0" step="1" inputmode="numeric" placeholder="—"></label>
    <label>Ежедневный запуск<select name="scheduleEnabled"><option value="">Без изменений</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
-   <label>Запас, дней<input name="lowStockDays" type="number" min="1" max="365" step="1" placeholder="Без изменений"></label>
+   <label>Запас, дней<input name="lowStockDays" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="—"></label>
    <label>Если запаса меньше<select name="lowStockMode"><option value="">Без изменений</option><option value="warn">Предупреждать</option><option value="pause">Ставить на паузу</option></select></label>
-   <label>Время запуска, Алматы<input name="startTime" type="time"></label>
+   <label>Запуск · Алматы<input name="startTime" type="time"></label>
+   <label>Автоисключение<select name="queryAutoExclude"><option value="">Без изменений</option><option value="on">Включить</option><option value="off">Выключить</option></select></label>
   </div>
-  <div class="muted">Пустое поле сохраняет текущую настройку. Лимит 0 ₸ отключает остановку по лимиту.</div>
-  <label><input type="checkbox" onchange="for(const input of this.form.querySelectorAll('[name=campaign]'))input.checked=this.checked"> Выбрать все кампании</label>
+  <div class="wb-ad-bulk-query">
+   <small></small><small>Показы</small><small>Минимум, шт.</small>
+   <b>Клики</b><input name="queryClickViews" aria-label="Показов для проверки кликов" type="number" inputmode="numeric" min="1" max="10000000" placeholder="—"><input name="queryMinClicks" aria-label="Минимум кликов" type="number" inputmode="numeric" min="0" max="10000000" placeholder="—">
+   <b>Корзина</b><input name="queryCartViews" aria-label="Показов для проверки корзин" type="number" inputmode="numeric" min="1" max="10000000" placeholder="—"><input name="queryMinCarts" aria-label="Минимум корзин" type="number" inputmode="numeric" min="0" max="10000000" placeholder="—">
+   <b>Иммунитет</b><input name="queryImmunity" aria-label="Показов после заказа" type="number" min="1" max="10000000" inputmode="numeric" placeholder="—"><span></span>
+  </div>
+  <p class="wb-ad-bulk-note">Пусто = без изменений. 0 отключает лимит или проверку кликов/корзин. Для старых процентных правил заполните все четыре порога.</p>
+  <label class="wb-ad-bulk-all"><input type="checkbox" onchange="for(const input of this.form.querySelectorAll('[name=campaign]'))input.checked=this.checked"> Все кампании (${campaigns.length})</label>
   <div class="wb-ad-bulk-list" onchange="this.closest('form').querySelector('[data-bulk-error]').textContent=''">${choices}</div>
-  <button class="btn dark" type="submit">Применить к выбранным</button>
+  <button class="btn wb-ad-bulk-apply" type="submit">Применить к выбранным</button>
   <div class="muted" data-bulk-error role="status"></div>
  </form>`);
 };
@@ -91,16 +110,26 @@ window.saveWbAdsBulkSettings=async function(form){
  const values=new FormData(form),campaignIds=values.getAll('campaign').map(Number);
  const limit=String(values.get('dailyLimit')||'').trim(),startTime=values.get('startTime');
  const schedule=values.get('scheduleEnabled'),stock=values.get('lowStockMode'),stockDays=String(values.get('lowStockDays')||'').trim();
- if(!campaignIds.length||(!limit&&!startTime&&!schedule&&!stock&&!stockDays)){
+ const queryPatch={};
+ for(const [key,name,min,label] of [['clickMinViews','queryClickViews',1,'Показы для кликов'],['minClicks','queryMinClicks',0,'Минимум кликов'],['minSamples','queryCartViews',1,'Показы для корзин'],['minCarts','queryMinCarts',0,'Минимум корзин'],['immunityViews','queryImmunity',1,'Иммунитет']]){
+  const raw=String(values.get(name)??'').trim();if(!raw)continue;
+  const value=Number(raw);if(!Number.isSafeInteger(value)||value<min||value>10000000){error.textContent=label+': целое число от '+min+' до 10 000 000.';return;}queryPatch[key]=value;
+ }
+ const auto=values.get('queryAutoExclude');
+ if(auto)queryPatch.autoExclude=auto==='on';
+ const hasQuery=Object.keys(queryPatch).length>0;
+ if(!campaignIds.length||(!limit&&!startTime&&!schedule&&!stock&&!stockDays&&!hasQuery)){
   error.textContent=campaignIds.length?'Выберите настройки для изменения.':'Выберите кампании.';
   return;
  }
  const body={campaignIds};
+ if(hasQuery)body.queryPatch=queryPatch;
  if(limit)body.dailyLimit=Number(limit);
  if(startTime)body.startTime=startTime;
  if(schedule)body.scheduleEnabled=schedule==='on';
  if(stock)body.lowStockMode=stock;
  if(stockDays){const days=Number(stockDays);if(!Number.isSafeInteger(days)||days<1||days>365){error.textContent='Запас: от 1 до 365 дней.';return;}body.lowStockDays=days;}
+ if(queryPatch.autoExclude===true&&!confirm('Включить автоисключение для выбранных кампаний? Запросы ниже порогов будут исключаться автоматически.'))return;
  form.dataset.saving='1';
  const button=form.querySelector('button[type=submit]');
  button.disabled=true;

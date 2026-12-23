@@ -4,6 +4,7 @@ import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readA
 import express from 'express';
 import {createWbAdGroups} from './wb-ad-groups.js';
 import {createWbQueryHistory} from './wb-query-history.js';
+import {queryRule,patchBulkQueryRule} from './wb-query-history-model.js';
 import { pool } from './db.js';
 import { config } from './config.js';
 import { credentialFor } from './connections.js';
@@ -842,11 +843,12 @@ wbAdsRouter.put('/promotion/limits/:market/:campaignId', asyncRoute(async (req, 
   res.json({ ok: true, market: marketName, campaignId: id, dailyLimit: limit, enabled, scheduleEnabled, startTime });
 }));
 
-async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null, scheduleEnabled = null, lowStockMode = null,lowStockDays=null} = {}) {
+async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, startTime = null, scheduleEnabled = null, lowStockMode = null,lowStockDays=null,queryPatch=null} = {}) {
   const reject = (message, status = 400) => Object.assign(new Error(message), {status});
   if (!allowed(marketName) || !Array.isArray(campaignIds) || !campaignIds.length
     || campaignIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw reject('Выберите кампании одного кабинета WB.');
-  if (dailyLimit === null && startTime === null && scheduleEnabled === null && lowStockMode === null && lowStockDays===null) throw reject('Выберите настройки для изменения.');
+  const limitsChanged=[dailyLimit,startTime,scheduleEnabled,lowStockMode,lowStockDays].some(value=>value!==null);
+  if (!limitsChanged && queryPatch===null) throw reject('Выберите настройки для изменения.');
   if (scheduleEnabled !== null && typeof scheduleEnabled !== 'boolean') throw reject('Неверная настройка расписания.');
   if (lowStockMode !== null && !['warn', 'pause'].includes(lowStockMode)) throw reject('Неверная настройка защиты запаса.');
   if(lowStockDays!==null&&(!Number.isSafeInteger(lowStockDays)||lowStockDays<1||lowStockDays>365))throw reject('Запас: целое число от 1 до 365 дней.');
@@ -861,8 +863,10 @@ async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, st
   const available = new Set(snapshot?.campaigns.filter(row => MANAGEABLE_CAMPAIGN_STATUSES.has(Number(row.status))).map(row => Number(row.id)));
   if (ids.some(id => !available.has(id))) throw reject('Список кампаний изменился. Обновите рекламу и выберите кампании заново.', 409);
 
-  // One statement keeps a bulk edit atomic, and updates only the supplied fields.
-  await pool.query(
+  // A limit-only edit keeps the existing single statement; query changes
+  // and any accompanying limits commit together.
+  const now=Date.now();
+  const writeLimits=async db=>{if(!limitsChanged)return;await db.query(
     `INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at,low_stock_mode,low_stock_days)
      SELECT $1,id,COALESCE($3::numeric,0),COALESCE($3::numeric>0,FALSE),COALESCE($6::boolean,FALSE),COALESCE($4::text,'09:00'),$5,COALESCE($7::text,'warn'),COALESCE($8::int,5)
      FROM unnest($2::bigint[]) AS picked(id) ORDER BY id
@@ -876,8 +880,28 @@ async function saveBulkAdsLimits(marketName, {campaignIds, dailyLimit = null, st
        low_stock_mode=COALESCE($7::text,wb_ad_limits.low_stock_mode),
        low_stock_days=COALESCE($8::int,wb_ad_limits.low_stock_days),
        updated_at=EXCLUDED.updated_at`,
-    [marketName, ids, dailyLimit, startTime, Date.now(), schedule, lowStockMode,lowStockDays],
-  );
+    [marketName, ids, dailyLimit, startTime, now, schedule, lowStockMode,lowStockDays],
+  );};
+
+  if(queryPatch===null)await writeLimits(pool);
+  else{
+    const db=await pool.connect();
+    try{
+      await db.query('BEGIN');
+      await db.query(`INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at)
+        SELECT $1,id,$3::jsonb,$4 FROM unnest($2::bigint[]) AS picked(id) ORDER BY id
+        ON CONFLICT(market,campaign_id) DO NOTHING`,[marketName,ids,JSON.stringify(queryRule()),now]);
+      const rows=(await db.query('SELECT campaign_id,rule FROM wb_query_rules WHERE market=$1 AND campaign_id=ANY($2::bigint[]) ORDER BY campaign_id FOR UPDATE',[marketName,ids])).rows;
+      if(rows.length!==ids.length)throw reject('Настройки кампаний изменились. Повторите действие.',409);
+      const patched=rows.map(row=>({id:Number(row.campaign_id),rule:patchBulkQueryRule(row.rule,queryPatch)}));
+      await writeLimits(db);
+      for(const {id,rule} of patched){
+        await db.query('UPDATE wb_query_rules SET rule=$3::jsonb,updated_at=$4 WHERE market=$1 AND campaign_id=$2',[marketName,id,JSON.stringify(rule),now]);
+        if(queryPatch.autoExclude===false)await db.query("UPDATE wb_query_exclusions SET state='cancelled',updated_at=$3 WHERE market=$1 AND campaign_id=$2 AND source='auto' AND state='pending'",[marketName,id,now]);
+      }
+      await db.query('COMMIT');
+    }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+  }
   return {ok: true, market: marketName, updated: ids.length};
 }
 
