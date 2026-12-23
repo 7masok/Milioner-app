@@ -9,14 +9,60 @@ const agents = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8')
 const adsServer = readFileSync(new URL('../src/wb-ads.js', import.meta.url), 'utf8');
 
 test('Advertising exposes the standard five period choices without changing other screens', () => {
-  assert.match(html, /id="adsPeriod" class="period"/);
-  assert.match(html, /data-ads-period="today"[^>]*>Сегодня<\/button>/);
-  assert.match(html, /data-ads-period="yesterday"[^>]*>Вчера<\/button>/);
-  assert.match(html, /data-ads-period="7"[^>]*>7 дней<\/button>/);
-  assert.match(html, /data-ads-period="30"[^>]*>30 дней<\/button>/);
-  assert.match(html, /data-ads-period="custom"[^>]*>Свой период<\/button>/);
+  const markup=html.slice(html.indexOf('<section id="ads"'),html.indexOf('<section id="settings"'));
+  const row=markup.match(/<div id="adsPickerRow" class="ad-select-row">([\s\S]*?)<\/div>/)[1];
+  assert.match(row, /<select id="adsMarketSelect"[^>]*onchange="setAdsMarket\(this.value\)"/);
+  assert.match(row, /<select id="adsPeriod"[^>]*onchange="adsSetPeriod\(this.value\)"/);
+  for(const [value,label] of [['today','Сегодня'],['yesterday','Вчера'],['7','7 дней'],['30','30 дней'],['custom','Свой период']])assert.ok(row.includes('<option value="'+value+'">'+label+'</option>'));
+  for(const [value,label] of [['WB','WB1'],['WB2','WB2'],['WB3','WB3'],['Kaspi','Kaspi']])assert.ok(row.includes('<option value="'+value+'">'+label+'</option>'));
+  assert.doesNotMatch(markup, /<h2>Реклама<\/h2>|data-ads-period=|data-ads-market=/);
+  assert.match(markup, /id="adsStockGuard"/);
+  assert.match(markup, /id="adsAllAuditButton"/);
   assert.match(html, /id="adsDateFrom" type="date"/);
   assert.match(html, /id="adsDateTo" type="date"/);
+});
+
+test('native market and period dropdowns preserve saved values, custom dates and hidden Kaspi WB controls',()=>{
+  const storage=new Map([['adsSelectedMarket','WB2'],['adsSelectedPeriod','30']]);
+  const nodes=new Map(),kaspiOption={},rowClasses=new Set();
+  const ctx=vm.createContext({
+    document:{getElementById(id){
+      if(!nodes.has(id))nodes.set(id,{style:{},classList:{toggle(k,v){if(v)rowClasses.add(k);else rowClasses.delete(k)}},querySelector:()=>kaspiOption});
+      return nodes.get(id);
+    }},
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+    adsDashboardData:null,renderAds(){ctx.renders=(ctx.renders||0)+1;},drawAdsDashboard(){ctx.draws=(ctx.draws||0)+1;},setTimeout,Intl,
+  });
+  const start=html.indexOf('function supportedAdsMarket('),end=html.indexOf('function adsDrrValue(',start);
+  vm.runInContext(html.slice(start,end)+';this.read=()=>({market:adsMarket,period:adsPeriod});',ctx);
+  ctx.syncAdsMarketView();
+  assert.deepEqual({...ctx.read()},{market:'WB2',period:'30'});
+  assert.equal(nodes.get('adsMarketSelect').value,'WB2');
+  assert.equal(nodes.get('adsPeriod').value,'30');
+  ctx.adsSetPeriod('custom');
+  assert.equal(nodes.get('adsPeriod').value,'custom');
+  assert.equal(nodes.get('adsCustomRange').style.display,'grid');
+  assert.equal(ctx.draws,1);
+  assert.equal(ctx.renders,undefined);
+  ctx.setAdsMarket('WB3');
+  assert.equal(storage.get('adsSelectedMarket'),'WB3');
+  assert.equal(nodes.get('adsPeriod').value,'custom');
+  assert.equal(ctx.renders,1);
+  ctx.setAdsMarket('Kaspi');
+  assert.equal(nodes.get('adsPeriod').hidden,true);
+  assert.equal(nodes.get('adsWbPanel').hidden,true);
+  assert.equal(nodes.get('adsKaspiPanel').hidden,false);
+  assert.equal(nodes.get('adsAllAuditButton').hidden,true);
+  assert.equal(rowClasses.has('kaspi-only'),true);
+  ctx.setAdsMarket('WB');
+  assert.equal(nodes.get('adsPeriod').hidden,false);
+  assert.equal(nodes.get('adsPeriod').value,'custom');
+  assert.equal(rowClasses.has('kaspi-only'),false);
+  ctx.WB3_ONLY=true;
+  ctx.setAdsMarket('Kaspi');
+  assert.equal(kaspiOption.hidden,true);
+  assert.equal(kaspiOption.disabled,true);
+  assert.equal(ctx.read().market,'WB');
 });
 
 test('Advertising period is persistent analysis state while the daily budget remains today-only', () => {
@@ -41,7 +87,7 @@ test('Passport defines the standard but explicitly forbids opportunistic mass al
 
 test('Kaspi has its own advertising tab and selects only the marketing connection endpoint', async () => {
   const markup = html.slice(html.indexOf('<section id="ads"'), html.indexOf('<section id="settings"'));
-  assert.match(markup, /data-ads-market="Kaspi"[^>]*>Kaspi<\/button>/);
+  assert.match(markup, /<option value="Kaspi">Kaspi<\/option>/);
   const kaspi = markup.slice(markup.indexOf('id="adsKaspiPanel"'), markup.indexOf('id="adsWbPanel"'));
   assert.match(kaspi, /id="kaspiMarketingButton"[^>]*openKaspiMarketing/);
   assert.match(kaspi, /showKaspiAdsHistory/);
