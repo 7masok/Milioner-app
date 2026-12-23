@@ -168,6 +168,19 @@ test('opening collection tracks idempotently without saving rules or applying ex
  }finally{await new Promise(r=>server.close(r));await db.close();}
 });
 
+test('served warehouse page injects the complete query settings module despite renderAds parameters',()=>{
+ const index=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ const module=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8').trim();
+ const page=withGrowthAnalyticsPage(index);
+ assert.ok(page.includes(module),'served HTML must contain the entire authoritative query UI, not the legacy fallback');
+ assert.equal(page.match(/async function openWbQueryHistory\(/g)?.length,1);
+ assert.match(page,/async function renderAds\(force=false\)\{/);
+ assert.doesNotMatch(page,/id="wbQueryPercent"/);
+ for(const id of ['wbQueryClickViews','wbQueryMinClicks','wbQueryMinimum','wbQueryCarts','wbQueryImmunity','wbQueryAuto','wqSettings','wbQueryFilter','wbQuerySort']){
+  assert.ok(page.includes('id="'+id+'"'),id+' must be accessible in the served page');
+ }
+});
+
 test('opening the panel starts collection automatically but does not overwrite edits or enable automation',async()=>{
  const html=withGrowthAnalyticsPage(readFileSync(new URL('../../index.html',import.meta.url),'utf8')),start=html.indexOf('async function openWbQueryHistory('),end=html.indexOf('\nfunction scheduleWbQueryPoll(',start),source=html.slice(start,end);
  assert.equal(html.match(/async function openWbQueryHistory\(/g)?.length,1);
