@@ -7,7 +7,7 @@ const wbQueryHistory=readFileSync(new URL('../../wb-query-history-v1.js',import.
 
 export function withGrowthAnalyticsPage(html){
   const queryStart=html.indexOf('let wbQueryView=null,');
-  const queryEnd=html.indexOf('async function renderAds(){',queryStart);
+  const queryEnd=html.indexOf('\nasync function renderAds(',queryStart);
   if(queryStart>=0&&queryEnd>queryStart)html=html.slice(0,queryStart)+wbQueryHistory+'\n'+html.slice(queryEnd);
   html=html.replaceAll("<section id=\"ads\"","<section id=\"analytics\" class=\"view\"><div id=\"growthAnalyticsRoot\"></div></section>\n<section id=\"ads\"");
   html=html.replaceAll("<button data-view=\"ads\">","<button data-view=\"analytics\"><span>↗</span>Аналитика</button><button data-view=\"ads\">");
