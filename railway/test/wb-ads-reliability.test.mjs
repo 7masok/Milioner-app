@@ -301,7 +301,7 @@ test('bulk settings module adds a toolbar button and sends only edited fields', 
     document:{
       head:{append(){}},
       getElementById:id=>id==='adsFilters'?filters:id==='wbAdBulkActions'?toolbar:id==='adsDetails_21'?{querySelector:()=>actions}:null,
-      createElement:()=>({children:[],setAttribute(){},append(...nodes){this.children.push(...nodes);},addEventListener(_event,fn){this.click=fn;}}),
+      createElement:()=>({children:[],setAttribute(key,value){this[key]=value;},append(...nodes){this.children.push(...nodes);},addEventListener(_event,fn){this.click=fn;}}),
     },
     adsMarket:'WB2',adsDashboardData:{campaigns:[{id:21,name:'Кампания от 20.11.2026',nameSource:'default'}]},
     drawAdsDashboard(){actions.children=[];},esc:String,wbAdsMoneyText:String,
@@ -312,7 +312,17 @@ test('bulk settings module adds a toolbar button and sends only edited fields', 
   context.window=context;
   vm.runInContext(module,context);
   context.drawAdsDashboard();
-  assert.deepEqual(toolbar.children.map(x=>x.textContent),['Выбрать кампании']);
+  assert.equal(toolbar.children.length,1);
+  const selectIcon=toolbar.children[0];
+  assert.equal(selectIcon['aria-label'],'Выбрать кампании');
+  assert.equal(selectIcon.title,'Выбрать кампании');
+  assert.match(selectIcon.innerHTML,/<svg[\s\S]*<rect[\s\S]*<path/);
+  assert.equal(selectIcon.textContent,undefined);
+  assert.equal(toolbar.hidden,false);
+  assert.match(module,/#adsWbPanel \.wb-ad-filter-row\{display:flex/);
+  assert.match(module,/\.wb-ad-filter-row \.ad-filters\{flex:1;min-width:0/);
+  assert.match(module,/wb-ad-bulk-actions>button\{[^}]*width:34px;height:34px/);
+  assert.match(readFileSync(new URL('../../index.html',import.meta.url),'utf8'),/<div class="wb-ad-filter-row"><div id="adsFilters" class="ad-filters"><\/div><\/div>/);
   assert.deepEqual(actions.children.map(x=>x.textContent),['Задать своё имя']);
   toolbar.children[0].click();
   assert.match(sheet,/Массовые настройки · WB2/);
