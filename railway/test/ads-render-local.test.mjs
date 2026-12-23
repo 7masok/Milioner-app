@@ -28,12 +28,15 @@ test('campaign card shows price-range badge without changing WB status or safety
  const priceRule={enabled:true,reason:'Цена вне диапазона',running:false,note:'Цена вне диапазона'};
  const row={status:11,priceRule};
  assert.equal(context.adsPriceRangeBadge(row),'Пауза по диапазону');
- assert.equal(context.adsPriceRangeBadge({...row,status:4}),'Цена вне диапазона');
+ assert.equal(context.adsPriceRangeBadge({...row,status:4}),'Пауза по диапазону');
+ assert.equal(context.adsPriceRangeBadge({...row,status:4,priceRule:{...priceRule,note:''}}),'Пауза по диапазону');
+ assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,note:'Пауза'}}),'Пауза по диапазону');
  assert.equal(context.adsPriceRangeBadge({...row,status:9}),'Вне диапазона · ждём паузу');
  for(const rule of [{manualPaused:true},{stockPaused:true},{weekPaused:true},{autoPaused:true,autoPausedDay:'2026-12-23'}]){
-  assert.equal(context.adsPriceRangeBadge({...row,rule}),'Цена вне диапазона');
+  assert.equal(context.adsPriceRangeBadge({...row,rule}),'');
+  assert.equal(context.adsPriceRangeBadge({...row,status:4,rule}),'');
  }
- assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,running:true}}),'Цена вне диапазона');
+ assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,running:true}}),'');
  assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,reason:'Нет свежей цены WB'}}),'');
  assert.equal(context.adsPriceRangeBadge({...row,priceRule:{...priceRule,reason:''}}),'');
  assert.equal(context.adsPriceRangeBadge({status:11}),'');
