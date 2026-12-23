@@ -17,15 +17,25 @@ test('Home header has final geometry in static HTML',()=>{
   const start=html.indexOf('<header>');
   const end=html.indexOf('</header>',start);
   const header=html.slice(start,end);
-  for(const id of ['stockAlertBell','syncNowButton','kaspiStatusRow','wb1StatusRow','wb2StatusRow','ozonStatusRow','cloudStatus']){
+  for(const id of ['stockAlertBell','syncNowButton','kaspiStatusRow','wb1StatusRow','wb2StatusRow','wb3StatusRow','ozonStatusRow','cloudStatus','warehouseSnapshotNote']){
     assert.match(header,new RegExp('id="'+id+'"'));
   }
   assert.match(header,/class="sync sync-compact" data-compact-built="1"/);
   assert.match(header,/class="head-actions"/);
   assert.doesNotMatch(header,/aiAssistantButton|GPT/);
+  assert.doesNotMatch(header,/class="title"|warehouse-logo|<span>Склад<\/span>/);
+  assert.match(header,/class="headrow">[\s\S]*class="compact-market-stack"[\s\S]*class="head-actions"[\s\S]*class="header-status-line"/);
+  assert.match(html,/#stockAlertBell\.stock-alert-button,#syncNowButton\{[^}]*border:1px solid var\(--line\)[^}]*color:#26313a/);
+  assert.match(html,/#stockAlertBell \.stock-alert-icon,#syncNowButton \.sync-now-icon\{[^}]*width:19px;height:19px[^}]*stroke-width:1.9/);
+  assert.match(header,/<svg class="stock-alert-icon" viewBox="0 0 24 24"/);
+  assert.match(header,/<svg class="sync-now-icon" viewBox="0 0 24 24"/);
+  const scope=readFileSync(new URL('../../warehouse-scope-v1.js',import.meta.url),'utf8');
+  assert.doesNotMatch(scope,/header \.title/);
+  assert.match(scope,/querySelector\('header'\)\?\.setAttribute\('aria-label', 'Инферно'\)/);
+
   const ai=readFileSync(new URL('../../ai-assistant-v1.js',import.meta.url),'utf8');
   assert.doesNotMatch(ai,/installButton|aiAssistantButton|insertBefore/);
-  assert.match(html,/#stockAlertBell\.stock-alert-button,#syncNowButton\{[^}]*flex:0 0 32px/);
+  assert.match(html,/#stockAlertBell\.stock-alert-button,#syncNowButton\{[^}]*flex:0 0 36px/);
   assert.match(html,/\.compact-cloud\{[^}]*width:76px;min-width:76px;flex:0 0 76px/);
   assert.match(html,/#cloudStatus\{[^}]*width:76px;min-width:76px/);
   assert.match(html,/\.compact-market-stack\{[^}]*flex-direction:row/);
