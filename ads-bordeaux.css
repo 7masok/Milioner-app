@@ -190,11 +190,12 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-utility-row .search::placeholder{color:var(--muted)}
 #prices.active :is(.price-icon,#priceSortMenuButton,.price-bulk-tools summary) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #prices.active .price-icon{padding:0;display:grid;place-items:center;background:var(--ad-soft);color:var(--ad-accent)}
-#prices.active .price-summary{gap:1px;margin:0 0 8px;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--ad-gradient);box-shadow:var(--ad-shadow)}
-#prices.active .price-summary .card{background:transparent;border:0;border-radius:0;box-shadow:none;padding:7px 4px;text-align:center;color:white;min-height:0}
-#prices.active .price-summary .card+.card{border-left:1px solid #ffffff38}
-#prices.active .price-summary .label{color:#fff;font-size:11px;line-height:1.2}
-#prices.active .price-summary .num{color:#fff;font-size:18px;line-height:1.25;margin:2px 0 0;font-weight:700}
+#prices.active .price-summary{display:flex;gap:5px;margin:0 0 8px;padding:1px 1px 3px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+#prices.active .price-summary::-webkit-scrollbar{display:none}
+#prices.active .price-summary .card{display:flex;flex:1 0 29%;min-width:88px;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:var(--ad-soft);border:1px solid var(--line);border-radius:10px;box-shadow:var(--ad-shadow);padding:7px 5px;text-align:center;color:var(--ad-accent);min-height:0;white-space:nowrap;cursor:pointer}
+#prices.active .price-summary .card[aria-pressed=true]{background:var(--ad-gradient);border-color:transparent;color:#fff}
+#prices.active .price-summary .label{color:inherit;font-size:11px;line-height:1.2}
+#prices.active .price-summary .num{color:inherit;font-size:18px;line-height:1.25;margin:0;font-weight:700}
 #prices.active .price-filter-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 7px}
 #prices.active .price-sort-control{display:flex;align-items:center;gap:2px}
 #prices.active .price-sort-control .btn,#prices.active .price-filter-row .chip,#prices.active .price-hidden-button{border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--text);min-height:36px;padding:6px 8px;font-size:11px;white-space:nowrap}

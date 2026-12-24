@@ -11,6 +11,7 @@ import { readWarehouseProducts } from './warehouse-products.js';
 import { decorateWbPromotionRows, requestWbPromotionDiscovery } from './wb-promotions.js';
 import { syncWeekGuard, decorateWbProtectionRows, protectionFor, syncWbPriceProtection, syncWbDiscountBlocks, syncWbPromoStops, setWbDiscountBlock, updateProtectionBaseline } from './wb-price-protection.js';
 import { decorateWbCardGroupRows } from './wb-card-groups.js';
+import { decorateWbPriceRangeRows } from './wb-price-ads.js';
 import { prepareWbPriceChange, nightUploadInFlight } from './wb-price-workbench.js';
 import { wbPriceSyncAction, wbPriceRetryAfterRead } from './wb-price-sync-policy.js';
 
@@ -780,12 +781,13 @@ async function listWbPrices(market) {
   const protectedRows = await decorateWbProtectionRows(market, scheduledRows);
   const grouped = await decorateWbCardGroupRows(market, protectedRows);
   const stocked = await decorateWbWarehouseStocks(market, grouped.rows);
+  const rowsWithRange = await decorateWbPriceRangeRows(pool, market, stocked.rows);
   return {
     ok: true,
     market,
     source: 'Снимок Railway · Wildberries Prices & Discounts API',
     fetchedAt: Number(snapshot?.fetchedAt || 0),
-    rows: stocked.rows,
+    rows: rowsWithRange,
     wbStockFetchedAt: stocked.fetchedAt,
     wbStockError: stocked.lastError,
     cardGroups: grouped.snapshot.cards,
