@@ -894,7 +894,7 @@ export function startWbPromotionLoop() {
     if (promoRunning) return;
     promoRunning = true;
     try {
-      for (const market of ['WB', 'WB2']) await syncWbPromotionsMarket(market);
+      for (const market of config.storeProfile==='WB3'?['WB']:['WB','WB2']) await syncWbPromotionsMarket(market);
     } catch (error) {
       console.error('WB promo loop failed', error);
     } finally {

@@ -1,4 +1,4 @@
-import {campaignReady,configureCampaign,pendingCampaigns,syncSetupArticles} from './wb-campaign-setup.js';
+import {campaignReady,configureCampaign,syncSetupArticles,refreshPendingSetup,pendingSetupSnapshot} from './wb-campaign-setup.js';
 import { priceAds } from './wb-price-ads.js';
 import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
 import express from 'express';
@@ -554,6 +554,8 @@ async function fetchCampaigns(marketName, previous) {
 }
 
 async function inventoryFor(marketName, campaigns, configured) {
+  // No inventory/ledger read is needed when there are no campaigns.
+  if(!campaigns?.length)return new Map();
   // Use the same campaign-specific horizon for display and enforcement.
   configured??=await rules(marketName);
   const now=Date.now();
@@ -637,7 +639,6 @@ async function saveSnapshot(marketName, value) {
      SET payload=EXCLUDED.payload,updated_at=EXCLUDED.updated_at,last_error='',next_attempt_at=0`,
     [marketName, JSON.stringify(value), now],
   );
-  await syncSetupArticles(pool,marketName,value.campaigns||[]).catch(e=>console.warn('WB setup articles',marketName,e.message));
   return { ...value, updatedAt: now, lastError: '', nextAttemptAt: 0 };
 }
 
@@ -656,7 +657,8 @@ async function setStoredCampaignStatus(marketName, campaignIdValue, status) {
        COALESCE((SELECT jsonb_agg(CASE WHEN (item->>'id')::bigint=$2
          THEN jsonb_set(item,'{status}',to_jsonb($3::int)) ELSE item END)
          FROM jsonb_array_elements(payload->'campaigns') item),'[]'::jsonb))
-     WHERE market=$1`,
+     WHERE market=$1 AND EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'campaigns') item
+       WHERE (item->>'id')::bigint=$2 AND (item->>'status')::int IS DISTINCT FROM $3::int)`,
     [marketName, campaignIdValue, status],
   );
 }
@@ -681,6 +683,8 @@ async function refreshMarket(marketName) {
       const { noChange, statsError: _statsError, ...result } = await fetchCampaigns(marketName, previous);
       if (noChange) return {...previous,listDelay:result.listDelay,statsDelay:result.statsDelay};
       const saved = await saveSnapshot(marketName, { market: marketName, day: localDate(), ...result, updatedAt:Math.max(result.listAt||0,result.statsAt||0,previous?.updatedAt||0) });
+      if(result.listAt&&result.listAt!==previous?.listAt)await refreshPendingSetup(pool,marketName);
+      if(result.listAt&&result.listAt!==previous?.listAt)await syncSetupArticles(pool,marketName,saved.campaigns||[]).catch(e=>console.warn('WB setup articles',marketName,e.message));
       if (!verifiedSnapshots.has(marketName)) verifiedSnapshots.add(marketName);
       return saved;
     } catch (error) {
@@ -784,12 +788,9 @@ function setupMarket(raw){
  return m;
 }
 wbAdsRouter.get('/promotion/setup/:market',requireTrustedOrigin,asyncRoute(async(req,res)=>{
- const m=setupMarket(req.params.market),items=await pendingCampaigns(pool,m);
- if(items.length){
-  const linked=new Set((await priceControl.records(m)).filter(r=>r.enabled).map(r=>Number(r.cid)));
-  for(const item of items)item.byPrice=linked.has(Number(item.id));
- }
- res.set('Cache-Control','no-store').json({ok:true,items});
+ const m=setupMarket(req.params.market),prepared=(await pendingSetupSnapshot(pool,[m]))[0];
+ if(!prepared)return res.status(503).json({ok:false,error:'Ожидаем сохранённый список кампаний'});
+ res.set('Cache-Control','no-store').json({ok:true,items:prepared.items});
 }));
 wbAdsRouter.put('/promotion/setup/:market/:id',requireTrustedOrigin,requireWritesEnabled,asyncRoute(async(req,res)=>{
  const m=setupMarket(req.params.market),id=Number(req.params.id);
@@ -998,7 +999,9 @@ wbAdsRouter.post('/promotion/actions/:market/:campaignId', asyncRoute(async (req
 }));
 
 async function enforce(marketName, snapshot, { allowSchedule = true, allowStarts = true } = {}) {
-  const [configured, inventory] = await Promise.all([rules(marketName), inventoryFor(marketName, snapshot?.campaigns || [])]);
+  if(!snapshot?.campaigns?.length)return;
+  const configured=await rules(marketName);
+  const inventory=await inventoryFor(marketName,snapshot.campaigns,configured);
   // Zero-stock protection also applies to campaigns without saved budget rules.
   for (const campaign of snapshot?.campaigns || []) if (!configured.has(Number(campaign.id)))
     configured.set(Number(campaign.id), { campaignId: Number(campaign.id), lowStockMode: 'warn' });
@@ -1220,7 +1223,8 @@ const wbCampaignGroups=createWbAdGroups({db:pool,snapshot:storedSnapshot,experim
 }});
 wbAdsRouter.use('/promotion/groups',wbCampaignGroups.router);
 
-const wbQueryHistory=createWbQueryHistory({db:pool,tokenFor,request,snapshot:storedSnapshot});
+const adMarkets=()=>config.storeProfile==='WB3'?['WB']:['WB','WB2'];
+const wbQueryHistory=createWbQueryHistory({db:pool,tokenFor,request,snapshot:storedSnapshot,markets:adMarkets()});
 wbAdsRouter.use('/promotion/queries',wbQueryHistory.router);
 
 export function startWbAdsLimitLoop() {
@@ -1230,7 +1234,7 @@ export function startWbAdsLimitLoop() {
     if(priceRunning)return;
     priceRunning=true;
     try{
-      for(const m of config.storeProfile==='WB3'?['WB']:['WB','WB2'])
+      for(const m of adMarkets())
         await priceControl.run(m).catch(e=>console.warn('WB price ads',m,e.message));
     }finally{priceRunning=false}
   };
@@ -1261,8 +1265,10 @@ export function startWbAdsLimitLoop() {
       const previous = await storedSnapshot(marketName);
       await enforce(marketName, previous, { allowSchedule: true, allowStarts: true });
       const snapshot = await refreshMarket(marketName);
-      await enforce(marketName, snapshot, { allowStarts: !snapshot?.lastError && !snapshot?.listDelay?.message && !snapshot?.statsDelay?.message });
-      await wbCampaignGroups.experiments.run(marketName);
+      // Reconcile again only when WB actually supplied new list/stat data.
+      // The independent one-minute rotation worker owns test transitions.
+      if(snapshot && (!previous || snapshot.listAt!==previous.listAt || snapshot.statsAt!==previous.statsAt || snapshot.day!==previous.day))
+        await enforce(marketName, snapshot, { allowStarts: !snapshot?.lastError && !snapshot?.listDelay?.message && !snapshot?.statsDelay?.message });
       const pendingRules=await rules(marketName);
       const retries=[Number(snapshot?.nextAttemptAt||0),Number(snapshot?.listDelay?.retryAt||0),Number(snapshot?.statsDelay?.retryAt||0),...[...pendingRules.values()].map(r=>Number(actionErrorInfo(r.lastActionError)?.retryAt)||0)].filter(at=>at>Date.now());
       if(retries.length){scheduleRetry(marketName,Math.min(...retries));return;}
@@ -1284,7 +1290,7 @@ export function startWbAdsLimitLoop() {
   };
   const run = async () => {
     // Cabinets run sequentially. If one is throttled, it cannot cause a burst on the other one.
-    for (const marketName of ['WB', 'WB2']) {
+    for (const marketName of adMarkets()) {
       await runMarket(marketName);
     }
   };
@@ -1292,7 +1298,7 @@ export function startWbAdsLimitLoop() {
   startupTimer.unref();
   // Rotation is independent of a throttled statistics refresh. Persisted retryAt
   // and row locks prevent duplicate actions and survive process restarts.
-  const experimentTimer=setInterval(()=>{void (async()=>{for(const m of ['WB','WB2'])await wbCampaignGroups.experiments.run(m);})().catch(e=>console.error('WB ad test worker',e));},60000);
+  const experimentTimer=setInterval(()=>{void (async()=>{for(const m of adMarkets())await wbCampaignGroups.experiments.run(m);})().catch(e=>console.error('WB ad test worker',e));},60000);
   experimentTimer.unref();
   const timer = setInterval(() => void run(), CHECK_MS);
   timer.unref();

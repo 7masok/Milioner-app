@@ -81,7 +81,7 @@ export function startWbDeliveryTariffLoop(){
   if(timer)return;
   const run=async()=>{
     if(running||!config.marketSyncEnabled)return;running=true;
-    try{for(const market of ['WB','WB2'])await syncWbDeliveryTariffs(market)}
+    try{for(const market of config.storeProfile==='WB3'?['WB']:['WB','WB2'])await syncWbDeliveryTariffs(market)}
     catch{console.warn('WB delivery tariff cache update failed')}finally{running=false}
   };
   setTimeout(run,20000).unref();timer=setInterval(run,60000);timer.unref();

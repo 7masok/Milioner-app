@@ -137,6 +137,7 @@ async function fetchServer(meta=false,retries=3){
       const response=await fetch(MILLIONER_API+'/api/warehouse-state'+(meta?'?meta=1':''),{cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
       let data={};try{data=await response.json()}catch{}
       if(!response.ok||data.ok===false)throw new Error(data.error||('HTTP '+response.status));
+      try{window.acceptWbSetup?.(data.adSetup)}catch(error){console.warn('WB setup UI',error.message)}
       return data;
     }catch(error){lastError=error;if(attempt+1<retries)await sleep(800*(attempt+1))}
     finally{clearTimeout(timer)}

@@ -110,3 +110,13 @@ test('WB3 alone returns the prepared Inferno calendar without daily payloads',as
   assert.equal(JSON.parse(data.snapshot.storeStarts).WB3,'2026-03-01');
  }
 });
+
+test('one metadata response contains all three shops and preserves WB campaign IDs without a warehouse namespace',async t=>{
+ const f=await fixture(t);
+ f.db.main.adSetup=[{market:'WB',items:[{id:'12',articles:[123]}]},{market:'WB2',items:[]}];
+ f.db.inferno.adSetup=[{market:'WB',items:[{id:'12',articles:[123]}]}];
+ const meta=await f.read('/warehouse-state?meta=1');
+ assert.equal(meta.state,undefined);
+ assert.deepEqual(meta.adSetup,[{market:'WB',items:[{id:'12',articles:[123]}]},{market:'WB2',items:[]},{market:'WB3',items:[{id:'12',articles:[123]}]}]);
+ assert.deepEqual(f.writes,[]);
+});

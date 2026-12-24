@@ -13,6 +13,44 @@ export async function pendingCampaigns(db,market){
  ORDER BY (c->>'id')::bigint`,[market]);
  return rows;
 }
+// One prepared pending-setup snapshot per shop. The hourly WB campaign-list
+// refresh owns recomputation; browser metadata reads only this prepared value.
+const setupCaches=new WeakMap();
+function setupCache(db,market){
+ let byMarket=setupCaches.get(db);if(!byMarket){byMarket=new Map();setupCaches.set(db,byMarket);}
+ if(!byMarket.has(market))byMarket.set(market,{loaded:false,items:null,flight:null,version:0});
+ return byMarket.get(market);
+}
+export async function refreshPendingSetup(db,market){
+ const entry=setupCache(db,market);
+ if(entry.flight)return entry.flight;
+ const version=entry.version;
+ entry.flight=(async()=>{
+  try{
+   const items=await pendingCampaigns(db,market);
+   if(items.length){
+    const linked=new Set((await db.query('SELECT cid FROM wb_price_ads WHERE market=$1 AND enabled AND cid IS NOT NULL',[market])).rows.map(r=>Number(r.cid)));
+    for(const item of items)item.byPrice=linked.has(Number(item.id));
+   }
+   if(entry.version===version)entry.items=items;
+  }catch(error){console.warn('WB setup snapshot',market,error.message);}
+  finally{entry.loaded=true;entry.flight=null;}
+  return entry.items;
+ })();
+ return entry.flight;
+}
+export async function pendingSetupSnapshot(db,markets){
+ const prepared=await Promise.all(markets.map(async market=>{
+  const entry=setupCache(db,market);
+  const items=entry.loaded?entry.items:await refreshPendingSetup(db,market);
+  return Array.isArray(items)?{market,items}:null;
+ }));
+ return prepared.filter(Boolean);
+}
+function removePreparedSetup(db,market,id){
+ const entry=setupCache(db,market);entry.version++;
+ if(Array.isArray(entry.items))entry.items=entry.items.filter(x=>Number(x.id)!==Number(id));
+}
 export async function configureCampaign(db,m,id,body,byPrice){
  if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(body.dailyLimit)||body.dailyLimit<1||body.dailyLimit>100000000)
   fail('Укажите дневной лимит в целых тенге');
@@ -37,6 +75,7 @@ export async function configureCampaign(db,m,id,body,byPrice){
    ON CONFLICT(market,campaign_id) DO UPDATE SET rule=excluded.rule,updated_at=excluded.updated_at`,[m,id,JSON.stringify(rule),now]);
   await trackSetupArticles(client,m,id,current.articles,now);
   await client.query('COMMIT');
+  removePreparedSetup(db,m,id);
  }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
 }
 async function trackSetupArticles(db,m,id,articles,now){

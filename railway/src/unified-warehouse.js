@@ -1,3 +1,4 @@
+import {sendLargeJson} from './large-json.js';
 import {preparedOverviewRange} from './business-report-overview.js';
 import {composeBusinessSelection,readPreparedOverviewPart,preparedOverviewResponse} from './business-dashboard-cache.js';
 import express from 'express';
@@ -28,7 +29,8 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
   const state=meta?undefined:mergeWarehouses(main.state,inferno.state);
   if(state)state.purchaseShipmentNumbers=await shipmentNumbers(state.purchases,inferno);
   res.set('X-Inferno-Available',inferno.unavailable?'false':'true');
-  res.json({ok:true,exists:main.exists!==false,revision,updatedAt:Math.max(Number(main.updatedAt)||0,Number(inferno.updatedAt)||0),state});
+  const adSetup=Array.isArray(main.adSetup)||Array.isArray(inferno.adSetup)?[...(main.adSetup||[]),...(!inferno.unavailable?scopeApiValue(inferno.adSetup||[]):[])]:undefined;
+  await sendLargeJson(req,res,{ok:true,exists:main.exists!==false,revision,updatedAt:Math.max(Number(main.updatedAt)||0,Number(inferno.updatedAt)||0),state,adSetup});
  }catch(error){next(error);}});
  router.put('/warehouse-state',async(req,res,next)=>{try{
   if((req.body.patch?req.body.unifiedWarehouseVersion:req.body.state?.settings?.unifiedWarehouseVersion)!==1)return res.status(409).json({ok:false,error:'unified-snapshot-required'});
@@ -66,7 +68,7 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
   url.searchParams.delete('market');
   const [main,child]=await Promise.all([selected==='WB3'?{orders:[]}:call(req,false,'/api/orders'+url.search),call(req,true,'/api/orders'+url.search).catch(error=>{if(selected==='WB3')throw error;return {orders:[],unavailable:true};})]);
   const orders=[...(main.orders||[]),...scopeApiValue(child.orders||[])].sort((a,b)=>(Number(b.creationDate)||0)-(Number(a.creationDate)||0));
-  res.json({...main,ok:true,orders,...(child.unavailable?{partialMarkets:['WB3']}:{})});
+  await sendLargeJson(req,res,{...main,ok:true,orders,...(child.unavailable?{partialMarkets:['WB3']}:{})});
  }catch(e){next(e);}});
  router.get('/market-status',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/market-status'),call(req,true,'/api/market-status').catch(()=>({markets:[{market:'WB',configured:null,unavailable:true}]}))]);res.json({...main,markets:[...(main.markets||[]),...scopeValue(child.markets||[])]});}catch(e){next(e);}});
  router.get('/connections',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/connections'),call(req,true,'/api/connections').catch(()=>({connections:[]}))]);res.json({...main,connections:[...(main.connections||[]),...(child.connections||[]).filter(x=>x.id==='WB').map(x=>({...x,id:'WB3',label:'WB3 · Инферно'}))]});}catch(e){next(e);}});

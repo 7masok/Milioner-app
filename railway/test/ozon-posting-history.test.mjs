@@ -34,3 +34,16 @@ test('compact browser history keeps accounting fields while excluding bulky unus
  assert.deepEqual(compact.postings.rows[0],posting('0',200));assert.ok(account.postings.rows[0].analytics_data);
  assert.ok(JSON.stringify(compact).length<JSON.stringify(account).length/20);
 });
+
+test('Ozon unchanged snapshot and header status avoid downloading full cached history',async()=>{
+ const {readOzonCacheResponse}=await import('../src/ozon-fbo.js');
+ let version='1';const requests=[];
+ const db={query:async(sql,args)=>{requests.push(sql);assert.deepEqual(args,[['a']]);return {rows:[{account:'a',updated_at:100,version,...(sql.includes('SELECT account,payload')?{payload:{account:'a',postings:{rows:[{posting_number:'p',products:[]}],from:'2026-01-01'}}}:{})}]}}};
+ const first=await readOzonCacheResponse(db,[{id:'a'}],{compact:true});
+ assert.equal(first.accounts[0].postings.rows.length,1);assert.equal(requests.length,1);
+ const same=await readOzonCacheResponse(db,[{id:'a'}],{revision:first.revision,syncing:true});
+ assert.equal(same.unchanged,true);assert.equal(same.syncing,true);assert.equal(same.accounts,undefined);assert.equal(requests.length,2);
+ const status=await readOzonCacheResponse(db,[{id:'a'}],{statusOnly:true});assert.deepEqual(status.accounts,[{account:'a'}]);
+ assert.ok(!requests.at(-1).includes('payload'));
+ version='2';const changed=await readOzonCacheResponse(db,[{id:'a'}],{revision:first.revision});assert.notEqual(changed.revision,first.revision);assert.equal(changed.accounts.length,1);
+});

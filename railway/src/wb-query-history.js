@@ -23,7 +23,10 @@ function newQueryAnchor(earliest,historyStart,today){
 }
 export async function replaceQueryWindow(db,job,rows,now){
  await db.query('DELETE FROM wb_query_stats WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[job.market,job.campaign_id,job.nm_id,job.date_from]);
- for(const r of rows)await db.query(`INSERT INTO wb_query_stats(market,campaign_id,nm_id,date_from,query,views,clicks,cart_adds,orders,spend,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[job.market,job.campaign_id,job.nm_id,job.date_from,r.query,r.views,r.clicks,r.cartAdds,r.orders,r.spend,r.currency]);
+ if(rows.length)await db.query(`INSERT INTO wb_query_stats(market,campaign_id,nm_id,date_from,query,views,clicks,cart_adds,orders,spend,currency)
+ SELECT $1,$2,$3,$4,r.query,r.views,r.clicks,r."cartAdds",r.orders,r.spend,r.currency
+ FROM jsonb_to_recordset($5::jsonb) AS r(query text,views bigint,clicks bigint,"cartAdds" bigint,orders bigint,spend numeric,currency text)`,
+ [job.market,job.campaign_id,job.nm_id,job.date_from,JSON.stringify(rows)]);
  await db.query('UPDATE wb_query_windows SET synced_at=$5,last_error=\'\',attempted_at=$5 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND date_from=$4',[job.market,job.campaign_id,job.nm_id,job.date_from,now]);
  // The collector loads newest windows first. Older backfill is not new exposure.
  if(Number(job.synced_at)===0)await db.query(`UPDATE wb_query_immunity b SET
@@ -60,8 +63,8 @@ export const QUERY_TOTALS_SQL=`SELECT s.nm_id::text AS "nmId",s.query,
  FROM wb_query_stats s JOIN wb_query_windows w USING(market,campaign_id,nm_id,date_from)
  LEFT JOIN wb_query_immunity b USING(market,campaign_id,nm_id,query)
  WHERE s.market=$1 AND s.campaign_id=$2 GROUP BY s.nm_id,s.query`;
-export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.now,schedule=fn=>{const timer=setTimeout(fn,0);timer.unref();}}){
- const router=express.Router();router.use(noStore,requireConfiguredSession,requireTrustedOrigin);let busy=false,timer;
+export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB','WB2'],clock=Date.now,schedule=fn=>{const timer=setTimeout(fn,0);timer.unref();}}){
+ const router=express.Router();router.use(noStore,requireConfiguredSession,requireTrustedOrigin);let busy=false,timer;const planned=new Map(),planGenerations=new Map();
  async function transaction(fn){const c=await db.connect();try{await c.query('BEGIN');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  async function wbCall(market,path,body){
   const token=await tokenFor(market);if(!token)throw Error('Не настроен токен WB');
@@ -76,7 +79,7 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
   }
  }
  async function campaign(market,id){const s=await snapshot(market);const c=s?.campaigns?.find(x=>Number(x.id)===id);if(!c)throw Object.assign(Error('Кампания не найдена в сохранённых данных WB'),{status:404});return c;}
- async function track(market,id){const c=await campaign(market,id);if(!Array.isArray(c.nmIds)||!c.nmIds.length)throw Object.assign(Error('WB ещё не вернул артикулы кампании. Дождитесь обновления рекламы.'),{status:409});const today=queryDay(clock());for(const nm of c.nmIds||[]){const n=identifier(nm);await db.query(`INSERT INTO wb_query_sources(market,campaign_id,nm_id,first_day) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[market,id,n,newQueryAnchor(shiftDay(today,-29),c.historyStart,today)]);}return c;}
+ async function track(market,id){const c=await campaign(market,id);if(!Array.isArray(c.nmIds)||!c.nmIds.length)throw Object.assign(Error('WB ещё не вернул артикулы кампании. Дождитесь обновления рекламы.'),{status:409});const today=queryDay(clock());for(const nm of c.nmIds||[]){const n=identifier(nm);await db.query(`INSERT INTO wb_query_sources(market,campaign_id,nm_id,first_day) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[market,id,n,newQueryAnchor(shiftDay(today,-29),c.historyStart,today)]);}planned.delete(market);planGenerations.set(market,(planGenerations.get(market)||0)+1);return c;}
  async function totals(market,id){return (await db.query(QUERY_TOTALS_SQL,[market,id])).rows;}
  async function getRule(market,id){const r=await db.query('SELECT rule FROM wb_query_rules WHERE market=$1 AND campaign_id=$2',[market,id]);return queryRule(r.rows[0]?.rule);}
  async function list(market,id,{q='',filter='',sort='',page=1}={}){
@@ -129,6 +132,11 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
  async function syncOne(market){
   const today=queryDay(clock()),earliest=shiftDay(today,-29);
   const campaigns=(await snapshot(market))?.campaigns||[];
+  // Rebuild the window plan when membership/day changes, on explicit tracking,
+  // or at least every 15 minutes. Cooldowns and pending commands still run each minute.
+  const signature=JSON.stringify([today,campaigns.map(c=>[c.id,c.status,c.paymentType,c.nmIds,c.historyStart])]);
+  const prior=planned.get(market),generation=planGenerations.get(market)||0;
+  if(!prior||prior.signature!==signature||clock()-prior.at>=15*60*1000){
   // Collect all eligible CPM/CPC campaigns, even if the owner never opens their
   // query panel. Tracking does not create or change exclusion rules.
   for(const c of campaigns.filter(x=>[7,9,11].includes(Number(x.status))&&['cpm','cpc'].includes(String(x.paymentType).toLowerCase()))){
@@ -140,7 +148,7 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
   const sources=(await db.query('SELECT * FROM wb_query_sources WHERE market=$1',[market])).rows;
   const saved=(await db.query('SELECT campaign_id,nm_id,date_from::text AS f,date_to::text AS t FROM wb_query_windows WHERE market=$1',[market])).rows;
   const byCampaign=new Map(campaigns.map(c=>[Number(c.id),c]));
-  const cpcIds=campaigns.filter(c=>String(c.paymentType).toLowerCase()==='cpc').map(c=>Number(c.id));const known=new Map(saved.map(w=>[[w.campaign_id,w.nm_id,w.f].join(':'),w.t]));
+  const known=new Map(saved.map(w=>[[w.campaign_id,w.nm_id,w.f].join(':'),w.t]));
   const windows=[];
   for(const source of sources){
    const original=String(source.first_day instanceof Date?source.first_day.toISOString():source.first_day).slice(0,10);
@@ -159,10 +167,14 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
    SELECT $1,campaign_id,nm_id,date_from,date_to FROM jsonb_to_recordset($2::jsonb)
     AS w(campaign_id bigint,nm_id bigint,date_from date,date_to date)
    ON CONFLICT(market,campaign_id,nm_id,date_from) DO UPDATE SET date_to=GREATEST(wb_query_windows.date_to,EXCLUDED.date_to)`,[market,JSON.stringify(windows)]);
+  if((planGenerations.get(market)||0)===generation)planned.set(market,{signature,at:clock(),sourceCount:sources.length});
+  }
   // Historical segments are collected once if available, then remain frozen.
   // Recent missing segments first, older ones next; failed old requests retry
   // slowly (one day) and keep the gap visible. No daily reset of accumulated totals.
-  const token=await tokenFor(market);if(!token||!sources.length)return;
+  if(!planned.get(market)?.sourceCount)return;
+  const token=await tokenFor(market);if(!token)return;
+  const cpcIds=campaigns.filter(c=>String(c.paymentType).toLowerCase()==='cpc').map(c=>Number(c.id));
   const scope=createHash('sha256').update(token).digest('hex');
   const cooldowns=(await db.query('SELECT scope,next_at FROM wb_query_cooldowns WHERE scope=ANY($1::text[])',[[scope+':/adv/v0/normquery/stats',scope+':/adv/v1/normquery/stats']])).rows;
   const open=path=>!cooldowns.some(x=>x.scope===scope+':'+path&&Number(x.next_at)>clock());
@@ -235,6 +247,6 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,clock=Date.no
   }
  }
  async function collectNow(market){if(busy)return;busy=true;try{await syncOne(market);}catch(e){console.warn('WB query collection',market,e.message);}finally{busy=false;}}
- async function tick(){if(busy)return;busy=true;try{for(const m of ['WB','WB2']){try{await syncOne(m);await autoQueue(m);await exclusionsOne(m);}catch(e){console.warn('WB query history',m,e.message);}}}finally{busy=false;}}
+ async function tick(){if(busy)return;busy=true;try{for(const m of markets){try{await syncOne(m);await autoQueue(m);await exclusionsOne(m);}catch(e){console.warn('WB query history',m,e.message);}}}finally{busy=false;}}
  return {router,tick,start(){if(timer)return;timer=setInterval(()=>void tick(),60*1000);timer.unref();const start=setTimeout(()=>void tick(),120000);start.unref();}};
 }

@@ -622,3 +622,17 @@ test('stepped minima are based only on post-order impressions after immunity',()
  assert.equal(queryVerdict(row(1199,11,5),rule).state,'good');
  assert.equal(queryVerdict(row(1200,12,5),rule).state,'poor');
 });
+
+test('query worker skips nonexistent cabinet and reuses unchanged window plan without skipping real collection',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z');const sql=[],markets=[],calls=[];
+ const pg={query:(q,...args)=>{sql.push(q);return db.query(q,...args)},connect:async()=>({query:(q,...args)=>{sql.push(q);return db.query(q,...args)},release(){}})};
+ try{
+  const controller=createWbQueryHistory({db:pg,markets:['WB'],clock:()=>now,tokenFor:async m=>'plan-token',snapshot:async m=>{markets.push(m);return {campaigns:[{id:1,status:9,paymentType:'cpm',nmIds:[2],historyStart:'2026-10-01'}]}},request:async(url,token,opts)=>{calls.push(url);return {stats:[{advert_id:1,nm_id:2,stats:[{norm_query:'x',views:100,clicks:1,atbs:1,orders:0}]}]}}});
+  await controller.tick();
+  const planReads=()=>sql.filter(q=>q.includes('SELECT campaign_id,nm_id,date_from::text AS f')).length;
+  const initial=planReads();assert.equal(initial,1);assert.equal(calls.length,1);
+  now+=60000;await controller.tick();assert.equal(planReads(),initial);assert.equal(calls.length,1);
+  now+=15*60000;await controller.tick();assert.equal(planReads(),initial+1);assert.ok(calls.length>=2);
+  assert.deepEqual(markets,['WB','WB','WB']);
+ }finally{await db.close()}
+});

@@ -76,7 +76,7 @@ function scheduleWbQueryPoll(request){
  clearTimeout(wbQueryPollTimer);wbQueryPollTimer=setTimeout(async()=>{if(request!==wbQueryRequest||!wbQueryView||!document.getElementById('modal')?.classList.contains('open')||!document.getElementById('wbQueryPanel'))return;
   if(document.visibilityState!=='hidden'&&!wbQueryView.saving&&!WB_QUERY_FORM_FIELDS.includes(document.activeElement?.id)){await reloadWbQueryHistory(true);return;}
   scheduleWbQueryPoll(request);
- },15000);
+ },60000);
 }
 
 function wbQueryHistoryUrl(v){

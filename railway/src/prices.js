@@ -1232,7 +1232,7 @@ export function startWbPriceSyncLoop() {
     if (wbPriceSyncRunning) return;
     wbPriceSyncRunning = true;
     try {
-      for (const market of ['WB', 'WB2']) await syncWbPriceMarket(market);
+      for (const market of config.storeProfile==='WB3'?['WB']:['WB','WB2']) await syncWbPriceMarket(market);
     } catch (error) {
       console.error('WB price sync loop failed', error);
     } finally {
