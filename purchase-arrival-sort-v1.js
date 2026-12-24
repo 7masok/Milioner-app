@@ -183,7 +183,7 @@ if(typeof inventoryForm==='function'){
   }
   function applyWarehouseCount(p,actual,unit){
     const {total,reserved}=warehouseCountFields(p),delta=actual-total;
-    if(!delta)return;
+    if(!delta){window.recordWarehouseCountMatch?.(p,actual);return;}
     if(delta<0&&actual<reserved)throw Error('На складе зарезервировано для FBO '+reserved+' шт. Сначала освободите резерв для недостающего товара.');
     if(!Number.isFinite(actual*unit))throw Error('Проверьте себестоимость.');
     const used=[],now=Date.now();
@@ -198,7 +198,7 @@ if(typeof inventoryForm==='function'){
       if(need)throw Error('Складские партии изменились. Откройте инвентаризацию заново.');
     }
     const movement=log('инвентаризация',p.id,delta,'На складе · было '+total+', стало '+actual+' шт.');
-    movement.stockScope='at_warehouse';
+    movement.stockScope='at_warehouse';movement.countProductName=String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):'');
     if(delta>0){
       const lot={id:id(),productId:p.id,status:'at_warehouse',qty:delta,remainingQty:0,
         unitCost:unit,landedUnitCost:unit,buyTotal:unit*delta,delivery:0,date:now,warehouseReceivedAt:now,
@@ -262,7 +262,6 @@ if(typeof inventoryForm==='function'){
     const qty=document.getElementById('iq')?.value,cost=document.getElementById('icost')?.value,actual=Number(qty),unit=Number(cost);
     if(!p||isBundleProduct(p)||!String(qty??'').trim()||!Number.isSafeInteger(actual)||actual<0||!String(cost??'').trim()||!Number.isFinite(unit)||unit<0||!Number.isFinite(actual*unit))return alert('Укажите целое количество от 0 и себестоимость от 0.');
     if(loadedCount?.productId!==p.id||loadedCount.signature!==warehouseCountSignature(p))return alert('Склад изменился. Откройте инвентаризацию заново.');
-    if(actual===warehouseCountFields(p).total){if(close){closeModal();render();}else alert('Фактический остаток совпадает с учётом.');return;}
     try{applyWarehouseCount(p,actual,unit);}catch(error){return alert(error.message);}
     save();if(close){closeModal();render();}
   };

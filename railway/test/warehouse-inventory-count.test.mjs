@@ -57,3 +57,13 @@ test('stale warehouse count requires reopening the form before writing',()=>{
  f.state.purchases[0].qty=6;f.fields.iq.value='10';f.ctx.doInventory();
  assert.match(f.alerts.at(-1),/Склад изменился/);assert.equal(f.saves,0);
 });
+
+test('an exact warehouse count records history without a false movement, purchase or stock change',()=>{
+ const f=fixture(),before=structuredClone(f.state);
+ const recorded=[];f.ctx.window.recordWarehouseCountMatch=(p,qty)=>recorded.push([p.id,qty]);
+ f.ctx.inventoryForm(f.product.id,'at_warehouse');
+ f.ctx.doInventory(false);
+ assert.deepEqual(recorded,[['coffee',8]]);
+ assert.deepEqual(f.state,before);assert.equal(f.saves,1);
+ assert.equal(stockLedgerViolation(before,f.state),null);
+});

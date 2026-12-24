@@ -14,3 +14,43 @@ test('unconfirmed cloud save preserves form and prevents duplicate movements',as
 test('calculation failure restores every row and ledger before saving',async()=>{const f=fixture(),before=JSON.stringify(f.c.state);f.boxes.sizeInventoryQty0.value='1';f.boxes.sizeInventoryQty1.value='0';let n=0;f.c.fifoConsume=()=>{if(++n===2)throw Error('fixture')};await f.c.saveSizeInventory();assert.equal(JSON.stringify(f.c.state),before);assert.equal(f.saves,0);assert.equal(f.boxes.sizeInventorySave.disabled,false)});
 
 test('unrelated sync does not invalidate a count and retry recognizes a confirmed movement',async()=>{const f=fixture({push:false});f.c.state.products[1].wbVariant={stockObservation:{amount:12}};f.c.state.movements.push({id:'other',productId:'foreign'});f.boxes.sizeInventoryQty0.value='1';await f.c.saveSizeInventory();assert.equal(f.saves,1);assert.equal(f.closed,0);f.c.warehouseLastCloudSnapshot=structuredClone(f.c.state);await f.c.saveSizeInventory();assert.equal(f.closed,1);assert.equal(f.saves,1);assert.equal(f.c.state.movements.length,3);});
+
+test('single count retry confirms the original history-only operation and does not apply it again',async()=>{
+ const f=fixture({push:false});let applied=0;
+ const status={textContent:''},button={disabled:false,isConnected:true,closest:()=>({querySelectorAll:()=>[],querySelector:()=>status})};
+ const apply=()=>{applied++;f.c.state.settings={warehouseCountHistory:{original:{at:1}}};f.c.save()};
+ await f.c.confirmStockAdjustment(button,apply);
+ assert.equal(applied,1);assert.equal(button.disabled,false);assert.match(status.textContent,/Нет подтверждения/);
+ await f.c.confirmStockAdjustment(button,apply);
+ assert.equal(applied,1);assert.equal(f.saves,1);assert.equal(f.closed,0);
+ f.c.warehouseLastCloudSnapshot=structuredClone(f.c.state);
+ await f.c.confirmStockAdjustment(button,apply);assert.equal(f.closed,1);assert.equal(applied,1);
+});
+test('all-size confirmation saves only history events if every warehouse amount matches',async()=>{
+ const f=fixture({push:false});let applied=0;
+ f.c.applyInventoryCount=(p,actual)=>{applied++;const settings=f.c.state.settings||(f.c.state.settings={});(settings.warehouseCountHistory||(settings.warehouseCountHistory={}))[p.id]={before:actual,after:actual}};
+ await f.c.saveSizeInventory();await f.c.saveSizeInventory();
+ assert.equal(applied,2);assert.equal(f.saves,1);assert.equal(f.closed,0);assert.equal(f.c.state.movements.length,0);
+ f.c.warehouseLastCloudSnapshot=structuredClone(f.c.state);await f.c.saveSizeInventory();
+ assert.equal(applied,2);assert.equal(f.closed,1);
+});
+
+test('confirmed single and all-size inventory hand off to the original alert list without closing it',async()=>{
+ const f=fixture(),status={textContent:''},button={disabled:false,isConnected:true,closest:()=>({querySelectorAll:()=>[],querySelector:()=>status})};
+ let returned=0;
+ f.c.window.finishStockAlertInventory=()=>{returned++;return true};
+ await f.c.confirmStockAdjustment(button,()=>{f.c.state.movements.push({id:'new-count'});f.c.save()});
+ assert.equal(returned,1);assert.equal(f.closed,0);
+ await f.c.saveSizeInventory();assert.equal(returned,2);assert.equal(f.closed,0);
+});
+test('recount modal pin survives scope re-render; cross closes and clears pin',()=>{
+ const sheet={dataset:{stockAlertPinned:'1',stockAlertInventoryReturn:'recount'},classList:{toggle(){},contains:()=>false},innerHTML:''};
+ let open=true;
+ const modal={classList:{add:()=>open=true,remove:()=>open=false,contains:()=>open}};
+ const ctx={document:{getElementById:id=>id==='sheet'?sheet:modal},pendingPurchaseDestinationDraft:null};
+ vm.runInNewContext(html.slice(html.indexOf('function showSheet(x)'),html.indexOf('async function connectionsRequest'))+'\n'+html.slice(html.indexOf('function closeModal()'),html.indexOf("document.addEventListener('keydown',event=>{if(event.key==='Escape'")),ctx);
+ ctx.showSheet('<input id="iq">');assert.equal(sheet.dataset.stockAlertInventoryReturn,'recount');assert.equal(sheet.dataset.stockAlertPinned,'1');
+ ctx.closeModal();assert.equal(open,false);assert.equal(sheet.dataset.stockAlertPinned,undefined);assert.equal(sheet.dataset.stockAlertInventoryReturn,undefined);
+ sheet.dataset.stockAlertPinned='1';sheet.dataset.stockAlertInventoryReturn='recount';ctx.showSheet('<h3>Другое окно</h3>');assert.equal(sheet.dataset.stockAlertPinned,undefined);assert.equal(sheet.dataset.stockAlertInventoryReturn,undefined);
+ assert.match(html,/id="modal" class="modal" onclick="if\(event.target===this&&!document.getElementById\('sheet'\)\?\.dataset\?\.stockAlertPinned\)closeModal\(\)"/);
+});
