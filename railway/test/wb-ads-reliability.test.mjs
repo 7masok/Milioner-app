@@ -488,3 +488,11 @@ test('stock pause resumes only after purchase and reserve, never under manual st
   if(h.calls.length)assert.match(h.calls[0],/start\?id=1$/);
  }
 });
+
+test('WB3 runs only its own cabinet and an empty campaign snapshot does not hydrate inventory',async()=>{
+ const h=harness();assert.deepEqual([...vm.runInContext('adMarkets()',h.context)],['WB','WB2']);
+ h.context.config.storeProfile='WB3';assert.deepEqual([...vm.runInContext('adMarkets()',h.context)],['WB']);
+ const before=h.queries.length;
+ await h.api.enforce('WB',{campaigns:[]});assert.equal(h.queries.length,before);
+ assert.match(source,/AND \(item->>'status'\)::int IS DISTINCT FROM \$3::int/);
+});

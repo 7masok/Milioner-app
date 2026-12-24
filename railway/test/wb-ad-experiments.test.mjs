@@ -164,3 +164,12 @@ test('hourly campaign report under cap is valid at 43 min but cannot bypass budg
  assert.equal(await gate(),'');row.maxTodaySpend=100;assert.match(await gate(),/лимит уже/);
  row.maxTodaySpend=5;row.statsUpdatedAt=Date.now()-71*60000;assert.match(await gate(),/свежие/);
 });
+
+test('stable running test reads one cached status per tick, while real switches still require confirmation',async()=>{
+ const f=ioFixture({1:9,2:11,3:11});let reads=0;
+ const read=f.io.read;f.io.read=async ids=>{reads++;return read(ids)};
+ let r=await advanceExperiment(plan,{},f.io,plan.startAt);
+ assert.equal(r.state,'running');assert.equal(reads,1);assert.deepEqual(f.calls,[]);
+ reads=0;r=await advanceExperiment(plan,r,f.io,plan.startAt+DAY);
+ assert.equal(r.state,'running');assert.deepEqual(f.calls,[[1,'pause'],[2,'start']]);assert.equal(reads,3);
+});

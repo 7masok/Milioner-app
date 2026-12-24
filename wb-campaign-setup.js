@@ -1,9 +1,10 @@
 (()=>{
- let started=false,checking=false,saving=false,current,dialog,again=false;
- const queues=new Map();
+ let started=false,saving=false,current,dialog;
+ const queues=new Map(),savedKeys=new Set();
  const path=m=>'/api/promotion/setup/'+m;
  const key=c=>c.market+':'+c.id;
  function display(){
+  if(!started||document.hidden)return;
   const items=Array.from(queues.values()).flat();
   if(current&&items.some(c=>key(c)===key(current)))return;
   if(dialog){dialog.close();dialog.remove();dialog=null}
@@ -50,32 +51,28 @@
    try{
     const result=await adsApi(path(c.market)+'/'+c.id,{method:'PUT',body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
     if(result.ok!==true)throw Error('Сохранение не подтверждено');
-    queues.set(c.market,queues.get(c.market).filter(x=>key(x)!==key(c)));
+    savedKeys.add(key(c));
+    queues.set(c.market,(queues.get(c.market)||[]).filter(x=>key(x)!==key(c)));
     display();
     if(document.querySelector('#ads.active')&&adsMarket===c.market)queueAdsRender();
    }catch(err){note.textContent=err.message||'Не удалось сохранить';b.disabled=false;b.textContent='Повторить сохранение'}
-   finally{saving=false;void check()}
+   finally{saving=false}
   };
   document.body.append(d);d.showModal();
  }
- async function check(){
-  if(!started||document.hidden||saving)return;
-  if(checking){again=true;return}
-  checking=true;
-  const markets=window.WB3_ONLY?['WB']:window.unifiedWarehouseEnabled?['WB','WB2','WB3']:['WB','WB2'];
-  try{
-   await Promise.allSettled(markets.map(async market=>{
-    const r=await adsApi(path(market),{cache:'no-store',signal:AbortSignal.timeout(12000)});
-    if(saving||!Array.isArray(r.items))return;
-    queues.set(market,r.items.map(item=>({...item,market})));
-    display();
-   }));
-  }finally{checking=false;if(again){again=false;void check()}}
- }
- window.checkWbSetup=check;
+ // No polling endpoint. Reuse the warehouse's existing revision/metadata
+ // response; the server prepares new-campaign data alongside the WB list.
+ window.acceptWbSetup=prepared=>{
+  if(!Array.isArray(prepared)||saving)return;
+  for(const data of prepared){
+   if(!['WB','WB2','WB3'].includes(data?.market)||!Array.isArray(data.items))continue;
+   queues.set(data.market,data.items.map(item=>({...item,market:data.market})).filter(c=>!savedKeys.has(key(c))));
+  }
+  display();
+ };
+ window.checkWbSetup=display;
  window.startWbSetup=()=>{
   if(started)return;started=true;
-  document.addEventListener('visibilitychange',check);window.addEventListener('online',check);
-  setInterval(check,30000);void check();
+  document.addEventListener('visibilitychange',display);display();
  };
 })();

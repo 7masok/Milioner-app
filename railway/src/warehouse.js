@@ -5,6 +5,8 @@ import {trackNewPurchaseLots} from './purchase-sale-lots.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import { pool, transaction } from './db.js';
+import { config } from './config.js';
+import { pendingSetupSnapshot } from './wb-campaign-setup.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
 import { stockLedgerViolation } from './warehouse-ledger.js';
 import { pruneWarehouseBackups } from './warehouse-backups.js';
@@ -185,7 +187,8 @@ warehouseRouter.get('/warehouse-state', requireTrustedOrigin, asyncRoute(async (
     const state = metaOnly ? undefined : await hydrateWarehouseProducts(client, await hydrateKaspiAdExpenses(client, await hydrateWarehouseReservations(client, await hydrateWarehouseSales(client, await hydrateWarehousePurchases(client, await hydrateWarehouseMovements(client, parseWarehousePayload(row.payload)))))));
     return { row, state };
   });
-  if (!result) return res.json({ ok: true, exists: false, revision: 0, updatedAt: null, state: metaOnly ? undefined : null });
+  const adSetup=await pendingSetupSnapshot(pool,config.storeProfile==='WB3'?['WB']:['WB','WB2']).catch(error=>{console.warn('WB setup metadata',error.message);return undefined;});
+  if (!result) return res.json({ ok: true, exists: false, revision: 0, updatedAt: null, state: metaOnly ? undefined : null,adSetup });
   const { row, state } = result;
   res.setHeader('ETag', `"${row.revision}"`);
   res.setHeader('X-Warehouse-Revision', String(row.revision));
@@ -194,7 +197,7 @@ warehouseRouter.get('/warehouse-state', requireTrustedOrigin, asyncRoute(async (
     exists: true,
     revision: Number(row.revision || 0),
     updatedAt: Number(row.updated_at || 0),
-    state
+    state,adSetup
   });
 }));
 

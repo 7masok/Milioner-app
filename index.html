@@ -1144,9 +1144,10 @@ function openWbAdTest(id){
 function pollWbAdTest(job){
  wbAdTestPollTimer=setTimeout(async()=>{
   if(wbAdTestEditor!==job||!document.getElementById('wbTestStatus'))return;
+  if(document.visibilityState==='hidden'){pollWbAdTest(job);return;}
   try{const out=await adsApi('/api/promotion/groups/'+job.market);if(wbAdTestEditor!==job||!document.getElementById('wbTestStatus'))return;const g=out.groups?.find(x=>x.id===job.id);if(g){adsDashboardData.groups=out.groups;document.getElementById('wbTestStatus').innerHTML=wbAdTestStatus(g);if(!g.test?.enabled&&!g.test?.stopping){openWbAdTest(job.id);return;}}}catch(e){if(document.getElementById('wbTestError'))document.getElementById('wbTestError').textContent='Не удалось обновить статус. Повторим автоматически.';}
   if(wbAdTestEditor===job&&document.getElementById('wbTestStatus'))pollWbAdTest(job);
- },15000);
+ },60000);
 }
 function rHistory(g){const h=g.test?.runtime?.history||[];return h.length?'<details style="margin-top:12px"><summary>История теста</summary>'+h.slice(-20).reverse().map(r=>'<div class="item">'+esc(new Date(r.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'}))+' · день '+Number(r.day||0)+' · '+esc(({starting:'Ожидаем подтверждения запуска',pausing:'Ожидаем подтверждения паузы',checking:'Проверка WB',running:'Работает',blocked:'Заблокирован',error:'Ошибка переключения',waiting:'Ожидание',finished:'Завершён',stopped:'Остановлен'})[r.state]||r.state)+(r.campaignId?' · № '+Number(r.campaignId):'')+(r.error?'<br>'+esc(r.error):'')+'</div>').join('')+'</details>':'';}
 function wbAdTestInput(){
@@ -3719,7 +3720,7 @@ function enhanceArrivalProductSearch(){}
 </script>
 <script async data-boot-optional="1" src="./warehouse-insights.js?v=20261107" onload="try{renderWarehouseInsights()}catch{}"></script>
 <script src="./connection-status-v1.js?v=20261102"></script>
-<script src="./cloud-sync-v3.js?v=20261224-compact-verify-note"></script>
+<script src="./cloud-sync-v3.js?v=20261224-ad-setup-snapshot"></script>
 <script src="./packaging-model.js?v=20261019-receipt-delivery"></script>
 <script src="./packaging-v1.js?v=20261221-group-category"></script>
 <script src="./wb-variants-v1.js?v=20261210-hide-legacy-size"></script>
@@ -3730,7 +3731,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./wb-operation-audit-v1.js?v=20261218-report-product-scope"></script>
 <script src="./purchase-realization-v1.js?v=3"></script>
 <script src="./stock-alerts-rescue-v1.js?v=20261112-auto-realization-week-count-v1-header-20261224"></script>
-<script src="./save-conflict-v1.js?v=20261129-stock-adjustments"></script>
+<script src="./save-conflict-v1.js?v=20261224-header-20261129-stock-adjustments"></script>
 <script src="./finance-import-tools-v1.js?v=20261003-split-transit"></script>
 <script src="./finance-split-model.js?v=20261007-edit-split"></script>
 <script src="./finance-statement-transfers.js?v=20261008-bank-transfer-link"></script>
@@ -3747,9 +3748,9 @@ function enhanceArrivalProductSearch(){}
 <!-- cross-device-sync-v3 -->
 <!-- runtime-hotfix-268d -->
 <!-- cloud-authoritative-sync-with-safe-startup-edits -->
-<script src="./ozon-fbo-v1.js?v=20261221-warehouse-summary"></script>
+<script src="./ozon-fbo-v1.js?v=20261224-cached-revision"></script>
 <script>window.BUSINESS_PREPARED_OVERVIEW=true;</script>
-<script src="./business-dashboard-v1.js?v=20261218-prepared-overview"></script>
+<script src="./business-dashboard-v1.js?v=20261224-ozon-scope"></script>
 <script src="./prices-v1.js?v=20261208-repeat-promo-stop-groups-docs-queue"></script>
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>

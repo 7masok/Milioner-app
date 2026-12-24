@@ -1,5 +1,7 @@
+import {sendLargeJson} from './large-json.js';
 import {recoverOzonPostings,missingOzonPostings,createOzonPostingReader} from './ozon-posting-recovery.js';
 import express from 'express';
+import { createHash } from 'node:crypto';
 import {REPORT_HISTORY_FROM,reportStoreStartDate} from './report-history-range.js';
 import { pool } from './db.js';
 import { credentialFor } from './connections.js';
@@ -231,12 +233,23 @@ export function compactOzonAccount(account){
   products:(posting.products||[]).map(product=>pick(product,['sku','offer_id','name','quantity','price','currency_code','currency']))
  }))}};
 }
+export async function readOzonCacheResponse(db,configured,{statusOnly=false,revision='',compact=false,syncing=false}={}){
+ const ids=configured.map(x=>String(x.id)).sort();
+ const version=rows=>createHash('sha256').update(JSON.stringify([ids,rows.map(r=>[String(r.account),String(r.updated_at),String(r.version)]).sort((a,b)=>a[0].localeCompare(b[0]))])).digest('hex');
+ const base={ok:true,configured:ids.length>0,syncing};
+ if(statusOnly||revision){
+  const meta=(await db.query('SELECT account,updated_at,xmin::text AS version FROM ozon_fbo_cache WHERE account=ANY($1::text[])',[ids])).rows;
+  const current=version(meta);
+  if(statusOnly)return {...base,revision:current,accounts:meta.map(r=>({account:r.account}))};
+  if(revision===current)return {...base,revision:current,unchanged:true};
+ }
+ const rows=(await db.query('SELECT account,payload,updated_at,xmin::text AS version FROM ozon_fbo_cache WHERE account=ANY($1::text[])',[ids])).rows;
+ const visible=rows.map(x=>x.payload).filter(x=>ids.includes(String(x.account)));
+ return {...base,revision:version(rows),accounts:compact?visible.map(compactOzonAccount):visible};
+}
 ozonRouter.get('/ozon-fbo',asyncRoute(async(req,res)=>{
  await ensureTable();const configured=await accounts();
- const rows=(await pool.query('SELECT payload FROM ozon_fbo_cache')).rows;
- const allowed=new Set(configured.map(x=>x.id));
- const visible=rows.map(x=>x.payload).filter(x=>allowed.has(x.account));
- res.json({ok:true,configured:configured.length>0,syncing:Boolean(running),accounts:req.query.compact==='1'?visible.map(compactOzonAccount):visible});
+ await sendLargeJson(req,res,await readOzonCacheResponse(pool,configured,{statusOnly:req.query.status==='1',revision:String(req.query.revision||''),compact:req.query.compact==='1',syncing:Boolean(running)}));
 }));
 ozonRouter.get('/ozon-supply-order',asyncRoute(async(req,res)=>{
  const accountId=String(req.query.account||''),orderId=String(req.query.orderId||'');

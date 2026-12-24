@@ -661,7 +661,7 @@ async function businessBuildModel(force=false,period=businessPeriod,dayOffset=bu
  if(period==='month'||period==='week'&&weekOffset<0){const selected=period==='month'?monthOffset:weekOffset,getBounds=period==='month'?businessMonthBounds:businessWeekBounds,span={start:getBounds(selected-1).start,end:selected===0?Date.now():getBounds(selected).end};
   if(businessIncludesMarket('Ozon')&&typeof window.ozonFboRefreshStatus==='function')await businessAwait(window.ozonFboRefreshStatus());await businessRequireOzonHistory(span)}
  const warm=[];
- if(typeof window.ozonFboRefreshStatus==='function')warm.push(Promise.resolve().then(()=>window.ozonFboRefreshStatus()));
+ if(businessIncludesMarket('Ozon')&&typeof window.ozonFboRefreshStatus==='function')warm.push(Promise.resolve().then(()=>window.ozonFboRefreshStatus()));
  if(typeof window.refreshAllMarketUnitProfit==='function'&&(!(window.allMarketUnitProfit30 instanceof Map)||force))warm.push(Promise.resolve().then(()=>window.refreshAllMarketUnitProfit()));
  const preload=[];
  if(period==='day'){for(const offset of [dayOffset,dayOffset-1])preload.push(businessLoadSummary(businessDaySummarySpec(offset,businessDayBounds(offset)),force))}

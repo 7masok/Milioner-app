@@ -147,11 +147,11 @@ async function refreshOzonCompactStatus(){
   if(!dot||!status)return;
   // ozon-fbo-v1 owns the canonical browser cache and already refreshes the
   // header indicator. Do not issue a second protected /api/ozon-fbo request.
-  if(typeof window.ozonFboRefreshStatus==='function'){
-    try{return await window.ozonFboRefreshStatus()}catch{}
+  if(typeof window.ozonFboRefreshHeader==='function'){
+    try{return await window.ozonFboRefreshHeader()}catch{}
   }
   try{
-    const response=await fetch(MILLIONER_API+'/api/ozon-fbo',{cache:'no-store',headers:{Accept:'application/json'}});
+    const response=await fetch(MILLIONER_API+'/api/ozon-fbo?status=1',{cache:'no-store',headers:{Accept:'application/json'}});
     if(!response.ok)throw new Error('HTTP '+response.status);
     const payload=await response.json().catch(()=>({}));
     if(!payload?.configured){dot.className='dot off';status.textContent='не подключён';return;}

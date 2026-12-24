@@ -44,3 +44,12 @@ test('an expanded archive merges order lines in place and removes absent derived
  assert.equal(f.state.ozonOrderFeed,feed);assert.equal(feed.length,4000);assert.equal(feed[0],existing);
  assert.equal(existing.status,'delivered');assert.equal(existing.custom,'keep');assert.equal(feed.at(-1).entryId,'posting-3999_sku-3999_0');
 });
+
+test('header reads only status and an unchanged detail response preserves the local full history',async()=>{
+ const urls=[];const val={...payload('2026-05-18T00:00:00Z'),revision:'v1'};val.accounts[0].postings.rows=[{posting_number:'p',products:[]}];
+ const f=fixture(async url=>{urls.push(url);return response(url.includes('status=1')?{ok:true,configured:true,accounts:[{account:'fixture'}]}:url.includes('revision=v1')?{ok:true,configured:true,syncing:false,revision:'v1',unchanged:true}:val)});
+ await f.window.ozonFboRefreshHeader();assert.ok(urls[0].endsWith('status=1'));assert.equal(f.window.ozonFboSnapshot(),null);
+ await f.window.ozonFboRefreshHeader();assert.equal(urls.length,1);
+ await f.window.ozonFboRefreshStatus();await f.window.probe.load(true);
+ assert.ok(urls.at(-1).includes('revision=v1'));assert.equal(f.window.ozonFboSnapshot().payload.accounts[0].postings.rows.length,1);
+});

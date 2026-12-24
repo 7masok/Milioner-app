@@ -1,5 +1,6 @@
 (()=>{
 let data=null,loading=false,loadedAt=0,message='',pollTimer=null,loadPromise=null;
+let headerData=null,headerAt=0,headerError='',headerPromise=null;
 const historyRequests=new Map();
 let fboByKey=new Map(),fboStockRows=[],fboTotal=0,ozonReportActive=String(state?.settings?.reportMarket||'')==='Ozon';
 const baseRenderOrders=renderMarketplaceOrders;
@@ -134,22 +135,23 @@ function updateOzonHeaderIndicator(){
  if(!dot)return;
  const statusEl=document.getElementById('ozonTopStatus');
  if(!statusEl)return;
+ const useHeader=headerAt>loadedAt,shown=useHeader?headerData:data,error=useHeader?headerError:message;
  let status='',text='';
- if(!data){
-  status=message?'bad':'warn';
-  text=message?'ошибка':'подключение...';
+ if(!shown){
+  status=error?'bad':'warn';
+  text=error?'ошибка':'подключение...';
  }else if(loading){
   status='warn';text='обновление…';
- }else if(!data.configured){
+ }else if(!shown.configured){
   status='off';
   text='не подключён';
- }else if(message){
+ }else if(error){
   status='bad';
   text='ошибка';
- }else if(data.syncing){
+ }else if(shown.syncing){
   status='warn';
   text='синхронизация...';
- }else if(data.configured&&(data.accounts||[]).length>0){
+ }else if(shown.configured&&(shown.accounts||[]).length>0){
   status='';
   text='работает';
  }else{
@@ -173,8 +175,13 @@ function load(force=false){
  updateOzonHeaderIndicator();
  try{
   const priorCoverage=JSON.stringify((data?.accounts||[]).map(a=>[a.account,a.postings?.from,a.postings?.to,a.postings?.rows?.length,a.postings?.reconciliation?.recovered]));
-  const response=await fetch(MILLIONER_API+'/api/ozon-fbo?compact=1',{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  const response=await fetch(MILLIONER_API+'/api/ozon-fbo?compact=1'+(data?.revision?'&revision='+encodeURIComponent(data.revision):''),{cache:'no-store',signal:AbortSignal.timeout(20000)});
   const payload=await response.json();if(!response.ok||payload?.ok===false)throw Error(payload?.error||'HTTP '+response.status);
+  if(payload.unchanged){
+   if(!data||payload.revision!==data.revision)throw Error('Неподтверждённая версия Ozon');
+   data={...data,configured:payload.configured,syncing:payload.syncing};
+   loadedAt=Date.now();message='';
+  }else{
   data=payload;
   loadedAt=Date.now();
   message='';
@@ -184,6 +191,7 @@ function load(force=false){
   updateFboMetric();
   if(priorCoverage!==JSON.stringify((data?.accounts||[]).map(a=>[a.account,a.postings?.from,a.postings?.to,a.postings?.rows?.length,a.postings?.reconciliation?.recovered]))&&document.getElementById('reports')?.classList.contains('active'))setTimeout(()=>window.renderBusinessDashboard?.(false),0);
   if(document.getElementById('products')?.classList.contains('active')){if(typeof invalidateProductRenderStats==='function')invalidateProductRenderStats();baseRenderProducts(false);}
+  }
  }
  catch(e){
   message='Не удалось загрузить Ozon: '+String(e.message||e);
@@ -195,7 +203,7 @@ function load(force=false){
  for(const [from,request] of historyRequests)if(window.ozonFboOrderHistoryCovers(request.bounds))historyRequests.delete(from);
  if(data?.syncing||(data?.configured&&!data.accounts.length)||historyRequests.size){
   clearTimeout(pollTimer);
-  pollTimer=setTimeout(()=>load(true),historyRequests.size?30000:5000);
+  pollTimer=setTimeout(()=>load(true),30000);
  }
  return data;
  })().finally(()=>{loadPromise=null});
@@ -204,6 +212,22 @@ function load(force=false){
 window.ozonFboPaintStatus=updateOzonHeaderIndicator;
 window.ozonFboSnapshot=()=>data?{payload:data,loadedAt}:null;
 window.ozonFboRefreshStatus=async({force=false}={})=>{await load(force);updateOzonHeaderIndicator();return force&&message?null:data;};
+window.ozonFboRefreshHeader=async()=>{
+ if(loadPromise){await loadPromise;return data;}
+ if(data&&Date.now()-loadedAt<60000){updateOzonHeaderIndicator();return data;}
+ if(headerPromise)return headerPromise;
+ if(headerAt&&Date.now()-headerAt<60000){updateOzonHeaderIndicator();return headerData;}
+ headerPromise=(async()=>{
+  try{
+   const response=await fetch(MILLIONER_API+'/api/ozon-fbo?status=1',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+   const payload=await response.json();if(!response.ok||payload?.ok===false)throw Error('HTTP '+response.status);
+   headerData=payload;headerError='';
+  }catch(e){headerError=String(e.message||e);}
+  finally{headerAt=Date.now();updateOzonHeaderIndicator();}
+  return headerData;
+ })().finally(()=>{headerPromise=null});
+ return headerPromise;
+};
 window.ozonFboSync=async()=>{
  try{
   const response=await fetch(MILLIONER_API+'/api/ozon-sync-now',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});

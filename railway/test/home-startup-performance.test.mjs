@@ -224,5 +224,5 @@ test('healthy warehouse hides redundant verification line but cached data still 
  ctx.setReadOnlyCache(true);cache={};ctx.setReadOnlyCache(true);assert.match(note.textContent,/время неизвестно/);
  ctx.setReadOnlyCache(false);assert.equal(note.hidden,true);
  assert.match(html,/id="warehouseSnapshotNote"[^>]*hidden/);
- assert.match(html,/cloud-sync-v3\.js\?v=20261224-compact-verify-note/);
+ assert.match(html,/cloud-sync-v3\.js\?v=20261224-ad-setup-snapshot/);
 });
