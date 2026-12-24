@@ -192,10 +192,10 @@
   const suggestion=allowAction&&typeof purchaseSharedDeliverySuggestion==='function'?purchaseSharedDeliverySuggestion(items,track):null;
   if(suggestion&&Number.isSafeInteger(suggestion.cents)&&suggestion.cents>0){
    const {group,row}=duplicates.find(match=>match.group===suggestion.partner);
-   const heading=purchaseShipmentHeading(group,row.orderedAt||row.date,window.amanPurchaseTitle(row));
-   return '<div class="link-note"><b>Похоже, это одна посылка</b><div>Тот же трек у '+esc(heading)+'</div>'
-    +'<div>Общая доставка: '+esc(purchaseSharedDeliveryMoney(suggestion.cents/100))+' · разделится по количеству</div>'
-    +'<button type="button" class="btn full" onclick="event.stopPropagation();linkSuggestedPurchaseSharedDelivery(\''+esc(enc(suggestion.key))+'\',\''+esc(enc(group))+'\')">Связать закупки</button></div>';
+   const number=window.purchaseShipmentNumber?.(group);
+   const heading=number?'№ '+number:purchaseShipmentHeading(group,row.orderedAt||row.date,window.amanPurchaseTitle(row));
+   return '<div class="purchase-shared-compact"><button type="button" class="btn" title="Распределить общую доставку по количеству" onclick="event.stopPropagation();linkSuggestedPurchaseSharedDelivery(\''+esc(enc(suggestion.key))+'\',\''+esc(enc(group))+'\')">Связать с '+esc(heading)+'</button>'
+    +'<div class="muted">Доставка: '+esc(purchaseSharedDeliveryMoney(suggestion.cents/100))+'</div></div>';
   }
   return '<div class="link-note" role="status" style="color:#8a5300"><b>⚠ Такой трек уже указан в других закупках</b>'
    +duplicates.map(({group,row})=>'<div>'+esc(typeof purchaseShipmentHeading==='function'
