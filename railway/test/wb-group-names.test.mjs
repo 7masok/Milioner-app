@@ -72,6 +72,8 @@ test('Группа в ценах отличает одиночную карто�
  assert.match(ctx.window.badge({...row,groupName:''}),/№ 123/);
  const single={market:'WB',groupImtId:'234',groupSize:1};
  assert.match(ctx.window.badge(single),/1 карточка/);
+ assert.match(ctx.window.badge(single),/background:#eef1f5/);
+ assert.match(ctx.window.badge(row),/background:#dbf3e8/);
  assert.equal(ctx.window.matches(single),true);
  assert.equal(ctx.window.matches({market:'WB'}),false);
  assert.match(ctx.window.badge({market:'WB'}),/нет данных/);
