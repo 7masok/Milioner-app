@@ -178,8 +178,8 @@ test('custom menu lists stores with separate stock actions only for WB, selectio
  let reads=0,closed=0;ctx.renderPrices=()=>{reads++};ctx.closeModal=()=>{closed++};
  ctx.openPriceMarketMenu();assert.equal(reads,0);
  for(const market of ['Kaspi','WB','WB2','WB3','Ozon'])assert.ok(sheet().includes("choosePriceMarket('"+market+"')"));
- for(const market of ['WB','WB2','WB3'])assert.ok(sheet().includes("openWbStockGuard('"+market+"',true)"));
- for(const market of ['Kaspi','Ozon'])assert.ok(!sheet().includes("openWbStockGuard('"+market+"',true)"));
+ for(const market of ['WB','WB2','WB3'])assert.ok(sheet().includes("expandPriceMarketStock('"+market+"')"));
+ for(const market of ['Kaspi','Ozon'])assert.ok(!sheet().includes("expandPriceMarketStock('"+market+"')"));
  assert.match(sheet(),/aria-pressed="true" onclick="choosePriceMarket\('WB2'\)"/);
  ctx.choosePriceMarket('WB2');assert.equal(reads,0);assert.equal(closed,1);
  ctx.choosePriceMarket('WB3');assert.equal(reads,1);assert.equal(closed,2);assert.equal(element('priceMarketLabel').textContent,'WB3');
