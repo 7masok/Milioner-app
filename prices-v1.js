@@ -436,7 +436,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        <div class="price-inline-fields" style="margin:4px 0">
        <div class="field"><label for="adFrom">Скидка от, %</label><input id="adFrom" inputmode="decimal" type="number" min="0" max="99" step="0.01" value="${r.discountMin??''}"></div>
        <div class="field"><label for="adTo">До, %</label><input id="adTo" inputmode="decimal" type="number" min="0" max="99" step="0.01" value="${r.discountMax??''}"></div>
-       </div><div class="muted">Вне диапазона скидки — пауза. Бюджет пополняется в WB.</div>${r.legacyRange?'<div class="muted">Старый диапазон в ₽ действует до сохранения.</div>':''}</div>
+       </div>${r.legacyRange?'<div class="muted">До сохранения: диапазон ₽</div>':''}</div>
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
@@ -467,7 +467,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        this.querySelector('.rule-fields').append(picker);
      }
      const hint=r.listUnavailable?'Список рекламы WB пока недоступен':
-       r.id&&!r.canReplace&&r.available?.length?'Для замены дождитесь статуса «На паузе» или «Готова к запуску» в сводке WB.':
+       r.id&&!r.canReplace&&r.available?.length?'Замена после паузы WB.':
        r.unavailable?.length?'Недоступны для привязки: '+r.unavailable.join(', '):'';
      if(hint){
        const note=document.createElement('div');
@@ -485,7 +485,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        msg.textContent=text;msg.hidden=!text;
      };
      const result=()=>{
-       const info=[r.note,r.funding,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
+       const info=[r.note==='Ожидаем настройки новой кампании'?'Ждём настройки':r.note,r.funding,r.bid?'CPM '+r.bid:null].filter(Boolean).join(' · ');
        const id=r.id?'№ '+r.id:'';
        if(r.creating)return notice('Создание не подтверждено. Проверьте список WB перед повтором.','error');
        if(!r.id&&!r.enabled&&r.note&&!r.blocked&&r.manual)return notice('Не создана. '+r.note,'error');
@@ -494,7 +494,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        if(!r.id)return notice('Создание кампании не подтверждено\n'+info,'wait');
        const title=body?(body.enabled?(body.campaignId?'✓ Кампания привязана':this.previousId?'✓ Диапазон сохранён':'✓ Кампания создана'):'Отключение'):'Кампания';
        const active=r.enabled&&r.running&&r.note==='Запущена';
-       notice(title+' '+id+'\n'+(active?'Реклама запущена':r.running?'Пауза не подтверждена':'Реклама не запущена')+
+       notice(title+' '+id+' · '+(active?'активна':r.running?'пауза не подтверждена':'не запущена')+
          (active?(' · '+[r.bid,r.funding].filter(Boolean).join(' · ')):info?' · '+info:''),active?'ok':'wait');
      };
      const clear=()=>{
@@ -578,10 +578,6 @@ function priceInlineEditor(row,index){
       '</div><div id="priceInlineProfitReport" class="price-mini-profit" hidden>'+priceInlineProfitReport(view)+'</div>'+
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
       '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
-      '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span>Не участвовать в акциях</span></label>'+
-        '<label class="price-protection-toggle"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас меньше 7 дней · скидка 0%</span></label>'+
-      '</div></details>'+
       pricePromoStopEditor(row,index)+
 
       '<div class="price-inline-actions wb"><button type="button" class="btn dark" onclick="submitPriceEdit('+Number(index)+')">Сохранить</button><button type="button" class="btn price-hide-action" onclick="hidePriceRow('+Number(index)+')">Скрыть</button></div>'+
@@ -638,9 +634,10 @@ function priceCard(row,index){
     :'';
   const night=row.nightPricePhase==='restoring'?'<span class="muted"> · Возвращаем обычную цену</span>':'';
   const wc=row.weekCheck;
-  const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · '+(wc?(expanded?'Запас '+wc.own+' + '+wc.fbo+' шт. · ':'Запас · ')+(wc.stock===0?'нет остатка':wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов за 7 дней')+(wc.low?' · меньше недели':''):'Запас на неделю · ждём данные')+'</span>':'';
-  const discountBlock=weekLabel+(row.promoBlocked?'<span class="price-lock-badge"> · Скидки заблокированы · 0%</span>':'');
-  const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · Стоп сработал · возврат '+pMoney(row.promoStop.basePrice,row.currency)+'</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп ниже '+pMoney(row.promoStop.minPrice,row.currency)+'</span>':'';
+  const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · Запас '+(wc?(wc.stock===0?'0 шт.':wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов'):'7 дн. · ждём')+'</span>':'';
+  const discountBlock=weekLabel+(row.promoBlocked?'<span class="price-lock-badge"> · Без акций</span>':'');
+  const stopPercent=priceStopPercentValue(row);
+  const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · Стоп: возврат</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп '+(stopPercent===null?'':stopPercent.toLocaleString('ru-RU')+'%')+'</span>':'';
   const protection=row.priceProtected?'<span class="price-lock-badge"> · 🔒 '+pEsc(row.protectionReason||'Защита цены')+'</span>':'';
   const group=priceGroupBadge(row);
   const article=String(row.sku||row.remoteId||'');
@@ -1063,29 +1060,35 @@ async function remotePriceProtection(body){
   if(!response.ok||data?.ok===false){const error=new Error(data?.error||('HTTP '+response.status));error.status=response.status;throw error}
   return data;
 }
-function pricePromoStopEditor(row,index){
+function priceStopPercentValue(row){
   const stop=row.promoStop;
-  if(row.canEditPrice===false&&!stop?.restoring)return '<div class="muted">Стоп недоступен при разных ценах размеров.</div>';
-  if(stop?.restoring)return '<div class="price-inline-warning">Стоп сработал · возвращаем '+pMoney(stop.basePrice,row.currency)+'. После возврата лимит продолжит действовать.</div>';
-  if(row.promoBlocked)return stop?.enabled?'<div class="muted">Стоп на паузе, пока включён запрет акций.</div>':'';
-  const base=Number(stop?.enabled?stop.basePrice:(row.confirmedPrice??row.price)),floor=stop?.enabled?Number(stop.minPrice):'',percent=stop?.enabled?100*(1-floor/base):'';
-  return '<div class="price-promo-stop"><b>Стоп акции</b> · возврат к '+pMoney(base,row.currency)+
-    '<input id="priceStopBase" type="hidden" value="'+pEsc(base)+'"><input id="priceStopMode" type="hidden" value="'+pEsc(stop?.mode||'price')+'">'+
-    '<div class="price-inline-fields"><div class="field"><label>Минимальная цена, ₽</label><input id="priceStopAmount" type="number" min="0.01" step="0.01" value="'+pEsc(floor===''?'':Number(floor.toFixed(2)))+'" oninput="pricePromoStopInput(\'price\')"></div>'+
-    '<div class="field"><label>Максимальная скидка, %</label><input id="priceStopPercent" type="number" min="0" max="99.99" step="0.01" value="'+pEsc(percent===''?'':Number(percent.toFixed(2)))+'" oninput="pricePromoStopInput(\'percent\')"></div></div>'+
-
-    (stop?.enabled?'<button type="button" class="btn" onclick="removeInlinePromoStop('+Number(index)+')">Убрать стоп</button>':'')+'</div>';
+  if(!stop?.enabled&&!stop?.restoring)return null;
+  const base=Number(stop.basePrice),floor=Number(stop.minPrice);
+  const value=stop.mode==='percent'&&stop.value!=null?Number(stop.value):base>0&&floor>0?100*(1-floor/base):NaN;
+  return Number.isFinite(value)&&value>=0&&value<100?Math.min(99.99,Number(value.toFixed(2))):null;
 }
-window.pricePromoStopInput=function(mode){
-  const base=Number(document.getElementById('priceStopBase')?.value),amount=document.getElementById('priceStopAmount'),percent=document.getElementById('priceStopPercent');
-  const modeField=document.getElementById('priceStopMode');
-  modeField.value=mode;
-  modeField.dataset.edited='1';
-  const input=mode==='price'?amount:percent,other=mode==='price'?percent:amount;if(!input||!other)return;
-  if(input.value===''||!(base>0)){other.value='';return}
-  const value=Number(input.value),computed=mode==='price'?100*(1-value/base):base*(1-value/100);
-  other.value=Number(computed.toFixed(2));
-};
+function pricePromoStopEditor(row,index){
+  const stop=row.promoStop,value=priceStopPercentValue(row);
+  const base=Number(stop?.enabled?stop.basePrice:(row.confirmedPrice??row.price));
+  const disabled=row.canEditPrice===false||stop?.restoring||row.promoBlocked;
+  const status=stop?.restoring?'Возврат цены':row.canEditPrice===false?'Разные цены':row.promoBlocked&&stop?.enabled?'Стоп на паузе':'';
+  return '<div class="price-protection-compact">'+
+    '<div class="field price-stop-cell"><label for="priceStopPercent">Стоп акции, %</label>'+
+    '<input id="priceStopBase" type="hidden" value="'+pEsc(base)+'">'+
+    '<input id="priceStopPercent" type="number" min="0" max="99.99" step="0.01" inputmode="decimal" placeholder="—" title="Пусто — стоп выключен" value="'+pEsc(value??'')+'" '+(disabled?'disabled':'')+' oninput="this.dataset.edited=1">'+
+    (status?'<small role="status">'+pEsc(status)+'</small>':'')+'</div>'+
+    '<label class="price-protection-compact-option" title="Запас меньше 7 дней · скидка 0%"><input type="checkbox" '+(row.weekGuard?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'weekGuard\',this.checked)"> <span>Запас 7 дн.</span></label>'+
+    '<label class="price-protection-compact-option" title="Не участвовать в акциях"><input type="checkbox" '+(row.promoBlocked?'checked':'')+' onchange="togglePriceProtection('+Number(index)+',\'promoBlock\',this.checked)"> <span>Без акций</span></label></div>';
+}
+function priceStopSettingsFromInput(row){
+  const input=document.getElementById('priceStopPercent');
+  if(!input||input.disabled||input.dataset.edited!=='1')return null;
+  const raw=input.value.trim(),value=Number(raw);
+  if(input.validity?.badInput||!Number.isFinite(value)||value<0||value>=100||Math.abs(value*100-Math.round(value*100))>1e-5)
+    throw new Error('Стоп: от 0 до 99,99%');
+  if(!raw)return row.promoStop?.enabled?{enabled:false}:null;
+  return {enabled:true,mode:'percent',value};
+}
 
 async function writeInlinePromoStop(row, settings){
   const response=await fetch(MILLIONER_API+'/api/market-prices/promo-stop',{
@@ -1095,17 +1098,6 @@ async function writeInlinePromoStop(row, settings){
   const data=await response.json();
   if(!response.ok||!data.ok)throw Error(data.error||'Не удалось сохранить стоп');
 }
-window.removeInlinePromoStop=async function(index){
-  const row=activeRows()[Number(index)];
-  if(!row||!priceIsWbMarket(row.market)||!confirm('Убрать стоп акции?'))return;
-  try{
-    await writeInlinePromoStop(row,{enabled:false});
-    bumpPriceEpoch(row.market);
-    await window.renderPrices(true);
-    setPriceStatus('Стоп выключен','ok');
-  }catch(error){alert(priceErrorText(error))}
-};
-
 function documentSelection(){
  const selected=priceSelection();
  return priceVisibleRows().filter(({row})=>row.market===priceUi.market&&selected.has(priceSelectionId(row))).map(({row})=>({id:String(row.remoteId),name:row.name||row.sku||row.remoteId}));
@@ -1692,21 +1684,12 @@ window.submitPriceEdit=async function(index){
       if(!Number.isInteger(enteredDiscount)||enteredDiscount<0||enteredDiscount>99)throw new Error('Скидка должна быть целым числом от 0 до 99');
       const priceChanged=row.canEditPrice!==false&&Math.abs(enteredPrice-pNum(row.price))>0.000001;
       const discountChanged=enteredDiscount!==Math.round(pNum(row.discount));
-      const modeField=document.getElementById('priceStopMode');
-      let stopSettings=null;
-      if(modeField?.dataset.edited==='1'){
-        const mode=modeField.value;
-        const raw=document.getElementById(mode==='price'?'priceStopAmount':'priceStopPercent')?.value;
-        const value=Number(raw),base=Number(document.getElementById('priceStopBase')?.value);
-        if(!raw||!Number.isFinite(value)||(mode==='price'?value<=0||value>base:value<0||value>=100))
-          throw new Error('Укажите корректный порог стопа');
-        stopSettings={enabled:true,mode,value};
-      }
+      const stopSettings=priceStopSettingsFromInput(row);
       if(!priceChanged&&!discountChanged&&!stopSettings){priceExpanded=null;paintPrices();return;}
       const changes=[];
       if(priceChanged)changes.push('цену на '+pMoney(enteredPrice,row.currency));
       if(discountChanged)changes.push('скидку на '+enteredDiscount+'%');
-      if(stopSettings)changes.push('порог стопа');
+      if(stopSettings)changes.push(stopSettings.enabled?'стоп '+stopSettings.value+'%':'выключение стопа');
       const question='Сохранить для '+marketLabel(row.market)+' '+changes.join(' и ')+'?';
       if(!confirm(question))return;
       const body={market:row.market,remoteId:row.remoteId};
@@ -1715,12 +1698,11 @@ window.submitPriceEdit=async function(index){
       if(stopSettings){
         await writeInlinePromoStop(row,stopSettings);
         stopSaved=true;
-        delete modeField.dataset.edited;
+        delete document.getElementById('priceStopPercent').dataset.edited;
         const basePrice=Number(document.getElementById('priceStopBase')?.value);
-        const minPrice=stopSettings.mode==='price'?stopSettings.value:basePrice*(1-stopSettings.value/100);
-        row.promoStop={...stopSettings,basePrice,minPrice};
+        row.promoStop=stopSettings.enabled?{...stopSettings,basePrice,minPrice:basePrice*(1-stopSettings.value/100)}:{...row.promoStop,enabled:false};
         if(!priceChanged&&!discountChanged){
-          priceExpanded=null;paintPrices();setPriceStatus('Порог стопа сохранён','ok');return;
+          priceExpanded=null;paintPrices();setPriceStatus(stopSettings.enabled?'Стоп сохранён':'Стоп выключен','ok');return;
         }
       }
       const result=await remotePriceUpdate(body);

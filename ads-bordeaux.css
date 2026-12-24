@@ -277,3 +277,13 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-advanced summary{color:var(--ad-accent);font-weight:650}
 #prices.active #ozonProtectionTools{margin-bottom:6px}
 #prices.active .btn:disabled{opacity:.45;box-shadow:none}
+
+/* Compact WB protection controls: one row, same business settings. */
+#prices.active .price-protection-compact{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:5px;align-items:stretch;margin:5px 0}
+#prices.active .price-stop-cell,#prices.active .price-protection-compact-option{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:5px 4px;border:1px solid var(--line);border-radius:8px;background:#fff;box-sizing:border-box}
+#prices.active .price-stop-cell label{font-size:10px;line-height:1.1;white-space:nowrap;margin:0;color:var(--muted)}
+#prices.active .price-stop-cell input[type=number]{width:100%;min-width:0;height:26px;border:0;padding:0 2px;font-size:14px;font-weight:650;box-sizing:border-box}
+#prices.active .price-stop-cell small{font-size:9px;color:var(--muted);line-height:1.1}
+#prices.active .price-protection-compact-option{flex-direction:row;align-items:center;gap:4px;font-size:11px;font-weight:600;line-height:1.15;cursor:pointer}
+#prices.active .price-protection-compact-option input{width:17px;height:17px;flex:none;accent-color:var(--ad-accent);margin:0}
+#prices.active .price-protection-compact-option span{min-width:0}
