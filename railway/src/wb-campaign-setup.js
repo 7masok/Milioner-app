@@ -52,8 +52,7 @@ function removePreparedSetup(db,market,id){
  if(Array.isArray(entry.items))entry.items=entry.items.filter(x=>Number(x.id)!==Number(id));
 }
 export async function configureCampaign(db,m,id,body,byPrice){
- if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(body.dailyLimit)||body.dailyLimit<1||body.dailyLimit>100000000)
-  fail('Укажите дневной лимит в целых тенге');
+ if(!Number.isSafeInteger(id)||id<1)fail('Неверная кампания');
  if(typeof body.scheduleEnabled!=='boolean'||typeof body.autoExclude!=='boolean')fail('Проверьте настройки');
  if(byPrice&&body.scheduleEnabled)fail('Кампания управляется по цене. Обновите настройки.',409);
  const time=body.scheduleEnabled?body.startTime:'09:00';
@@ -67,10 +66,12 @@ export async function configureCampaign(db,m,id,body,byPrice){
   if(!current)fail('Кампания уже настроена или больше недоступна',409);
   const claimed=await client.query('INSERT INTO wb_campaign_setup VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING campaign_id',[m,id,now]);
   if(!claimed.rows.length)fail('Кампания уже настроена',409);
-  await client.query(`INSERT INTO wb_ad_limits(market,campaign_id,daily_limit,enabled,schedule_enabled,start_time,updated_at)
-   VALUES($1,$2,$3,true,$4,$5,$6) ON CONFLICT(market,campaign_id) DO UPDATE SET daily_limit=excluded.daily_limit,
-   enabled=true,schedule_enabled=excluded.schedule_enabled,start_time=excluded.start_time,updated_at=excluded.updated_at`,
-   [m,id,body.dailyLimit,body.scheduleEnabled,time,now]);
+  // The onboarding form configures the schedule, never the spending cap.
+  // New rows use the schema's no-cap defaults; an existing manual cap stays intact.
+  await client.query(`INSERT INTO wb_ad_limits(market,campaign_id,schedule_enabled,start_time,updated_at)
+   VALUES($1,$2,$3,$4,$5) ON CONFLICT(market,campaign_id) DO UPDATE SET
+   schedule_enabled=excluded.schedule_enabled,start_time=excluded.start_time,updated_at=excluded.updated_at`,
+   [m,id,body.scheduleEnabled,time,now]);
   await client.query(`INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at) VALUES($1,$2,$3::jsonb,$4)
    ON CONFLICT(market,campaign_id) DO UPDATE SET rule=excluded.rule,updated_at=excluded.updated_at`,[m,id,JSON.stringify(rule),now]);
   await trackSetupArticles(client,m,id,current.articles,now);
