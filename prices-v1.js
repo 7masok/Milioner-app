@@ -286,17 +286,81 @@ function setPriceStatus(text,kind=''){
 function pricePickerMarketLabel(market){
   return market==='WB'?(window.WB3_ONLY?'WB3':'WB1'):market;
 }
-window.openPriceMarketMenu=function(){
+let priceMarketStockMenu=null;
+function priceMarketStockActive(menu){
+  return priceMarketStockMenu===menu&&document.getElementById('priceMarketMenu')?.isConnected&&document.getElementById('modal')?.classList.contains('open');
+}
+function paintPriceMarketMenu(menu){
   const rows=PRICE_MARKETS.map(market=>{
-    const selected=market===priceUi.market,label=pricePickerMarketLabel(market);
-    return '<div class="price-market-option'+(selected?' selected':'')+'"><button type="button" class="price-market-choice" aria-pressed="'+selected+'" onclick="choosePriceMarket(\''+market+'\')"><span>'+pEsc(label)+'</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/>'+(selected?'<path d="m8 12 3 3 5-6"/>':'')+'</svg></button>'+
-      (priceIsWbMarket(market)?'<button type="button" class="price-market-stock" aria-label="Учёт остатков '+pEsc(label)+'" onclick="openWbStockGuard(\''+market+'\',true)">Учёт остатков</button>':'')+'</div>';
+    const selected=market===priceUi.market,label=pricePickerMarketLabel(market),editor=menu.editor?.market===market?menu.editor:null;
+    const choice='<button type="button" class="price-market-choice" aria-pressed="'+selected+'" onclick="choosePriceMarket(\''+market+'\')"><span>'+pEsc(label)+'</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/>'+(selected?'<path d="m8 12 3 3 5-6"/>':'')+'</svg></button>';
+    const stock=priceIsWbMarket(market)?'<button type="button" class="price-market-stock" aria-label="Учёт остатков '+pEsc(label)+'" aria-expanded="false" onclick="expandPriceMarketStock(\''+market+'\')">Учёт остатков</button>':'';
+    if(!editor)return '<div class="price-market-option'+(selected?' selected':'')+'">'+choice+stock+'</div>';
+    const disabled=editor.saving?' disabled':'';
+    const boxes=editor.current?'<label class="price-market-stock-check"><input type="checkbox" aria-label="FBO '+pEsc(label)+'" '+(editor.fbo?'checked':'')+disabled+' onchange="setPriceMarketStock(\'fbo\',this.checked)">FBO</label>'+
+      '<label class="price-market-stock-check"><input type="checkbox" aria-label="FBS '+pEsc(label)+'" '+(editor.fbs?'checked':'')+disabled+' onchange="setPriceMarketStock(\'fbs\',this.checked)">FBS</label>':'<span class="price-market-stock-loading" role="status">'+pEsc(editor.error||'Загрузка…')+'</span>';
+    return '<div class="price-market-option expanded'+(selected?' selected':'')+'"><div class="price-market-stock-line">'+choice+boxes+'</div>'+
+      (editor.current&&!editor.current.source&&editor.current.store==='WB3'?'<small class="price-market-stock-note">Единый выбор заменит индивидуальные настройки товаров WB3.</small>':'')+
+      '<div class="price-market-stock-actions"><button type="button" class="btn" onclick="collapsePriceMarketStock()"'+disabled+'>Свернуть</button>'+
+      (editor.current?'<button type="button" class="btn dark" id="priceMarketStockSave" onclick="savePriceMarketStock()"'+(editor.saving||!(editor.fbs||editor.fbo)?' disabled':'')+'>'+(editor.saving?'Сохраняю…':'Сохранить')+'</button>':editor.error?'<button type="button" class="btn" onclick="expandPriceMarketStock(\''+market+'\')">Повторить</button>':'')+'</div>'+
+      '<div id="priceMarketStockStatus" class="price-market-stock-status" role="status">'+pEsc(editor.status||'')+'</div></div>';
   }).join('');
-  showSheet('<h3>Магазин</h3><div class="price-market-menu">'+rows+'</div>');
+  showSheet('<h3>Магазин</h3><div id="priceMarketMenu" class="price-market-menu">'+rows+'</div>');
+}
+window.openPriceMarketMenu=function(){
+  priceMarketStockMenu={editor:null,cache:new Map()};
+  paintPriceMarketMenu(priceMarketStockMenu);
+};
+function priceMarketStockLoaded(editor,current){
+  const source=current.source||current.defaultSource;
+  if(!['fbs','fbo','both'].includes(source))throw Error('Не удалось определить источник остатков');
+  editor.current=current;editor.fbo=source!=='fbs';editor.fbs=source!=='fbo';
+}
+window.expandPriceMarketStock=async function(market){
+  const menu=priceMarketStockMenu;
+  if(!menu||!priceMarketStockActive(menu)||!PRICE_MARKETS.includes(market)||!priceIsWbMarket(market)||menu.editor?.saving)return;
+  if(market==='WB3'&&!window.WB3_ONLY&&!window.unifiedWarehouseEnabled){window.openWbStockGuard(market);return;}
+  const editor={market,requestMarket:window.WB3_ONLY?'WB':market};
+  menu.editor=editor;
+  try{
+    if(menu.cache.has(market)){priceMarketStockLoaded(editor,menu.cache.get(market));paintPriceMarketMenu(menu);return;}
+    paintPriceMarketMenu(menu);
+    const current=await wbStockGuardRequest(editor.requestMarket);
+    if(!priceMarketStockActive(menu)||menu.editor!==editor)return;
+    priceMarketStockLoaded(editor,current);menu.cache.set(market,current);
+    paintPriceMarketMenu(menu);
+  }catch(error){if(priceMarketStockActive(menu)&&menu.editor===editor){editor.error=error.message;paintPriceMarketMenu(menu);}}
+};
+window.collapsePriceMarketStock=function(){
+  const menu=priceMarketStockMenu;if(!menu||menu.editor?.saving)return;
+  menu.editor=null;paintPriceMarketMenu(menu);
+};
+window.setPriceMarketStock=function(field,checked){
+  const editor=priceMarketStockMenu?.editor;
+  if(!editor?.current||editor.saving||!['fbs','fbo'].includes(field))return;
+  editor[field]=Boolean(checked);editor.status=editor.fbs||editor.fbo?'':'Отметь хотя бы один склад.';
+  const button=document.getElementById('priceMarketStockSave'),status=document.getElementById('priceMarketStockStatus');
+  if(button)button.disabled=!(editor.fbs||editor.fbo);
+  if(status)status.textContent=editor.status;
+};
+window.savePriceMarketStock=async function(){
+  const menu=priceMarketStockMenu,editor=menu?.editor;
+  if(!menu||!priceMarketStockActive(menu)||!editor?.current||editor.saving||!(editor.fbs||editor.fbo))return;
+  const source=editor.fbs?(editor.fbo?'both':'fbs'):'fbo';
+  if(editor.current.source===source){editor.status='Сохранено';paintPriceMarketMenu(menu);return;}
+  editor.saving=true;editor.status='';paintPriceMarketMenu(menu);
+  try{
+    await wbStockGuardRequest(editor.requestMarket,source);
+    const current={...editor.current,source};editor.current=current;menu.cache.set(editor.market,current);
+    bumpPriceEpoch(editor.requestMarket);priceCache.delete(editor.requestMarket);
+    editor.status='Сохранено';
+    if(editor.requestMarket===priceUi.market&&document.getElementById('prices')?.classList.contains('active'))void window.renderPrices();
+  }catch(error){editor.status=error.message;}
+  finally{editor.saving=false;if(priceMarketStockActive(menu)&&menu.editor===editor)paintPriceMarketMenu(menu);}
 };
 window.choosePriceMarket=function(market){
-  if(!PRICE_MARKETS.includes(market))return;
-  closeModal();window.priceSetMarket(market);
+  if(!PRICE_MARKETS.includes(market)||priceMarketStockMenu?.editor?.saving)return;
+  priceMarketStockMenu=null;closeModal();window.priceSetMarket(market);
 };
 function setPriceTabs(){
   const market=document.getElementById('priceMarketSelect'),label=document.getElementById('priceMarketLabel');
@@ -1135,13 +1199,13 @@ async function wbStockGuardRequest(market,source){
   if(!response.ok||!data?.ok)throw new Error(data?.error||'Не удалось загрузить настройку остатков');
   return data;
 }
-window.openWbStockGuard=async function(market=priceUi.market,fromMenu=false){
+window.openWbStockGuard=async function(market=priceUi.market){
   if(!['WB','WB2','WB3'].includes(market))return;
   if(market==='WB3'&&!window.WB3_ONLY&&!window.unifiedWarehouseEnabled){
     if(!window.WAREHOUSE_SCOPE_CONFIG?.enabled)return alert('Откройте склад «Инферно» и вкладку «Цены».');
     location.assign('/inferno/?view=prices');return;
   }
-  const editor={market:window.WB3_ONLY?'WB':market,fromMenu};
+  const editor={market:window.WB3_ONLY?'WB':market};
   wbStockGuardEditor=editor;
   showSheet('<h3>Учёт остатков</h3><div id="wbStockGuardLoading" role="status">Загрузка…</div>');
   const loading=document.getElementById('wbStockGuardLoading');
@@ -1155,7 +1219,7 @@ window.openWbStockGuard=async function(market=priceUi.market,fromMenu=false){
       '<label class="price-protection-toggle"><input id="wbStockGuardFbs" type="checkbox" '+(source!=='fbo'?'checked':'')+'> <b>Мой склад (FBS)</b></label>'+
       '<label class="price-protection-toggle"><input id="wbStockGuardFbo" type="checkbox" '+(source!=='fbs'?'checked':'')+'> <b>Склад ВБ (FBO)</b></label></div>'+
       (!current.source&&current.store==='WB3'?'<div class="muted">После сохранения выбранный вариант заменит отдельные настройки источника у товаров этого магазина.</div>':'')+
-      '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="'+(editor.fromMenu?'openPriceMarketMenu()':'closeModal()')+'">'+(editor.fromMenu?'Магазины':'Закрыть')+'</button>'+
+      '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="closeModal()">Закрыть</button>'+
       '<button class="btn dark" type="button" onclick="saveWbStockGuard(this)">Сохранить</button></div></div>');
   }catch(error){if(wbStockGuardEditor===editor&&loading?.isConnected)loading.textContent=error.message;}
 };
