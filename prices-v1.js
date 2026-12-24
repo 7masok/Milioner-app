@@ -92,7 +92,9 @@ function priceGroupText(row){
 function priceGroupBadge(row){
   if(!priceIsWbMarket(row.market))return '';
   const colors=row.grouped?'background:#dbf3e8;color:#075e46':row.groupImtId?'background:#eef1f5;color:#394457':'background:#fff2d9;color:#805200';
-  return '<div style="display:table;max-width:100%;margin:4px 0;padding:4px 8px;border-radius:7px;font-size:13px;font-weight:700;white-space:normal;overflow-wrap:anywhere;'+colors+'">'+pEsc(priceGroupText(row))+'</div>';
+  const count=Number(row.groupSize),name=String(row.groupName||'').trim()||String(row.groupImtId||'нет данных');
+  const label='Гр. '+name+(row.groupImtId&&Number.isInteger(count)&&count>0&&(row.grouped||count===1)?' ('+count+')':'');
+  return '<span class="price-group-badge" style="'+colors+'" title="'+pEsc(priceGroupText(row))+'">'+pEsc(label)+'</span>';
 }
 function priceMatchesGroup(row){
   if(!priceIsWbMarket(row?.market))return true;
@@ -597,16 +599,20 @@ function priceCard(row,index){
   if(row?.error){
     return '<div class="item price-item price-item-error"><div class="name">'+pEsc(row.account||'Ozon')+'</div><div class="muted price-error">'+pEsc(row.error)+'</div></div>';
   }
-  const discount=priceDiscountValue(row),linked=row.linked!==false;
-  const account=row.account&&row.account!==marketLabel(row.market)?'<span>'+pEsc(row.account)+'</span>':'';
-  let lines='';
-  if((row.market==='WB'||row.market==='WB2'||row.market==='WB3')){
+  const discount=priceDiscountValue(row),linked=row.linked!==false,wb=priceIsWbMarket(row.market);
+  const expanded=Boolean(priceExpanded&&priceExpanded.market===priceUi.market&&priceExpanded.index===Number(index));
+  const account=!wb&&row.account&&row.account!==marketLabel(row.market)?row.account+' · ':'';
+  let lines='',club='',stocks='';
+  if(wb){
     lines='<span>Цена сейчас: <b>'+pRange(row.confirmedPrice??row.price,row.confirmedPriceMax??row.priceMax,row.currency)+'</b></span>'+
       '<span>Скидка: <b>'+pNum(row.confirmedDiscount??row.discount)+'%'+'</b></span>'+
-      '<span>После скидки: <b>'+pRange(pNum(row.confirmedPrice??row.price)*(1-pNum(row.confirmedDiscount??row.discount)/100),pNum(row.confirmedPriceMax??row.priceMax)*(1-pNum(row.confirmedDiscount??row.discount)/100),row.currency)+'</b></span>'+
-      (pNum(row.clubFinalPrice)>0&&Math.round(row.clubFinalPrice*100)!==Math.round(pNum(row.confirmedPrice??row.price)*(100-pNum(row.confirmedDiscount??row.discount)))?'<span>WB Клуб: <b>'+pMoney(row.clubFinalPrice,row.currency)+'</b></span>':'')+
-      '<span class="price-stock-line">Мой склад: <b>'+(row.ownStockKnown?Number(row.ownAvailable||0):'—')+'</b></span>'+
-      '<span class="price-stock-line">WB: <b>'+(row.wbStockKnown?Number(row.wbAvailable||0):'—')+'</b></span>';
+      '<span>После скидки: <b>'+pRange(pNum(row.confirmedPrice??row.price)*(1-pNum(row.confirmedDiscount??row.discount)/100),pNum(row.confirmedPriceMax??row.priceMax)*(1-pNum(row.confirmedDiscount??row.discount)/100),row.currency)+'</b></span>';
+    club=pNum(row.clubFinalPrice)>0&&Math.round(row.clubFinalPrice*100)!==Math.round(pNum(row.confirmedPrice??row.price)*(100-pNum(row.confirmedDiscount??row.discount)))?'<span>WB Клуб: <b>'+pMoney(row.clubFinalPrice,row.currency)+'</b></span>':'';
+    if(expanded){
+      const own=priceQuantityValue(row),remote=row.wbStockKnown===true&&row.wbAvailable!=null&&row.wbAvailable!==''?Number(row.wbAvailable):NaN;
+      stocks='<span class="price-stock-line">Мой склад: <b>'+(Number.isFinite(own)?own:'нет данных')+'</b></span>'+
+        (Number.isFinite(remote)&&remote>=0?'<span class="price-stock-line">WB: <b>'+remote+'</b></span>':'');
+    }
   }else if(row.market==='Ozon'){
     lines='<span>Цена: <b>'+pMoney(row.price,row.currency)+'</b></span>'+
       '<span>Скидка: <b>'+(discount?discount+'%':'0%')+'</b></span>'+
@@ -629,19 +635,22 @@ function priceCard(row,index){
     :'';
   const night=row.nightPricePhase==='restoring'?'<span class="muted"> · Возвращаем обычную цену</span>':'';
   const wc=row.weekCheck;
-  const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · '+(wc?'Запас '+wc.own+' + '+wc.fbo+' шт. · '+(wc.stock===0?'нет остатка':wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов за 7 дней')+(wc.low?' · меньше недели':''):'Запас на неделю · ждём данные')+'</span>':'';
+  const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · '+(wc?(expanded?'Запас '+wc.own+' + '+wc.fbo+' шт. · ':'Запас · ')+(wc.stock===0?'нет остатка':wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов за 7 дней')+(wc.low?' · меньше недели':''):'Запас на неделю · ждём данные')+'</span>':'';
   const discountBlock=weekLabel+(row.promoBlocked?'<span class="price-lock-badge"> · Скидки заблокированы · 0%</span>':'');
   const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · Стоп сработал · возврат '+pMoney(row.promoStop.basePrice,row.currency)+'</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп ниже '+pMoney(row.promoStop.minPrice,row.currency)+'</span>':'';
   const protection=row.priceProtected?'<span class="price-lock-badge"> · 🔒 '+pEsc(row.protectionReason||'Защита цены')+'</span>':'';
   const group=priceGroupBadge(row);
-  const expanded=Boolean(priceExpanded&&priceExpanded.market===priceUi.market&&priceExpanded.index===Number(index));
+  const article=String(row.sku||row.remoteId||'');
+  const metaBadges=(linked?'':' · не привязан к товару склада')+promo+night+protection+discountBlock+promoStopBadge+(row.market==='Ozon'?(window.ozonProtectionBadge?.(row)||''):'');
+  const wbMeta=wb?'<div class="price-card-meta">'+group+(article?'<span class="price-card-article" title="'+pEsc('Арт. '+article)+'">Арт. '+pEsc(article)+'</span>':'')+'</div>'+
+    (metaBadges?'<div class="muted price-card-status">'+metaBadges.replace(/^ · /,'').replace(/^(<span[^>]*>) · /,'$1')+'</div>':''):'';
   const selected=priceCanSelect(row.market)&&priceSelection(row.market).has(priceSelectionId(row));
   const selectBox=priceCanSelect(row.market)?'<label class="price-row-select" onclick="event.stopPropagation()"><input type="checkbox" '+(selected?'checked':'')+' onchange="priceSelectRow('+Number(index)+',this.checked)" aria-label="Выбрать товар"></label>':'';
   return '<div class="item price-item '+(!linked?'unlinked':'')+(expanded?' expanded':'')+(selected?' selected':'')+'" data-price-row="'+index+'">'+selectBox+
     '<button type="button" class="price-card-toggle" onclick="openPriceEditor('+index+')" aria-expanded="'+(expanded?'true':'false')+'">'+
-      '<div class="price-item-head"><div class="grow"><div class="name">'+pEsc(row.name||row.sku||'Товар')+'</div>'+group+
-      '<div class="muted">'+pEsc(account?(row.account+' · '):'')+pEsc(row.sku&&row.sku!==row.name?('Арт. '+row.sku):row.remoteId||'')+(linked?'':' · не привязан к товару склада')+promo+night+protection+discountBlock+promoStopBadge+(row.market==='Ozon'?(window.ozonProtectionBadge?.(row)||''):'')+'</div>'+sync+'</div><span class="price-chevron">'+(expanded?'⌄':'›')+'</span></div>'+
-      '<div class="price-values">'+(expanded&&priceIsWbMarket(row.market)&&!row.nightBasePrice&&row.canEditPrice!==false&&!sync?lines.slice(lines.includes('WB Клуб')?lines.indexOf('<span>WB Клуб'):lines.indexOf('<span class="price-stock-line">')):lines)+'</div>'+
+      '<div class="price-item-head"><div class="grow"><div class="name">'+pEsc(row.name||row.sku||'Товар')+'</div>'+
+      (wb?wbMeta:'<div class="muted">'+pEsc(account)+pEsc(row.sku&&row.sku!==row.name?('Арт. '+row.sku):row.remoteId||'')+metaBadges+'</div>')+sync+'</div><span class="price-chevron">'+(expanded?'⌄':'›')+'</span></div>'+
+      '<div class="price-values">'+(expanded&&wb&&!row.nightBasePrice&&row.canEditPrice!==false&&!sync?'':lines)+club+stocks+'</div>'+
     '</button>'+(priceIsWbMarket(row.market)?'<div class="price-delivery-slot" data-delivery-index="'+index+'">'+priceDeliveryHtml(row)+'</div>':'')+priceInlineEditor(row,index)+'</div>';
 }
 function paintPrices(){
