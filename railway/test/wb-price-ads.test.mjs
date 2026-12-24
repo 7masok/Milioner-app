@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bounds,priceReason,setMinimum,priceAds} from '../src/wb-price-ads.js';
+import {bounds,discountBounds,discountProjection,priceReason,setMinimum,priceAds} from '../src/wb-price-ads.js';
 const range=bounds({enabled:true,min:250,max:332.5});
 const p={remoteId:42,sku:'cat',currency:'RUB',finalPrice:332.5,price:350,clubFinalPrice:100};
 test('seller price, inclusive boundaries, every size, no stale start',()=>{
@@ -198,5 +198,48 @@ test('price returns inside range after Warehouse manual stop: no restart or bid 
   await db.query('update wb_price_snapshots set payload=$1,fetched_at=$2 where market=$3',[JSON.stringify({rows:[{...p,finalPrice:280}]}),Date.now(),'WB2']);
   await svc.run('WB2');await svc.run('WB2');assert.deepEqual(calls,[]);assert.equal(actual.get(8),11);
   manual=false;await svc.run('WB2');assert.equal(actual.get(8),9);assert.equal(calls.filter(v=>v.includes('/start?')).length,1);
+ }finally{await db.close()}
+});
+
+
+test('discount bounds allow zero, decimal percent, and preserve legacy all-size ranges until saved',()=>{
+ const item={price:500,priceMax:500,discount:15,currency:'RUB',finalPrice:425};
+ assert.deepEqual(discountBounds({enabled:true,discountMin:0,discountMax:15},item),{lo:42500,hi:50000,discountLo:0,discountHi:1500});
+ assert.deepEqual(discountProjection({lo:42500,hi:50000},item),{discountMin:0,discountMax:15,legacyRange:true});
+ assert.deepEqual(discountProjection({lo:42500,hi:50000,discount_lo:0,discount_hi:1500},{...item,price:700}),{discountMin:0,discountMax:15,legacyRange:false});
+ assert.deepEqual(discountProjection({lo:42500,hi:50000},{...item,priceMax:800}),{discountMin:null,discountMax:null,legacyRange:true});
+ assert.deepEqual(discountBounds({enabled:true,discountMin:0,discountMax:15.25},item),{lo:42375,hi:50000,discountLo:0,discountHi:1525});
+ for(const [discountMin,discountMax] of [[null,15],['0',15],[-1,15],[16,15],[0,100],[0,15.001]])assert.throws(()=>discountBounds({enabled:true,discountMin,discountMax},item));
+ assert.throws(()=>discountBounds({enabled:true,discountMin:0,discountMax:15},{...item,price:0}));
+ const rule={enabled:true,lo:42500,hi:50000,discount_lo:0,discount_hi:1500};
+ for(const discount of [0,15])assert.equal(priceReason(rule,{...item,discount,price:700,finalPrice:700*(1-discount/100)},Date.now()),'');
+ assert.equal(priceReason(rule,{...item,discount:16},Date.now()),'Цена вне диапазона');
+ assert.equal(priceReason(rule,{...item,discount:null},Date.now()),'Нет свежей цены WB');
+ assert.equal(priceReason(rule,item,1),'Нет свежей цены WB');
+});
+
+test('percent configuration persists zero and controls existing campaign on confirmed seller discount without extra requests',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  const item={remoteId:42,sku:'sample',currency:'RUB',price:500,priceMax:500,finalPrice:425,discount:15};
+  const snapshot=async(row)=>db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[row]}),Date.now()]);
+  await snapshot(item);
+  const calls=[], actual=new Map([[8,9]]);
+  const svc=priceAds({db,states:async()=>actual,check:async()=>assert.fail('must not start an active campaign'),status:async(m,id,status)=>actual.set(id,status),api:async(m,path)=>calls.push(path)});
+  await svc.records('WB2');
+  await db.exec("insert into wb_price_ads(market,nm,lo,hi,enabled,cid,running,note) values ('WB2',42,42500,50000,true,8,true,'Запущена')");
+  let result;
+  const request=(method,body)=>svc.handle({method,params:{market:'WB2',nm:'42'},body},{json:x=>result=x});
+  await request('GET');assert.equal(result.legacyRange,true);assert.equal(result.discountMin,0);assert.equal(result.discountMax,15);
+  assert.equal((await svc.records('WB2'))[0].discount_lo,null);assert.deepEqual(calls,[]);
+  await request('PUT',{enabled:true,discountMin:0,discountMax:15});assert.equal(result.legacyRange,false);assert.equal(result.discountMin,0);assert.equal(result.discountMax,15);
+  assert.equal(Number((await svc.records('WB2'))[0].discount_lo),0);assert.deepEqual(calls,[]);
+  const update=async(row)=>db.query('update wb_price_snapshots set fetched_at=$1,payload=$2 where market=$3',[Date.now(),JSON.stringify({rows:[row]}),'WB2']);
+  await update({...item,price:700,priceMax:700,finalPrice:595});
+  assert.equal((await svc.displayStatuses('WB2')).get(8).reason,'');await svc.run('WB2');assert.deepEqual(calls,[]);
+  await update({...item,discount:16,price:700,priceMax:700,finalPrice:588});
+  assert.equal((await svc.displayStatuses('WB2')).get(8).reason,'Цена вне диапазона');await svc.run('WB2');assert.deepEqual(calls,['/adv/v0/pause?id=8']);
+  await request('PUT',{enabled:false});assert.equal(result.enabled,false);assert.equal(result.discountMin,0);assert.equal(result.discountMax,15);
  }finally{await db.close()}
 });
