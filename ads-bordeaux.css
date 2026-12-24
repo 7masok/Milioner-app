@@ -248,6 +248,10 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-item:has(.price-row-select) .price-item-head{padding-right:38px}
 #prices.active .price-item-head{gap:4px;align-items:center}
 #prices.active .price-item .name{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+#prices.active .price-item-head .grow{min-width:0}
+#prices.active .price-card-meta{display:flex;align-items:center;gap:4px;min-width:0;margin:3px 0 2px;white-space:nowrap;font-size:10px;line-height:1.3}
+#prices.active .price-group-badge{flex:0 1 auto;max-width:60%;min-width:0;border-radius:5px;padding:3px 5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#prices.active .price-card-article{flex:1 1 auto;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #prices.active .price-item-head .muted{font-size:10px;line-height:1.35}
 #prices.active .price-row-select{width:38px;height:38px;right:5px;top:5px}
 #prices.active .price-item:has(.price-row-select) .price-chevron{width:20px;height:26px;flex:0 0 20px}

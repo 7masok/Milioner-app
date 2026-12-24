@@ -68,10 +68,10 @@ test('Группа в ценах отличает одиночную карто�
  const ctx={window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>null,querySelectorAll:()=>[]},KEY:'fixture'};
  vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.badge=priceGroupBadge;priceUi.groupFilter="ungrouped";window.matches=priceMatchesGroup;})();'),ctx);
  const row={market:'WB2',groupImtId:'123',groupName:'<Коты>',grouped:true,groupSize:2};
- assert.match(ctx.window.badge(row),/Группа WB · &lt;Коты&gt; · карточек 2/);
- assert.match(ctx.window.badge({...row,groupName:''}),/№ 123/);
+ assert.match(ctx.window.badge(row),/>Гр. &lt;Коты&gt; \(2\)<\/span>/);
+ assert.match(ctx.window.badge({...row,groupName:''}),/>Гр. 123 \(2\)<\/span>/);
  const single={market:'WB',groupImtId:'234',groupSize:1};
- assert.match(ctx.window.badge(single),/1 карточка/);
+ assert.match(ctx.window.badge(single),/>Гр. 234 \(1\)<\/span>/);
  assert.match(ctx.window.badge(single),/background:#eef1f5/);
  assert.match(ctx.window.badge(row),/background:#dbf3e8/);
  assert.equal(ctx.window.matches(single),true);
@@ -90,4 +90,20 @@ test('Состав группы WB включает карточки, не по�
  assert.deepEqual(group.map(c=>c.nmId),['1','2','3']);
  assert.equal(links.length,1);
  assert.equal(links[0].vendorCode,'Котики');
+});
+
+
+test('compact WB card keeps group and article together, shows quantities only when expanded',()=>{
+ const source=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
+ const ctx={window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>null,querySelectorAll:()=>[]},KEY:'fixture'};
+ vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'priceDeliveryHtml=()=>"";priceInlineEditor=()=>"";window.card=(row,expanded)=>{priceUi.market=row.market;priceExpanded=expanded?{market:row.market,index:0}:null;return priceCard(row,0)};})();'),ctx);
+ const row={market:'WB2',account:'WB 2',groupImtId:'123',groupName:'Группа тест',grouped:true,groupSize:23,remoteId:100,sku:'Тестовый артикул',name:'Товар',price:350,currency:'RUB',ownStockKnown:true,ownAvailable:24,wbStockKnown:false,wbAvailable:0,weekGuard:true,weekCheck:{own:24,fbo:0,stock:24,days:7,orders:1},promoStop:{enabled:true,minPrice:280}};
+ const closed=ctx.window.card(row,false);
+ assert.match(closed,/<div class="price-card-meta">.*>Гр. Группа тест \(23\)<\/span><span class="price-card-article"[^>]*>Арт. Тестовый артикул<\/span><\/div>/);
+ assert.doesNotMatch(closed,/WB 2|Мой склад:|WB: <b>|24 шт\.|24 \+ 0/);
+ assert.match(closed,/Стоп ниже 280/);assert.match(closed,/Цена сейчас/);
+ const opened=ctx.window.card(row,true);
+ assert.match(opened,/Мой склад: <b>24<\/b>/);assert.doesNotMatch(opened,/WB: <b>/);
+ const confirmed=ctx.window.card({...row,wbStockKnown:true},true);assert.match(confirmed,/WB: <b>0<\/b>/);
+ assert.doesNotMatch(ctx.window.card({...row,wbStockKnown:true},false),/WB: <b>/);
 });
