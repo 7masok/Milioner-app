@@ -444,3 +444,16 @@ test('compact Prices layout uses one shop picker and preserves every action in t
   assert.match(css,/#prices\.active \.price-bulk-tools:not\(\[open\]\)/);
   assert.match(css,/body:has\(#prices\.active\) #sheet,/);
 });
+
+test('group selector sits beside the marketplace and search sits beside bulk actions for all markets',()=>{
+ const section=html.match(/<section id="prices" class="view">([\s\S]*?)<\/section>/)[1];
+ const picker=section.slice(section.indexOf('class="price-picker-row"'),section.indexOf('class="price-summary"'));
+ const utility=section.slice(section.indexOf('class="price-utility-row"'),section.indexOf('id="priceStatus"'));
+ assert.match(picker,/id="priceMarketSelect"[\s\S]*id="priceGroupTools"[\s\S]*id="priceGroupSelect"/);
+ assert.doesNotMatch(picker,/id="priceSearch"/);
+ assert.match(utility,/id="priceSearch"[\s\S]*id="priceBulkTools"/);
+ assert.doesNotMatch(utility,/id="priceGroupSelect"/);
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ assert.match(css,/price-picker-row:has\(#priceGroupTools\[hidden\]\)\{grid-template-columns:minmax\(0,1fr\) 42px/);
+ assert.match(css,/price-utility-row \.search\{flex:1 1 110px/);
+});
