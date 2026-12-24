@@ -568,11 +568,14 @@ function priceInlineEditor(row,index){
   if((row.market==='WB'||row.market==='WB2'||row.market==='WB3')){
     const priceDisabled=row.canEditPrice===false;
     const ordinary=pNum(row.nightBasePrice)||pNum(row.confirmedPrice)||pNum(row.price);
+    const final=ordinary*(1-pNum(row.discount)/100),view=priceProfitView(row,final);
     return '<div class="price-inline-editor" onclick="event.stopPropagation()">'+
-      '<div class="price-inline-fields"><div class="field"><label>Цена, ₽</label><input id="priceEditCurrent" type="number" min="1" step="1" inputmode="decimal" value="'+pEsc(ordinary||'')+'" '+(priceDisabled?'disabled':'')+' oninput="priceInlinePreview()"></div>'+
-      '<div class="field"><label>Скидка, %</label><input id="priceEditDiscount" type="number" min="0" max="99" step="1" inputmode="numeric" value="'+pEsc(Math.round(pNum(row.discount)))+'" oninput="priceInlinePreview()"></div></div>'+
-      '<div id="priceInlineTotal" class="muted">После скидки: '+pMoney(ordinary*(1-pNum(row.discount)/100),row.currency)+'</div>'+
-      '<div id="priceInlineProfit">'+priceProfitHtml(row,ordinary*(1-pNum(row.discount)/100))+'</div>'+
+      '<div class="price-edit-four">'+
+        '<div class="field"><label for="priceEditCurrent">Цена, ₽</label><input id="priceEditCurrent" type="number" min="1" step="1" inputmode="decimal" value="'+pEsc(ordinary||'')+'" '+(priceDisabled?'disabled':'')+' oninput="priceInlinePreview()"></div>'+
+        '<div class="field"><label for="priceEditDiscount">Скидка, %</label><input id="priceEditDiscount" type="number" min="0" max="99" step="1" inputmode="numeric" value="'+pEsc(Math.round(pNum(row.discount)))+'" oninput="priceInlinePreview()"></div>'+
+        '<div class="price-edit-readout"><span>Со скидкой</span><b id="priceInlineTotal">'+pMoney(final,row.currency)+'</b></div>'+
+        '<button type="button" class="price-edit-readout price-profit-toggle" id="priceInlineProfitToggle" aria-expanded="false" aria-controls="priceInlineProfitReport" onclick="priceToggleInlineProfit()"><span>Прибыль ≈</span><b id="priceInlineProfit" class="'+priceInlineProfitClass(view)+'">'+priceInlineProfitValue(view)+'</b></button>'+
+      '</div><div id="priceInlineProfitReport" class="price-mini-profit" hidden>'+priceInlineProfitReport(view)+'</div>'+
       (priceDisabled?'<div class="price-inline-warning">Разные цены по размерам · меняется только скидка</div>':'')+
       '<wb-price-ad data-sku="'+pEsc(row.sku||'')+'" data-market="'+pEsc(row.market)+'" data-nm="'+Number(row.remoteId)+'"></wb-price-ad>'+
       '<details class="price-advanced"><summary>Защита</summary><div class="price-protection-grid">'+
@@ -898,14 +901,29 @@ async function loadPriceDelivery(market,force=false){
 
 const priceProfitCache=new Map(),priceProfitLoads=new Map();
 function priceProfitAmount(value,signed=false){return (signed&&value>0?'+':'')+Number(value).toLocaleString('ru-RU',{maximumFractionDigits:0})+' ₸';}
-function priceProfitHtml(row,finalPrice){
+function priceProfitView(row,finalPrice){
   const hit=priceProfitCache.get(row.market),model=hit?.data?.models?.find(item=>String(item.nmId)===String(row.remoteId));
-  const knownCost=model?.unitCostKzt!==null&&model?.unitCostKzt!==undefined&&Number.isFinite(Number(model.unitCostKzt))&&Number(model.unitCostKzt)>0,rateForCost=Number(model?.fx?.rate),costHtml='<div class="price-unit-cost" style="margin-top:7px;font-size:13px">Себестоимость: <b>'+(knownCost?priceProfitAmount(Number(model.unitCostKzt))+'/шт.':'—')+'</b>'+(knownCost&&rateForCost>0&&Number.isFinite(rateForCost)?' · ≈ '+(Number(model.unitCostKzt)/rateForCost).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽/шт.':'')+'</div>';
-  const reason=!Number.isFinite(finalPrice)||!(finalPrice>0)?'Введите цену и скидку':String(row.currency||'RUB').toUpperCase()!=='RUB'?'Цена указана не в рублях':hit?.error?'Не удалось загрузить расчёт':!hit?'Загрузка расчёта…':!model?'Нет данных по товару':!model.available?model.reason:'';
-  if(reason)return costHtml+'<div class="muted" style="margin-top:6px;font-size:13px">Прибыль: — · '+pEsc(reason)+(hit?.error?' <button type="button" style="border:0;background:none;text-decoration:underline;color:inherit" onclick="retryPriceProfit(\''+pEsc(row.market)+'\')">Повторить</button>':'')+'</div>';
+  const knownCost=model?.unitCostKzt!==null&&model?.unitCostKzt!==undefined&&Number.isFinite(Number(model.unitCostKzt))&&Number(model.unitCostKzt)>0,rateForCost=Number(model?.fx?.rate),cost=knownCost?priceProfitAmount(Number(model.unitCostKzt))+'/шт.':'—',costRub=knownCost&&rateForCost>0&&Number.isFinite(rateForCost)?' · ≈ '+(Number(model.unitCostKzt)/rateForCost).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽/шт.':'';
+  const reason=!Number.isFinite(finalPrice)||!(finalPrice>0)?'Введите цену и скидку':String(row.currency||'RUB').toUpperCase()!=='RUB'?'Цена указана не в рублях':hit?.error?'Не удалось загрузить расчёт':!hit?'Загрузка расчёта…':!model?'Нет данных по товару':!model.available?(model.reason||'Нет данных для расчёта'):'';
+  const retry=hit?.error?' <button type="button" style="border:0;background:none;text-decoration:underline;color:inherit" onclick="retryPriceProfit(\''+pEsc(row.market)+'\')">Повторить</button>':'';
+  if(reason)return {cost,costRub,reason,retry,profit:null};
   const rate=Number(model.fx.rate),revenue=finalPrice*rate,fees=revenue*model.feesRate,delivery=Number(model.logisticsPerUnit)*(model.expenseCurrency==='RUB'?rate:1),profit=revenue-fees-delivery-model.unitCostKzt;
-  return costHtml+'<div style="margin-top:7px;font-weight:700;color:'+(profit<0?'#b52b2b':'#21865c')+'">Прибыль ≈ '+priceProfitAmount(profit,true)+'/шт.</div>'+
-    '<details style="margin-top:3px;font-size:12px;color:#777"><summary style="cursor:pointer">Расчёт · без рекламы и налогов</summary><div style="padding-top:5px;line-height:1.6">Комиссия и эквайринг '+(model.feesRate*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+priceProfitAmount(fees)+'<br>Одна доставка · '+priceProfitAmount(delivery)+'<br>1 ₽ ≈ '+rate.toLocaleString('ru-RU',{maximumFractionDigits:4})+' ₸ · WB, '+pEsc(model.fx.day)+'<br>'+model.sampleUnits+' шт. · последние '+model.days+' дн.</div></details>';
+  return {cost,costRub,reason:'',retry:'',profit,revenues:priceProfitAmount(revenue),
+    fees:(model.feesRate*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+priceProfitAmount(fees),
+    delivery:priceProfitAmount(delivery),rate:'1 ₽ ≈ '+rate.toLocaleString('ru-RU',{maximumFractionDigits:4})+' ₸ · WB, '+pEsc(model.fx.day),sample:model.sampleUnits+' шт. · последние '+model.days+' дн.'};
+}
+function priceProfitHtml(row,finalPrice){
+  const view=priceProfitView(row,finalPrice),costHtml='<div class="price-unit-cost" style="margin-top:7px;font-size:13px">Себестоимость: <b>'+view.cost+'</b>'+view.costRub+'</div>';
+  if(view.reason)return costHtml+'<div class="muted" style="margin-top:6px;font-size:13px">Прибыль: — · '+pEsc(view.reason)+view.retry+'</div>';
+  return costHtml+'<div style="margin-top:7px;font-weight:700;color:'+(view.profit<0?'#b52b2b':'#21865c')+'">Прибыль ≈ '+priceProfitAmount(view.profit,true)+'/шт.</div>'+
+    '<details style="margin-top:3px;font-size:12px;color:#777"><summary style="cursor:pointer">Расчёт · без рекламы и налогов</summary><div style="padding-top:5px;line-height:1.6">Комиссия и эквайринг '+view.fees+'<br>Одна доставка · '+view.delivery+'<br>'+view.rate+'<br>'+view.sample+'</div></details>';
+}
+function priceInlineProfitValue(view){return view.reason?'—':priceProfitAmount(view.profit,true)}
+function priceInlineProfitClass(view){return view.reason?'muted':view.profit<0?'negative':'positive'}
+function priceInlineProfitReport(view){
+  const cost='<div>Себестоимость <b>'+view.cost+'</b>'+view.costRub+'</div>';
+  return '<div class="price-mini-profit-title">На 1 шт. · без рекламы и налогов</div>'+cost+
+    (view.reason?'<div>'+pEsc(view.reason)+view.retry+'</div>':'<div>Выручка <b>'+view.revenues+'</b></div><div>Комиссия и эквайринг <b>'+view.fees+'</b></div><div>Доставка <b>'+view.delivery+'</b></div><div class="price-mini-profit-foot">'+view.rate+' · '+view.sample+'</div>');
 }
 async function loadPriceProfit(market,force=false){
   if(!['WB','WB2','WB3'].includes(market))return;
@@ -918,10 +936,18 @@ async function loadPriceProfit(market,force=false){
   })();priceProfitLoads.set(market,task);try{return await task}finally{priceProfitLoads.delete(market)}
 }
 window.retryPriceProfit=market=>loadPriceProfit(market,true);
+window.priceToggleInlineProfit=function(){
+  const report=document.getElementById('priceInlineProfitReport'),button=document.getElementById('priceInlineProfitToggle');
+  if(!report||!button)return;
+  report.hidden=!report.hidden;button.setAttribute('aria-expanded',String(!report.hidden));
+};
 window.priceInlinePreview=function(){
-  const price=Number(document.getElementById('priceEditCurrent')?.value),discount=Number(document.getElementById('priceEditDiscount')?.value),final=price*(1-discount/100),total=document.getElementById('priceInlineTotal');
-  if(total)total.textContent='После скидки: '+pMoney(final,'RUB');
-  const row=activeRows()[priceExpanded?.index],box=document.getElementById('priceInlineProfit');if(box&&row)box.innerHTML=priceProfitHtml(row,Number.isFinite(discount)&&discount>=0&&discount<=99?final:NaN);
+  const priceInput=document.getElementById('priceEditCurrent'),discountInput=document.getElementById('priceEditDiscount');
+  const price=priceInput?.value===''?NaN:Number(priceInput?.value),discount=discountInput?.value===''?NaN:Number(discountInput?.value);
+  const final=Number.isFinite(price)&&price>0&&Number.isFinite(discount)&&discount>=0&&discount<=99?price*(1-discount/100):NaN,total=document.getElementById('priceInlineTotal');
+  if(total)total.textContent=pMoney(final,'RUB');
+  const row=activeRows()[priceExpanded?.index],box=document.getElementById('priceInlineProfit'),report=document.getElementById('priceInlineProfitReport');
+  if(box&&row){const view=priceProfitView(row,final);box.textContent=priceInlineProfitValue(view);box.className=priceInlineProfitClass(view);if(report)report.innerHTML=priceInlineProfitReport(view);}
 };
 window.priceClearSelection=function(){priceSelection().clear();paintPrices();};
 
