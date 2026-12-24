@@ -114,7 +114,7 @@ function updatePriceGroupTools(){
   const tools=document.getElementById('priceGroupTools'),select=document.getElementById('priceGroupSelect'),
     merge=document.getElementById('priceGroupMerge'),detach=document.getElementById('priceGroupDetach');
   const isWb=priceIsWbMarket(),selection=priceSelection();
-  if(tools)tools.hidden=!isWb;if(!isWb)return;
+  if(tools)tools.hidden=!isWb;const actions=document.getElementById('priceGroupActions');if(actions)actions.hidden=!isWb;if(!isWb)return;
   if(select){
     const groups=new Map(),q=priceUi.q.trim().toLocaleLowerCase('ru-RU');
     for(const row of activeRows()){
@@ -204,9 +204,14 @@ function setPriceTabs(){
   const stockGuard=document.getElementById('priceStockGuard');if(stockGuard)stockGuard.hidden=!priceIsWbMarket();
   const withoutStop=document.getElementById('priceWithoutStop');
   if(withoutStop){withoutStop.hidden=!priceIsWbMarket();withoutStop.classList.toggle('active',!!priceUi.withoutStop);withoutStop.setAttribute('aria-pressed',String(!!priceUi.withoutStop));}
-  document.querySelectorAll('[data-price-market]').forEach(button=>{
-    button.classList.toggle('active',button.dataset.priceMarket===priceUi.market);
-  });
+  const market=document.getElementById('priceMarketSelect');
+  if(market){
+    if(market.options)for(const option of market.options){
+      option.hidden=option.disabled=!PRICE_MARKETS.includes(option.value);
+      if(window.WB3_ONLY&&option.value==='WB')option.textContent='WB3';
+    }
+    market.value=priceUi.market;
+  }
   const q=document.getElementById('priceSearch');
   if(q&&q.value!==priceUi.q)q.value=priceUi.q;
   const sort=document.getElementById('priceSortButton');
@@ -632,7 +637,7 @@ window.priceSetMarket=function(market){
   if(!PRICE_MARKETS.includes(market)||market===priceUi.market)return;
   priceSelection(priceUi.market).clear();
   priceSelection(market).clear();
-  priceExpanded=null;priceUi.market=market;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
+  priceExpanded=null;const bulk=document.getElementById('priceBulkTools');if(bulk)bulk.open=false;priceUi.market=market;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
 };
 window.priceSetGroup=function(value){
   priceUi.groupFilter=value==='__ungrouped__'?'ungrouped':'all';

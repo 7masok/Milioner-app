@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const script = readFileSync(new URL('../../prices-v1.js', import.meta.url), 'utf8');
-function fixture({ ready = true, confirmed = true, saved = true, pushed = true } = {}) {
+function fixture({ ready = true, confirmed = true, saved = true, pushed = true, wb3Only = false, savedUi = {} } = {}) {
   const elements = new Map(), alerts = [], confirmations = [], calls = { save: 0, push: 0 };
   const element = id => {
     if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '', classList: { contains: () => true, toggle() {} }, setAttribute() {} });
     return elements.get(id);
   };
+  element("priceMarketSelect").options=["Kaspi","WB","WB2","WB3","Ozon"].map(value=>({value,textContent:value}));
   const products = [{ id: 'yellow', kaspiPrice: 890 }, { id: 'red', kaspiPrice: 890 }, { id: 'knife', kaspiPrice: 1200 }];
   const rows = [
     { market: 'Kaspi', productId: 'yellow', sku: '1', name: 'Тетрис жёлтый', price: 890 },
@@ -20,8 +21,8 @@ function fixture({ ready = true, confirmed = true, saved = true, pushed = true }
   ];
   let sheet = '';
   const ctx = {
-    KEY: 'fixture', MILLIONER_API: 'https://fixture.invalid', console, setTimeout,
-    state: { products }, localStorage: { getItem: () => '{}', setItem() {} },
+    KEY: 'fixture', WB3_ONLY:wb3Only, MILLIONER_API: 'https://fixture.invalid', console, setTimeout,
+    state: { products }, localStorage: { getItem: () => JSON.stringify(savedUi), setItem() {} },
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null, body: { contains: () => false } },
     showSheet: html => { sheet = html; element('priceWorkbenchPrice').value = ''; }, closeModal() {},
     requireWarehouseEditReady: () => ready,
@@ -124,4 +125,34 @@ test('Kaspi server rejection keeps selection and never claims confirmed success'
   assert.equal(f.element('priceSelectedCount').textContent, 'Выбрано 1');
   assert.doesNotMatch(f.element('priceStatus').textContent, /Цены Kaspi сохранены|XML обновлён/);
   assert.match(f.alerts[0], /не подтверждено сервером/);
+});
+
+
+test('compact market picker restores the selected store and resets bulk disclosure without extra reads',()=>{
+  const f=fixture({savedUi:{market:'WB2',q:'Крылья'}});
+  const {ctx,element}=f;
+  assert.equal(element('priceMarketSelect').value,'WB2');
+  assert.equal(element('priceSearch').value,'Крылья');
+  assert.equal(element('priceGroupTools').hidden,false);
+  assert.equal(element('priceGroupActions').hidden,false);
+  element('priceBulkTools').open=true;
+  let reads=0;ctx.renderPrices=()=>{reads++};
+  ctx.priceSetMarket('WB2');assert.equal(reads,0);
+  ctx.priceSetMarket('Ozon');assert.equal(reads,1);
+  assert.equal(element('priceMarketSelect').value,'Ozon');
+  assert.equal(element('priceBulkTools').open,false);
+  assert.equal(element('priceBulkTools').hidden,true);
+  assert.equal(element('priceGroupActions').hidden,true);
+  ctx.priceSetMarket('Kaspi');assert.equal(reads,2);
+  assert.equal(element('priceBulkTools').hidden,false);
+  assert.equal(element('priceBulkDocuments').hidden,true);
+  assert.equal(element('priceBulkPrice').textContent,'Изменить цену');
+});
+test('legacy WB3 profile exposes only its permitted store in the compact picker',()=>{
+  const {ctx,element}=fixture({wb3Only:true,savedUi:{market:'Kaspi'}});
+  const select=element('priceMarketSelect');
+  assert.equal(select.value,'WB');
+  assert.deepEqual(select.options.filter(o=>!o.disabled).map(o=>[o.value,o.textContent]),[['WB','WB3']]);
+  let reads=0;ctx.renderPrices=()=>{reads++};
+  ctx.priceSetMarket('WB2');assert.equal(reads,0);assert.equal(select.value,'WB');
 });
