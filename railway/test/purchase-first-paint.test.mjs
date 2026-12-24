@@ -51,3 +51,25 @@ test('failed confirmation labels saved purchases or displays retry if there is n
     assert.deepEqual(calls,hasCache?['cached','stages','plan']:[]);
   }
 });
+
+test('collapsed purchases show each purchased line quantity before opening, including cart and received rows',()=>{
+  const {ctx,list}=fixture();
+  const rows=[{productId:'a',qty:7,status:'to_forwarder',workflowStageId:'cart',buyTotal:700},
+    {productId:'b',qty:19,status:'to_forwarder',workflowStageId:'cart',buyTotal:1900},
+    {productId:'c',qty:3,status:'received',remainingQty:1,workflowStageId:'received',buyTotal:300,delivery:60}];
+  const groups=[{key:'cart',status:'to_forwarder',rows:rows.slice(0,2)},{key:'received',status:'received',rows:[rows[2]]}];
+  const before=JSON.stringify(rows);
+  Object.assign(ctx,{warehouseRemoteReady:true,state:{purchases:rows},purchaseShipmentGroups:()=>groups,
+    purchaseGroupDelayDays:()=>0,normalizeName:s=>String(s).toLowerCase(),purchaseStatus:x=>x.status,purchaseStageOnRoad:()=>false,
+    purchaseWorkflow:()=>[{id:'cart',name:'Корзина'},{id:'received',name:'В продаже'}],purchaseWorkflowStage:x=>x.workflowStageId,
+    purchasePage:1,PURCHASE_PAGE_SIZE:20,window:{},purchaseShipmentTotals:g=>({qty:g.rows.reduce((n,x)=>n+x.qty,0)}),
+    productNameById:id=>({a:'Модель А',b:'Модель Б',c:'Модель В'}[id]),
+    esc:String,expandedPurchaseCards:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
+  list.querySelectorAll=()=>[];
+  ctx.renderPurchases();
+  assert.match(list.innerHTML,/Модель А<\/b><span class="purchase-collapsed-qty">7 шт\.<\/span>/);
+  assert.match(list.innerHTML,/Модель Б<\/b><span class="purchase-collapsed-qty">19 шт\.<\/span>/);
+  assert.match(list.innerHTML,/Модель В<\/b><span class="purchase-collapsed-qty">3 шт\.<\/span><i>продажа/);
+  assert.match(list.innerHTML,/26 шт\./);
+  assert.equal(JSON.stringify(rows),before);
+});
