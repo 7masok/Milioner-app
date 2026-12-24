@@ -366,11 +366,12 @@ function setPriceTabs(){
   if(label)label.textContent=pricePickerMarketLabel(priceUi.market);
   const q=document.getElementById('priceSearch');
   if(q&&q.value!==priceUi.q)q.value=priceUi.q;
-  const sort=document.getElementById('priceSortButton');
-  if(sort){const desc=priceUi.sort==='desc',quantity=priceUi.sortMetric==='quantity';sort.textContent=quantity?(desc?'Количество ↓':'Количество ↑'):(desc?'Цена ↓':'Цена ↑');const label=quantity?(desc?'Количество на моём складе: сначала больше':'Количество на моём складе: сначала меньше'):(desc?'Сортировка по цене: сначала дорогие':'Сортировка по цене: сначала дешёвые');sort.setAttribute('aria-label',label);sort.title=label;}
-  const hidden=document.getElementById('priceHiddenButton'),hiddenTools=document.getElementById('priceHiddenTools'),hiddenCount=priceHiddenKeys().length;
-  if(hiddenTools)hiddenTools.hidden=!hiddenCount;
-  if(hidden){hidden.hidden=!hiddenCount;hidden.textContent='Скрытые · '+hiddenCount;hidden.setAttribute('aria-label','Показать скрытые товары: '+hiddenCount);}
+  const sort=document.getElementById('priceSortButton'),direction=document.getElementById('priceSortDirection'),desc=priceUi.sort==='desc',quantity=priceUi.sortMetric==='quantity';
+  if(sort){sort.textContent=quantity?'Кол-во':'Цена';const label=quantity?'Сортировка по количеству на моём складе. Переключить на цену':'Сортировка по цене. Переключить на количество';sort.setAttribute('aria-label',label);sort.title=label;}
+  if(direction){const label=quantity?(desc?'Сначала больше':'Сначала меньше'):(desc?'Сначала дорогие':'Сначала дешёвые');direction.setAttribute('data-direction',desc?'desc':'asc');direction.setAttribute('aria-label',label+'. Изменить направление');direction.title=label;}
+  const hidden=document.getElementById('priceHiddenButton'),hiddenCountEl=document.getElementById('priceHiddenCount'),hiddenCount=priceHiddenKeys().length;
+  if(hidden){hidden.hidden=!hiddenCount;hidden.setAttribute('aria-label','Показать скрытые товары: '+hiddenCount);}
+  if(hiddenCountEl)hiddenCountEl.textContent=String(hiddenCount);
   updatePriceSummaryButtons();updatePriceBulkTools();
 }
 function priceRetryLabel(retryAt){
@@ -795,8 +796,8 @@ window.priceSetGroup=function(value){
 window.priceSearch=function(value){
   priceUi.q=String(value||'');rememberPriceUi();paintPrices();
 };
-window.priceToggleSortMenu=function(){const menu=document.getElementById('priceSortMenu'),button=document.getElementById('priceSortMenuButton');if(menu){menu.hidden=!menu.hidden;button?.setAttribute('aria-expanded',String(!menu.hidden))}};
-window.priceSetSortMetric=function(metric){if(!['price','quantity'].includes(metric))return;priceUi.sortMetric=metric;const menu=document.getElementById('priceSortMenu');if(menu)menu.hidden=true;document.getElementById('priceSortMenuButton')?.setAttribute('aria-expanded','false');rememberPriceUi();paintPrices()};
+window.priceToggleSortMetric=function(){window.priceSetSortMetric(priceUi.sortMetric==='quantity'?'price':'quantity')};
+window.priceSetSortMetric=function(metric){if(!['price','quantity'].includes(metric))return;priceUi.sortMetric=metric;rememberPriceUi();paintPrices()};
 window.priceToggleSort=function(){
   priceUi.sort=priceUi.sort==='desc'?'asc':'desc';rememberPriceUi();setPriceTabs();paintPrices();
 };

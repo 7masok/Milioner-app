@@ -153,8 +153,8 @@ test('Prices can sort by price in both directions and remember the choice',()=>{
   assert.match(ui,/function priceSortValue\(row\)/);
   assert.match(ui,/priceUi\.sort==='desc'\?bv-av:av-bv/);
   assert.match(ui,/window\.priceToggleSort=function\(\)/);
-  assert.match(ui,/Цена ↓/);
-  assert.match(ui,/Цена ↑/);
+  assert.match(ui,/direction.setAttribute\('data-direction',desc\?'desc':'asc'\)/);
+  assert.match(html,/id="priceSortDirection"[^>]+onclick="priceToggleSort\(\)"/);
 });
 
 
@@ -448,11 +448,12 @@ test('compact Prices layout uses one shop picker and preserves every action in t
 
 test('compact header puts swipe filters beside the store and selection left of group/search',()=>{
  const section=html.match(/<section id="prices" class="view">([\s\S]*?)<\/section>/)[1];
- const picker=section.slice(section.indexOf('class="price-picker-row"'),section.indexOf('class="price-toolbar price-filter-row"'));
+ const picker=section.slice(section.indexOf('class="price-picker-row"'),section.indexOf('class="price-utility-row"'));
  const utility=section.slice(section.indexOf('class="price-utility-row"'),section.indexOf('id="priceStatus"'));
  assert.match(picker,/id="priceMarketSelect"[\s\S]*class="price-summary"/);
  assert.doesNotMatch(picker,/id="priceGroupTools"|id="priceSearch"|priceRefresh\(/);
- assert.match(utility,/id="priceBulkToggle"[\s\S]*id="priceGroupSelect"[\s\S]*id="priceSearch"[\s\S]*id="priceBulkTools"/);
+ assert.match(picker,/id="priceHiddenButton"[^>]*onclick="openHiddenPrices\(\)"/);
+ assert.match(utility,/id="priceBulkToggle"[\s\S]*id="priceSortButton"[\s\S]*id="priceSortDirection"[\s\S]*id="priceGroupSelect"[\s\S]*id="priceSearch"[\s\S]*id="priceBulkTools"/);
  assert.doesNotMatch(section,/onclick="priceRefresh\(\)"/);
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  assert.match(css,/price-picker-row\{display:grid;grid-template-columns:76px minmax\(0,1fr\)/);
