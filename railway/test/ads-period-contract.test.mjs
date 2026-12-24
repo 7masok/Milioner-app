@@ -362,10 +362,10 @@ test('WB campaign search button is inside the campaign cell and toggles the loca
  assert.equal(draws,5);
 });
 
-test('Bordeaux is scoped to Advertising, including its open submenus and local fonts',()=>{
+test('Bordeaux is scoped to Advertising and Prices, including open submenus and local fonts',()=>{
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  const server=readFileSync(new URL('../src/server.js',import.meta.url),'utf8');
- assert.match(html,/href="\.\/ads-bordeaux\.css\?v=20261224"/);
+ assert.match(html,/href="\.\/ads-bordeaux\.css\?v=20261224-prices"/);
  assert.match(server,/'ads-bordeaux\.css'/);
  assert.match(css,/body:has\(#ads\.active\)\{\s*--bg:#faf4f2/);
  assert.match(css,/body:has\(#ads\.active\) #sheet\{/);
