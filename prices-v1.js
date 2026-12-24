@@ -226,6 +226,9 @@ function updatePriceBulkTools(indexed=priceVisibleRows()){
   const isWb=priceIsWbMarket(),selection=priceSelection(),visibleIds=indexed.filter(({row})=>!row.error).map(({row})=>priceSelectionId(row)).filter(Boolean),
     selectedVisible=visibleIds.filter(id=>selection.has(id)).length;
   if(tools){tools.hidden=!priceCanSelect();tools.classList.toggle('kaspi',priceUi.market==='Kaspi');}
+  const toggle=document.getElementById('priceBulkToggle'),badge=document.getElementById('priceBulkBadge');
+  if(toggle){toggle.hidden=!priceCanSelect();toggle.setAttribute('aria-expanded',String(Boolean(tools?.open)));}
+  if(badge){badge.hidden=!selection.size;badge.textContent=String(selection.size);}
   const docs=document.getElementById('priceBulkDocuments');if(docs)docs.hidden=!isWb;
   if(night)night.hidden=true;
   for(const button of [protection,stop])if(button)button.hidden=!isWb;
@@ -733,6 +736,11 @@ window.priceToggleSortMenu=function(){const menu=document.getElementById('priceS
 window.priceSetSortMetric=function(metric){if(!['price','quantity'].includes(metric))return;priceUi.sortMetric=metric;const menu=document.getElementById('priceSortMenu');if(menu)menu.hidden=true;document.getElementById('priceSortMenuButton')?.setAttribute('aria-expanded','false');rememberPriceUi();paintPrices()};
 window.priceToggleSort=function(){
   priceUi.sort=priceUi.sort==='desc'?'asc':'desc';rememberPriceUi();setPriceTabs();paintPrices();
+};
+window.priceToggleBulkTools=function(){
+  if(!priceCanSelect())return;
+  const tools=document.getElementById('priceBulkTools');if(!tools)return;
+  tools.open=!tools.open;document.getElementById('priceBulkToggle')?.setAttribute('aria-expanded',String(tools.open));
 };
 window.priceSelectRow=function(index,checked){
   const row=activeRows()[Number(index)];if(!row||row.error||!priceCanSelect(row.market))return;
@@ -1508,6 +1516,11 @@ window.restoreAllPriceRows=function(){
 };
 window.priceRefresh=function(){
   return window.renderPrices(true);
+};
+window.priceRefreshFromHeader=async function(){
+  const button=document.getElementById('syncNowButton');if(button?.disabled)return;
+  if(button){button.disabled=true;button.classList.add('sync-now-busy');button.setAttribute('aria-busy','true');}
+  try{return await window.priceRefresh();}finally{if(button){button.disabled=false;button.classList.remove('sync-now-busy');button.removeAttribute('aria-busy');}}
 };
 
 function inputNumber(id){

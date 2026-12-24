@@ -445,15 +445,16 @@ test('compact Prices layout uses one shop picker and preserves every action in t
   assert.match(css,/body:has\(#prices\.active\) #sheet,/);
 });
 
-test('group selector sits beside the marketplace and search sits beside bulk actions for all markets',()=>{
+test('compact header puts swipe filters beside the store and selection left of group/search',()=>{
  const section=html.match(/<section id="prices" class="view">([\s\S]*?)<\/section>/)[1];
- const picker=section.slice(section.indexOf('class="price-picker-row"'),section.indexOf('class="price-summary"'));
+ const picker=section.slice(section.indexOf('class="price-picker-row"'),section.indexOf('class="price-toolbar price-filter-row"'));
  const utility=section.slice(section.indexOf('class="price-utility-row"'),section.indexOf('id="priceStatus"'));
- assert.match(picker,/id="priceMarketSelect"[\s\S]*id="priceGroupTools"[\s\S]*id="priceGroupSelect"/);
- assert.doesNotMatch(picker,/id="priceSearch"/);
- assert.match(utility,/id="priceSearch"[\s\S]*id="priceBulkTools"/);
- assert.doesNotMatch(utility,/id="priceGroupSelect"/);
+ assert.match(picker,/id="priceMarketSelect"[\s\S]*class="price-summary"/);
+ assert.doesNotMatch(picker,/id="priceGroupTools"|id="priceSearch"|priceRefresh\(/);
+ assert.match(utility,/id="priceBulkToggle"[\s\S]*id="priceGroupSelect"[\s\S]*id="priceSearch"[\s\S]*id="priceBulkTools"/);
+ assert.doesNotMatch(section,/onclick="priceRefresh\(\)"/);
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
- assert.match(css,/price-picker-row:has\(#priceGroupTools\[hidden\]\)\{grid-template-columns:minmax\(0,1fr\) 42px/);
- assert.match(css,/price-utility-row \.search\{flex:1 1 110px/);
+ assert.match(css,/price-picker-row\{display:grid;grid-template-columns:76px minmax\(0,1fr\)/);
+ assert.match(css,/price-summary\{[^}]*overflow-x:auto/);
+ assert.match(css,/price-bulk-toggle\{[^}]*flex:0 0 36px/);
 });

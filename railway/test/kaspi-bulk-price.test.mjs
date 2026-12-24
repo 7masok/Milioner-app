@@ -135,7 +135,11 @@ test('compact market picker restores the selected store and resets bulk disclosu
   assert.equal(element('priceSearch').value,'Крылья');
   assert.equal(element('priceGroupTools').hidden,false);
   assert.equal(element('priceGroupActions').hidden,false);
-  element('priceBulkTools').open=true;
+  ctx.priceToggleBulkTools();
+  assert.equal(element('priceBulkTools').open,true);
+  ctx.priceToggleBulkTools();
+  assert.equal(element('priceBulkTools').open,false);
+  ctx.priceToggleBulkTools();
   let reads=0;ctx.renderPrices=()=>{reads++};
   ctx.priceSetMarket('WB2');assert.equal(reads,0);
   ctx.priceSetMarket('Ozon');assert.equal(reads,1);
@@ -155,4 +159,15 @@ test('legacy WB3 profile exposes only its permitted store in the compact picker'
   assert.deepEqual(select.options.filter(o=>!o.disabled).map(o=>[o.value,o.textContent]),[['WB','WB3']]);
   let reads=0;ctx.renderPrices=()=>{reads++};
   ctx.priceSetMarket('WB2');assert.equal(reads,0);assert.equal(select.value,'WB');
+});
+
+test('header refresh delegates once to Prices and releases its busy indicator',async()=>{
+  const {ctx,element}=fixture();
+  const button=element('syncNowButton');button.classList.add=()=>{};button.classList.remove=()=>{};button.removeAttribute=()=>{};
+  let calls=0,finish;
+  ctx.priceRefresh=()=>{calls++;return new Promise(resolve=>{finish=resolve})};
+  const first=ctx.priceRefreshFromHeader();
+  assert.equal(button.disabled,true);
+  await ctx.priceRefreshFromHeader();assert.equal(calls,1);
+  finish();await first;assert.equal(button.disabled,false);
 });

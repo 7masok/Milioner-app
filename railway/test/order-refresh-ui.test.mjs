@@ -31,7 +31,7 @@ test('refresh rendering preserves unmatched filter and search badge reflects vis
 });
 
 test('refresh button keeps the refresh icon visible while syncing',()=>{
-  assert.match(html,/id="syncNowButton"[^>]*onclick="syncNow\(\)"[^>]*><svg class="sync-now-icon"[^>]*>[\s\S]*?<\/svg>/);
+  assert.match(html,/id="syncNowButton"[^>]*onclick="[^"]*priceRefreshFromHeader\(\):syncNow\(\)"[^>]*><svg class="sync-now-icon"[^>]*>[\s\S]*?<\/svg>/);
   assert.match(html,/\.sync-now-busy \.sync-now-icon\{animation:syncNowSpin/);
   const cloudSync=readFileSync(new URL('../../cloud-sync-v3.js',import.meta.url),'utf8');
   assert.match(cloudSync,/getElementById\('syncNowButton'\)/);
