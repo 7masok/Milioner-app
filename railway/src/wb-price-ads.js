@@ -43,6 +43,20 @@ export function priceReason(r,p,at){
  const min=Math.round(p.finalPrice*100),max=Math.round((p.finalPriceMax||p.finalPrice)*100);
  return min>=r.lo&&max<=r.hi?'':'Цена вне диапазона';
 }
+// Read range presence from the same persisted rules used by the controller.
+// Missing table means no rules yet; a transient DB failure is unknown, not all missing.
+export async function decorateWbPriceRangeRows(db,market,rows){
+ if(!rows.length)return rows;
+ let configured;
+ try{
+   const result=await db.query('SELECT nm FROM wb_price_ads WHERE market=$1 AND enabled AND lo>0 AND hi>=lo',[market]);
+   configured=new Set(result.rows.map(row=>String(row.nm)));
+ }catch(error){
+   if(error?.code==='42P01')configured=new Set();
+   else return rows.map(row=>({...row,priceRangeEnabled:null}));
+ }
+ return rows.map(row=>({...row,priceRangeEnabled:row.remoteId==null||row.remoteId===''?null:configured.has(String(row.remoteId))}));
+}
 export async function setMinimum(call,id,nm){
  const data=await call('/api/advert/v1/bids/min','POST',{advert_id:id,nm_ids:[nm],payment_type:'cpm',placement_types:['combined']});
  const bid=data?.bids?.find(b=>Number(b.nm_id)===nm)?.bids?.find(b=>b.type==='combined');

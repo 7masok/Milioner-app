@@ -4,7 +4,7 @@
 const PRICE_UI_KEY=(typeof KEY==='string'?KEY:'sklad_mvp_v2')+'_prices_ui_v1';
 const PRICE_MARKETS=window.WB3_ONLY?['WB']:['Kaspi','WB','WB2','WB3','Ozon'];
 const PRICE_CLIENT_TTL_MS=2*60*1000;
-let priceUi={market:'Kaspi',q:'',sort:'asc',hidden:{},groupFilter:'all',groupId:''};
+let priceUi={market:'Kaspi',q:'',sort:'asc',hidden:{},groupFilter:'all',groupId:'',summaryFilter:'all'};
 Object.assign(priceUi,{deliverySettings:{},sortMetric:'price'});
 if(window.WB3_ONLY)priceUi.market='WB';
 let priceExpanded=null;
@@ -101,14 +101,75 @@ function priceMatchesGroup(row){
   if(priceUi.groupFilter==='ungrouped')return !!row?.groupImtId&&Number(row.groupSize)===1;
   return true;
 }
-function priceVisibleRows(){
+function priceBaseRows(){
   const q=priceUi.q.trim().toLocaleLowerCase('ru-RU');
   return activeRows().map((row,index)=>({row,index})).filter(({row})=>{
-    if(row?.error||priceIsHidden(row)||!priceMatchesGroup(row))return false;
+    if(priceIsHidden(row)||!priceMatchesGroup(row))return false;
     if(priceIsWbMarket()&&priceUi.withoutStop&&(row.promoStop?.enabled||row.promoStop?.restoring))return false;
     if(!q)return true;
     return [row.name,row.sku,row.remoteId,row.account,row.groupName,row.groupImtId].some(value=>String(value||'').toLocaleLowerCase('ru-RU').includes(q));
   });
+}
+const PRICE_SUMMARY_FILTERS={
+  all:{countId:'pricePositionCount',matches:()=>true},
+  discount:{countId:'priceDiscountCount',matches:row=>priceDiscountValue(row)>0},
+  missing:{countId:'priceMissingCount',matches:row=>!(pNum(row.price)>0||pNum(row.finalPrice)>0)},
+  noRange:{countId:'priceNoRangeCount',wbOnly:true,matches:row=>row.priceRangeEnabled===false}
+};
+function priceSummaryFilter(){
+  const rule=PRICE_SUMMARY_FILTERS[priceUi.summaryFilter];
+  return rule&&(!rule.wbOnly||priceIsWbMarket())?priceUi.summaryFilter:'all';
+}
+function priceMatchesSummary(row,filter=priceSummaryFilter()){
+  return filter==='all'||(!row.error&&PRICE_SUMMARY_FILTERS[filter]?.matches(row));
+}
+function priceVisibleRows(){
+  return priceBaseRows().filter(({row})=>!row.error&&priceMatchesSummary(row));
+}
+function priceSummaryCounts(base=priceBaseRows()){
+  const valid=base.map(({row})=>row).filter(row=>!row.error),counts={};
+  for(const [name,rule] of Object.entries(PRICE_SUMMARY_FILTERS)){
+    counts[name]=name==='noRange'&&(!priceIsWbMarket()||valid.some(row=>typeof row.priceRangeEnabled!=='boolean'))?null:valid.filter(rule.matches).length;
+  }
+  return counts;
+}
+function updatePriceSummaryButtons(){
+  const selected=priceSummaryFilter();
+  for(const button of document.querySelectorAll?.('[data-price-summary]')||[]){
+    const name=button.dataset.priceSummary,rule=PRICE_SUMMARY_FILTERS[name];
+    if(!rule)continue;
+    button.hidden=!!rule.wbOnly&&!priceIsWbMarket();
+    button.setAttribute('aria-pressed',String(selected===name));
+  }
+}
+function updatePriceSummary(base=priceBaseRows()){
+  const counts=priceSummaryCounts(base);
+  for(const [name,rule] of Object.entries(PRICE_SUMMARY_FILTERS)){
+    const el=document.getElementById(rule.countId);if(el)el.textContent=counts[name]===null?'—':counts[name].toLocaleString('ru-RU');
+  }
+  updatePriceSummaryButtons();
+}
+function prunePriceSummarySelection(){
+  const visible=new Set(priceVisibleRows().map(({row})=>priceSelectionId(row)));
+  const selected=priceSelection();for(const id of selected)if(!visible.has(id))selected.delete(id);
+}
+window.priceSetSummaryFilter=function(filter){
+  if(!Object.hasOwn(PRICE_SUMMARY_FILTERS,filter)||PRICE_SUMMARY_FILTERS[filter].wbOnly&&!priceIsWbMarket())return;
+  if(priceSummaryFilter()===filter)return;
+  priceUi.summaryFilter=filter;priceExpanded=null;prunePriceSummarySelection();paintPrices();
+};
+function updatePriceRangeSnapshot(market,nm,rule){
+  if(!priceIsWbMarket(market))return false;
+  const row=priceCache.get(market)?.rows?.find(row=>String(row.remoteId)===String(nm));
+  if(!row)return false;
+  const enabled=rule.enabled===true&&Number(rule.min)>0&&Number(rule.max)>=Number(rule.min);
+  if(row.priceRangeEnabled===enabled)return false;
+  row.priceRangeEnabled=enabled;bumpPriceEpoch(market);
+  if(market!==priceUi.market)return false;
+  if(!priceMatchesSummary(row)){
+    priceExpanded=null;prunePriceSummarySelection();paintPrices();return true;
+  }
+  updatePriceSummary();return false;
 }
 function updatePriceGroupTools(){
   const tools=document.getElementById('priceGroupTools'),select=document.getElementById('priceGroupSelect'),
@@ -219,7 +280,7 @@ function setPriceTabs(){
   const hidden=document.getElementById('priceHiddenButton'),hiddenTools=document.getElementById('priceHiddenTools'),hiddenCount=priceHiddenKeys().length;
   if(hiddenTools)hiddenTools.hidden=!hiddenCount;
   if(hidden){hidden.hidden=!hiddenCount;hidden.textContent='Скрытые · '+hiddenCount;hidden.setAttribute('aria-label','Показать скрытые товары: '+hiddenCount);}
-  updatePriceBulkTools();
+  updatePriceSummaryButtons();updatePriceBulkTools();
 }
 function priceRetryLabel(retryAt){
   const ts=Number(retryAt)||0;
@@ -251,7 +312,7 @@ function priceErrorText(error){
   return text;
 }
 function priceSetSummary(value='—'){
-  for(const id of ['pricePositionCount','priceDiscountCount','priceMissingCount']){
+  for(const id of Object.values(PRICE_SUMMARY_FILTERS).map(rule=>rule.countId)){
     const el=document.getElementById(id);if(el)el.textContent=value;
   }
 }
@@ -274,6 +335,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      const res=await fetch(this.url,body?{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
      const r=await res.json();
      if(!res.ok||!r.ok)throw Error(r.error||'Не удалось загрузить настройки рекламы');
+     if(body&&this.dataset?.market&&updatePriceRangeSnapshot(this.dataset.market,this.dataset.nm,r))return;
      this.innerHTML=`<label class="price-protection-toggle"><input type="checkbox" ${r.enabled?'checked':''}> Реклама по цене</label>
 
        <div class="rule-fields" ${r.enabled?'':'hidden'}>
@@ -494,17 +556,9 @@ function paintPrices(){
   priceDeliveryModels.clear();
   setPriceTabs();
   const rows=activeRows(),visibleRows=rows.filter(row=>!priceIsHidden(row)&&priceMatchesGroup(row)),q=priceUi.q.trim().toLocaleLowerCase('ru-RU');
-  const indexed=rows.map((row,index)=>({row,index})).filter(({row})=>{
-    if(priceIsHidden(row)||!priceMatchesGroup(row))return false;
-    if(priceIsWbMarket()&&priceUi.withoutStop&&(row.promoStop?.enabled||row.promoStop?.restoring))return false;
-    if(!q)return true;
-    return [row.name,row.sku,row.remoteId,row.account,row.groupName,row.groupImtId].some(value=>String(value||'').toLocaleLowerCase('ru-RU').includes(q));
-  }).sort(priceCompareRows);
-  const valid=visibleRows.filter(row=>!row.error),withDiscount=valid.filter(row=>priceDiscountValue(row)>0).length,noPrice=valid.filter(row=>!(pNum(row.price)>0||pNum(row.finalPrice)>0)).length;
-  const count=document.getElementById('pricePositionCount'),discount=document.getElementById('priceDiscountCount'),missing=document.getElementById('priceMissingCount');
-  if(count)count.textContent=valid.length.toLocaleString('ru-RU');
-  if(discount)discount.textContent=withDiscount.toLocaleString('ru-RU');
-  if(missing)missing.textContent=noPrice.toLocaleString('ru-RU');
+  const base=priceBaseRows(),indexed=base.filter(({row})=>priceMatchesSummary(row)).sort(priceCompareRows);
+  updatePriceSummary(base);
+  if(priceSummaryFilter()!=='all')prunePriceSummarySelection();
   const list=document.getElementById('priceList');if(!list)return;
   updatePriceBulkTools(indexed);window.renderOzonProtectionTools?.(priceUi.market,indexed);
   if(!rows.length){
@@ -514,6 +568,10 @@ function paintPrices(){
       list.innerHTML='<div class="empty">Цены WB ещё не загружены сервером.<br><span class="muted">Склад получит их в ближайший разрешённый сеанс связи.</span></div>';return;
     }
     list.innerHTML='<div class="empty">Нет позиций для этого магазина</div>';return;
+  }
+  if(!indexed.length&&base.length&&priceSummaryFilter()!=='all'){
+    const unknown=priceSummaryFilter()==='noRange'&&base.some(({row})=>!row.error&&typeof row.priceRangeEnabled!=='boolean');
+    list.innerHTML='<div class="empty">'+(unknown?'Нет данных о диапазонах рекламы':'Нет товаров по выбранному фильтру')+'</div>';return;
   }
   if(!indexed.length&&priceIsWbMarket()&&priceUi.groupId){
     const members=rows.filter(row=>String(row.groupImtId||'')===priceUi.groupId);
@@ -637,7 +695,7 @@ window.priceSetMarket=function(market){
   if(!PRICE_MARKETS.includes(market)||market===priceUi.market)return;
   priceSelection(priceUi.market).clear();
   priceSelection(market).clear();
-  priceExpanded=null;const bulk=document.getElementById('priceBulkTools');if(bulk)bulk.open=false;priceUi.market=market;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
+  priceExpanded=null;const bulk=document.getElementById('priceBulkTools');if(bulk)bulk.open=false;priceUi.market=market;priceUi.summaryFilter='all';const summary=document.querySelector?.('.price-summary');if(summary)summary.scrollLeft=0;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
 };
 window.priceSetGroup=function(value){
   priceUi.groupFilter=value==='__ungrouped__'?'ungrouped':'all';
