@@ -80,7 +80,16 @@ export async function manualBids(call,id,nm){
 }
 const refused=note=>/creating CPM campaigns with unified bid is not available/i.test(note||'');
 const rejection='WB отклонил создание кампании с единой ставкой за показы. Автоповтор отключён.';
-export function priceAds({db,api,check,status,profile,choices=async()=>[],states=async()=>new Map()}){
+// An old binding can be retired explicitly if the fresh, complete list of
+// manageable WB campaigns no longer contains its ID. An error or stale list
+// is not evidence of retirement; a still-running local rule is never eligible.
+export function absentFromManageableList(snapshot,id,now=Date.now()){
+ const at=Number(snapshot?.listAt);
+ return Number.isSafeInteger(id)&&id>0&&at>now-70*60000&&at<=now&&
+   !snapshot?.listDelay?.message&&Array.isArray(snapshot?.campaigns)&&
+   !snapshot.campaigns.some(c=>Number(c.id)===id);
+}
+export function priceAds({db,api,check,status,profile,choices=async()=>[],states=async()=>new Map(),absentBinding=async()=>false}){
  let ready;
  async function query(sql,args){
    ready??=db.query(`CREATE TABLE IF NOT EXISTS wb_price_ads(
@@ -109,6 +118,12 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
    }]));
  }
  const duplicateKey=list=>list.map(c=>c.id).sort((a,b)=>a-b).join(',');
+ async function replaceable(m,r,list){
+   const id=Number(r?.cid);
+   if(!list||!id||r.running||r.creating)return false;
+   const observed=list.find(c=>c.id===id);
+   return observed?!observed.active:await absentBinding(m,id);
+ }
  async function apply(r,p,at,confirmed,observedStatus){
    const m=r.market,n=Number(r.nm),args=[m,n];
    const update=(sql,...values)=>query('UPDATE wb_price_ads SET '+sql+' WHERE market=$1 AND nm=$2',args.concat(values));
@@ -242,8 +257,8 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
          const old=Number(current?.cid);
          if(current?.creating||!Number.isSafeInteger(id)||id<=0||!target||await managed(m,id))
            throw Object.assign(Error('Кампания недоступна для привязки. Обновите список.'),{status:409});
-         if(old&&(req.body.replaceId!==old||req.body.version!==current.version||current.running||
-           !list.some(c=>c.id===old&&!c.active)))
+         if(old&&(req.body.replaceId!==old||req.body.version!==current.version||
+           !await replaceable(m,current,list)))
            throw Object.assign(Error('Проверьте статус старой кампании. Для замены она должна быть остановлена в WB.'),{status:409});
          const bound=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,cid,manual_cpm,running,note,discount_lo,discount_hi)
           VALUES($1,$2,$3,$4,true,$5,$6,$7,CASE WHEN $7 THEN 'Запущена' ELSE '' END,$10,$11)
@@ -276,7 +291,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
    const available=(list||[]).filter(c=>!c.blocked&&c.id!==Number(r?.cid));
    const unavailable=(list||[]).filter(c=>c.blocked&&c.id!==Number(r?.cid)).map(c=>'№ '+c.id+' · '+c.blocked);
    const duplicate=!r?.cid&&list?duplicateKey(list):'';
-   const canReplace=!r?.running&&list?.some(c=>c.id===Number(r?.cid)&&!c.active);
+   const canReplace=await replaceable(m,r,list).catch(()=>false);
    const projection=discountProjection(r,r?.discount_lo==null&&r?.lo!=null?(await prices(m)).items.get(n):undefined);
    res.json({ok:true,...projection,unavailable,duplicate,canReplace,listUnavailable:!list,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }

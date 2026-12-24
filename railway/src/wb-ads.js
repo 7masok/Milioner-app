@@ -1,5 +1,5 @@
 import {campaignReady,configureCampaign,syncSetupArticles,refreshPendingSetup,pendingSetupSnapshot} from './wb-campaign-setup.js';
-import { priceAds } from './wb-price-ads.js';
+import { priceAds, absentFromManageableList } from './wb-price-ads.js';
 import {reserveAdApiRequest,saveAdApiRetry,readAdApiWindow,adRetryInterval,readAdStatusCache,saveAdStatusCache,STATUS_ENDPOINT,adTokenHash} from './wb-ad-api-windows.js';
 import express from 'express';
 import {createWbAdGroups} from './wb-ad-groups.js';
@@ -753,6 +753,7 @@ const priceControl=priceAds({
  db:pool,profile:config.storeProfile,
  // The same cabinet snapshot the Ads tab displays; no additional WB calls.
  states:async(m)=>new Map(((await storedSnapshot(m))?.campaigns||[]).map(row=>[Number(row.id),Number(row.status)])),
+ absentBinding:async(m,id)=>absentFromManageableList(await storedSnapshot(m),id),
  status:async(m,id,status)=>{
    await setStoredCampaignStatus(m,id,status);
    if(status===9)await pool.query('UPDATE wb_ad_limits SET week_paused=false,stock_paused=false,stock_hold=NULL WHERE market=$1 AND campaign_id=$2 AND stock_paused AND NOT manual_paused',[m,id]);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bounds,discountBounds,discountProjection,priceReason,setMinimum,priceAds} from '../src/wb-price-ads.js';
+import {bounds,discountBounds,discountProjection,priceReason,setMinimum,priceAds,absentFromManageableList} from '../src/wb-price-ads.js';
 const range=bounds({enabled:true,min:250,max:332.5});
 const p={remoteId:42,sku:'cat',currency:'RUB',finalPrice:332.5,price:350,clubFinalPrice:100};
 test('seller price, inclusive boundaries, every size, no stale start',()=>{
@@ -137,6 +137,50 @@ test('existing WB ads require duplicate confirmation and stopped binding can swi
   assert.ok(result.manual&&result.running);
   assert.equal(result.note,'Запущена');
   assert.deepEqual(calls,[]);
+ }finally{await db.close()}
+});
+
+test('an absent binding is replaceable only on a recent complete manageable list',()=>{
+ const now=Date.now(),fresh={listAt:now-60000,campaigns:[{id:7,status:9}]};
+ assert.equal(absentFromManageableList(fresh,8,now),true);
+ for(const invalid of [null,{...fresh,listAt:now-71*60000},{...fresh,listAt:now+1},{...fresh,campaigns:null},{...fresh,listDelay:{message:'Ошибка WB'}},{...fresh,campaigns:[{id:8,status:9}]}])
+   assert.equal(absentFromManageableList(invalid,8,now),false);
+ assert.equal(absentFromManageableList(fresh,7,now),false);
+});
+
+test('explicit replacement of retired binding pauses only the selected active campaign outside percent range',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create table wb_price_snapshots(market text,payload jsonb,fetched_at bigint)');
+  const item={...p,price:900,priceMax:900,finalPrice:756,discount:16};
+  await db.query('insert into wb_price_snapshots values ($1,$2,$3)',['WB2',JSON.stringify({rows:[item]}),Date.now()]);
+  let snapshot={listAt:Date.now()-71*60000,campaigns:[{id:7,status:9}]};
+  const calls=[],statuses=[];
+  const svc=priceAds({db,choices:async()=>[{id:7,active:true,manual:true}],
+    absentBinding:async(m,id)=>{assert.equal(m,'WB2');return absentFromManageableList(snapshot,id)},
+    states:async()=>new Map(snapshot.campaigns.map(c=>[c.id,c.status])),
+    api:async(m,path)=>{assert.equal(m,'WB2');calls.push(path)},
+    status:async(m,id,status)=>statuses.push([m,id,status]),
+    check:async()=>assert.fail('never start a campaign outside the range')});
+  await svc.records('WB2');
+  await db.exec("insert into wb_price_ads(market,nm,lo,hi,enabled,cid,running,note) values ('WB2',42,81000,90000,true,8,false,'Цена вне диапазона')");
+  let result;
+  const read=()=>svc.handle({method:'GET',params:{market:'WB2',nm:'42'}},{json:x=>result=x});
+  const save=body=>svc.handle({method:'PUT',params:{market:'WB2',nm:'42'},body},{json:x=>result=x});
+  await read();assert.equal(result.canReplace,false);
+  const change={enabled:true,discountMin:0,discountMax:10,campaignId:7,replaceId:8,version:result.version};
+  await assert.rejects(save(change),/статус/);
+  snapshot.listAt=Date.now();snapshot.campaigns.push({id:8,status:9});
+  await read();assert.equal(result.canReplace,false);await assert.rejects(save(change),/статус/);
+  snapshot.campaigns.pop();
+  await read();assert.equal(result.canReplace,true);assert.equal(Number(result.id),8);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(save({...change,version:'stale'}),/статус/);
+  await save(change);
+  assert.equal(Number(result.id),7);assert.equal(result.running,false);
+  assert.equal(result.legacyRange,false);assert.equal(result.discountMax,10);
+  assert.equal(result.note,'Цена вне диапазона');
+  assert.deepEqual(calls,['/adv/v0/pause?id=7']);assert.deepEqual(statuses,[['WB2',7,11]]);
  }finally{await db.close()}
 });
 
