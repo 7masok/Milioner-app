@@ -206,26 +206,23 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 .price-market-stock-status:empty{display:none}
 .price-market-stock-status:not(:empty){color:#b42318}
 #prices.active .price-utility-row .search::placeholder{color:var(--muted)}
-#prices.active :is(#priceSortMenuButton,.price-bulk-toggle) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#prices.active :is(#priceSortDirection,.price-bulk-toggle) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #prices.active .price-summary{display:flex;min-width:0;gap:4px;margin:0;padding:1px 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 #prices.active .price-summary::-webkit-scrollbar{display:none}
 #prices.active .price-summary .card{display:flex;flex:0 0 auto;min-width:63px;height:40px;box-sizing:border-box;flex-direction:column;align-items:center;justify-content:center;gap:1px;background:var(--ad-soft);border:1px solid var(--line);border-radius:9px;padding:3px 7px;text-align:center;color:var(--ad-accent);white-space:nowrap;cursor:pointer}
 #prices.active .price-summary .card[aria-pressed=true]{background:var(--ad-gradient);border-color:transparent;color:#fff}
 #prices.active .price-summary .label{color:inherit;font-size:10px;line-height:1.1}
 #prices.active .price-summary .num{color:inherit;font-size:15px;line-height:1.15;margin:0;font-weight:700}
-#prices.active .price-filter-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 7px}
-#prices.active .price-sort-control{display:flex;align-items:center;gap:2px}
-#prices.active .price-sort-control .btn,#prices.active .price-filter-row .chip,#prices.active .price-hidden-button{border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--text);min-height:36px;padding:6px 8px;font-size:11px;white-space:nowrap}
-#prices.active .price-sort-button{min-width:0}
-#prices.active #priceSortMenuButton{display:grid;place-items:center;width:30px;padding:0;color:var(--ad-accent)}
-#prices.active .price-filter-row .chip.active{background:var(--ad-gradient);border-color:transparent;color:#fff}
-#prices.active .price-hidden-tools{min-height:0;margin:0}
+#prices.active .price-sort-control{display:flex;flex:none;align-items:center;gap:2px}
+#prices.active .price-sort-control .btn,#prices.active .price-hidden-button{border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--text);min-height:36px;padding:6px 8px;font-size:11px;white-space:nowrap}
+#prices.active .price-sort-button{width:54px;height:38px;padding:0;min-width:0;font-weight:650}
+#prices.active #priceSortDirection{display:grid;place-items:center;width:29px;height:38px;padding:0;color:var(--ad-accent)}
+#prices.active #priceSortDirection[data-direction=asc] svg{transform:rotate(180deg)}
 #prices.active .price-hidden-button{text-decoration:none;color:var(--ad-accent)}
-#prices.active #priceSortMenu{padding:6px;margin:0 0 6px;background:var(--ad-surface);border-color:var(--line)}
-#prices.active .price-utility-row{display:flex;align-items:center;gap:5px;margin:0 0 7px}
-#prices.active .price-group-tools{display:block;flex:1 1 100px;min-width:0;margin:0}
-#prices.active .price-utility-row .search{flex:1.4 1 110px;width:0;height:38px;font-size:12px}
-#prices.active #priceGroupSelect{height:38px;font-size:12px}
+#prices.active .price-utility-row{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;margin:0 0 7px}
+#prices.active .price-group-tools{display:block;flex:1 1 91px;min-width:0;margin:0}
+#prices.active .price-utility-row .search{flex:1.25 1 105px;width:0;height:38px;font-size:12px;padding:7px 6px}
+#prices.active #priceGroupSelect{height:38px;font-size:11px;padding:6px 4px;text-overflow:ellipsis}
 #prices.active .price-bulk-toggle{position:relative;display:grid;place-items:center;flex:0 0 36px;width:36px;height:38px;padding:0;background:var(--ad-soft);color:var(--ad-accent);border-color:#e7c6d0}
 #prices.active .price-bulk-toggle[aria-expanded=true]{background:var(--ad-gradient);color:#fff;border-color:transparent}
 #prices.active #priceBulkBadge{position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;line-height:14px;font-size:9px;font-weight:700;background:var(--ad-accent);color:#fff;border-radius:8px;text-align:center}
