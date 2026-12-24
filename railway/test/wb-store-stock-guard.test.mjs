@@ -131,32 +131,37 @@ test('price protection uses the same WB2 source and queues zero discount only on
  await synced({mode:'both',own:null,fbo:0,expected:false});
 });
 
-test('WB3 inline stock source expands within the unified menu, with independent boxes and explicit save',async()=>{
+test('WB3 stock source expands only its own cell; the same button saves and collapses',async()=>{
  const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
  const source=ui.slice(ui.indexOf('function pricePickerMarketLabel'),ui.indexOf('function setPriceTabs'))+
    ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('window.openPriceBulkProtection='));
- const calls=[],status={isConnected:true},button={disabled:false},fields={priceMarketMenu:{isConnected:true},modal:{classList:{contains:()=>true}},priceMarketStockStatus:status,priceMarketStockSave:button};
+ const calls=[],status={isConnected:true},fields={priceMarketMenu:{isConnected:true},modal:{classList:{contains:()=>true}},priceMarketStockStatus:status};
+ let rejectSave=false;
  const context=vm.createContext({window:{unifiedWarehouseEnabled:true,renderPrices(){throw Error('unrelated store must not refresh')}},document:{getElementById:id=>fields[id]},MILLIONER_API:'',
  PRICE_MARKETS:['Kaspi','WB','WB2','WB3','Ozon'],priceIsWbMarket:market=>market.startsWith('WB'),
  priceUi:{market:'WB2'},pEsc:String,bumpPriceEpoch(market){assert.equal(market,'WB3')},priceCache:new Map(),showSheet(html){context.html=html;},location:{assign(){throw Error('must not navigate')}},
- fetch:async(url,opts)=>{calls.push({url,body:opts.body&&JSON.parse(opts.body)});return {ok:true,json:async()=>({ok:true,store:'WB3',source:'both'})};}});
+ fetch:async(url,opts)=>{calls.push({url,body:opts.body&&JSON.parse(opts.body)});if(opts.method==='POST'&&rejectSave)return {ok:false,json:async()=>({error:'Ошибка сохранения'})};return {ok:true,json:async()=>({ok:true,store:'WB3',source:'both'})};}});
  vm.runInContext(source,context);
+ const toggle=()=>context.window.expandPriceMarketStock('WB3');
  context.window.openPriceMarketMenu();assert.equal(calls.length,0);
- await context.window.expandPriceMarketStock('WB3');
- assert.match(context.html,/<h3>Магазин/);assert.match(context.html,/class="price-market-stock-line"/);
+ await toggle();
+ assert.match(context.html,/<h3>Магазин/);assert.match(context.html,/class="price-market-stock-cell"/);
+ assert.match(context.html,/aria-label="Учёт остатков WB3" aria-expanded="true"/);
  assert.match(context.html,/aria-label="FBO WB3" checked/);assert.match(context.html,/aria-label="FBS WB3" checked/);
+ assert.doesNotMatch(context.html,/Свернуть|>Сохранить<|price-market-stock-line/);
  assert.equal(calls[0].url,'/api/market-prices/stock-guard?market=WB3');
  context.window.setPriceMarketStock('fbo',false);context.window.setPriceMarketStock('fbs',false);
- assert.equal(button.disabled,true);await context.window.savePriceMarketStock();assert.equal(calls.length,1);
- context.window.setPriceMarketStock('fbs',true);assert.equal(button.disabled,false);
- await context.window.savePriceMarketStock();
+ await toggle();assert.equal(calls.length,1);assert.match(context.html,/Выбери склад/);
+ context.window.setPriceMarketStock('fbs',true);assert.equal(calls.length,1);
+ await toggle();
  assert.deepEqual(calls[1].body,{market:'WB3',source:'fbs',confirm:true});
- assert.equal(context.priceUi.market,'WB2');assert.match(context.html,/Сохранено/);
- context.window.collapsePriceMarketStock();await context.window.expandPriceMarketStock('WB3');
- assert.equal(calls.length,2);assert.match(context.html,/aria-label="FBS WB3" checked/);
- context.window.setPriceMarketStock('fbo',true);await context.window.savePriceMarketStock();
+ assert.equal(context.priceUi.market,'WB2');assert.doesNotMatch(context.html,/price-market-stock-cell/);
+ await toggle();assert.equal(calls.length,2);assert.match(context.html,/aria-label="FBS WB3" checked/);
+ context.window.setPriceMarketStock('fbo',true);await toggle();
  assert.deepEqual(calls[2].body,{market:'WB3',source:'both',confirm:true});
- context.window.setPriceMarketStock('fbs',false);await context.window.savePriceMarketStock();
- assert.deepEqual(calls[3].body,{market:'WB3',source:'fbo',confirm:true});
- await context.window.savePriceMarketStock();assert.equal(calls.length,4);
+ await toggle();context.window.setPriceMarketStock('fbs',false);
+ rejectSave=true;await toggle();assert.match(context.html,/Ошибка сохранения/);assert.match(context.html,/price-market-stock-cell/);
+ rejectSave=false;await toggle();assert.deepEqual(calls[4].body,{market:'WB3',source:'fbo',confirm:true});
+ assert.doesNotMatch(context.html,/price-market-stock-cell/);
+ await toggle();await toggle();assert.equal(calls.length,5);
 });
