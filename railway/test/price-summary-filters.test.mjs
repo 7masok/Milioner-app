@@ -8,11 +8,11 @@ const source=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
 function fixture(){
- const buttons=['all','discount','missing','noRange'].map(name=>({dataset:{priceSummary:name},label:{},querySelector(){return this.label},setAttribute(key,value){this[key]=value}}));
- const elements=Object.fromEntries(['pricePositionCount','priceDiscountCount','priceMissingCount','priceNoRangeCount','priceSelectedCount'].map(id=>[id,{}]));
+ const buttons=['all','discount','missing','noRange','noStop'].map(name=>({dataset:{priceSummary:name},label:{},querySelector(){return this.label},setAttribute(key,value){this[key]=value}}));
+ const elements=Object.fromEntries(['pricePositionCount','priceDiscountCount','priceMissingCount','priceNoRangeCount','priceNoStopCount','priceSelectedCount'].map(id=>[id,{}]));
  let fetches=0;
  const ctx={window:{},KEY:'fixture',localStorage:{getItem:()=>null,setItem(){}},document:{getElementById:id=>elements[id]||null,querySelectorAll:()=>buttons},fetch:()=>{fetches++;throw Error('No extra request')}};
- vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.fixture={set(m,rows){priceUi.market=m;priceUi.summaryFilter="all";resetPriceSummaryModes();priceUi.q="";priceUi.groupId="";priceUi.groupFilter="all";priceUi.withoutStop=false;priceCache.set(m,{rows});paintPrices()},visible:priceVisibleRows,selection:priceSelection,counts:priceSummaryCounts,update:updatePriceRangeSnapshot,ui:priceUi};})();'),ctx);
+ vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.fixture={set(m,rows){priceUi.market=m;priceUi.summaryFilter="all";resetPriceSummaryModes();priceUi.q="";priceUi.groupId="";priceUi.groupFilter="all";priceCache.set(m,{rows});paintPrices()},visible:priceVisibleRows,selection:priceSelection,counts:priceSummaryCounts,update:updatePriceRangeSnapshot,ui:priceUi};})();'),ctx);
  return {ctx,buttons,elements,api:ctx.window,fixture:ctx.window.fixture,get fetches(){return fetches}};
 }
 const items=[
@@ -22,10 +22,10 @@ const items=[
  {market:'WB2',remoteId:'4',name:'Sample D',price:300,discount:5,priceRangeEnabled:true,groupImtId:'124',promoStop:{enabled:true}}
 ];
 const ids=f=>Array.from(f.fixture.visible(),x=>x.row.remoteId);
-test('summary chips filter cached rows, count against the same search/group/stop scope, and limit selected items',()=>{
+test('summary chips filter cached rows, count against the same search/group scope, and limit selected items',()=>{
  const f=fixture(),a=f.api;
  f.fixture.set('WB2',items.map(x=>({...x})));
- assert.deepEqual(Array.from(f.buttons,b=>b['aria-pressed']),['true','false','false','false']);
+ assert.deepEqual(Array.from(f.buttons,b=>b['aria-pressed']),['true','false','false','false','false']);
  assert.deepEqual(Object.values(f.elements).slice(0,4).map(e=>e.textContent),['4','2','1','2']);
  a.priceSelectAllVisible(true);assert.equal(f.fixture.selection().size,4);
  a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['2','3']);assert.deepEqual(Array.from(f.fixture.selection()),['2','3']);
@@ -35,7 +35,7 @@ test('summary chips filter cached rows, count against the same search/group/stop
  a.priceSetSummaryFilter('all');assert.deepEqual(ids(f),['1','2','3','4']);
  a.priceSetGroup('123');assert.deepEqual(ids(f),['1','2']);assert.deepEqual(Object.values(f.elements).slice(0,4).map(e=>e.textContent),['2','1','0','1']);
  a.priceSearch('Sample B');assert.equal(f.elements.pricePositionCount.textContent,'1');assert.equal(f.elements.priceNoRangeCount.textContent,'1');
- a.priceSearch('');a.priceSetGroup('');a.priceToggleWithoutStop();assert.equal(f.elements.priceDiscountCount.textContent,'1');
+ a.priceSearch('');a.priceSetGroup('');a.priceSetSummaryFilter('noStop');assert.deepEqual(ids(f),['1','2','3']);assert.equal(f.elements.priceDiscountCount.textContent,'2');assert.equal(f.elements.priceNoStopCount.textContent,'3');
  assert.equal(f.fetches,0);
 });
 test('confirmed range save removes it from the no-range filter immediately; unknown is never missing',()=>{
@@ -60,8 +60,8 @@ test('server decorates the existing WB price response with one scoped read, no p
  assert.deepEqual((await decorateWbPriceRangeRows(transient,'WB',items)).map(r=>r.priceRangeEnabled),[null,null,null,null]);
  assert.deepEqual(await decorateWbPriceRangeRows(db,'WB2',[]),[]);assert.equal(calls.length,1);
 });
-test('four accessible summary buttons with a horizontal overflow strip and clear selected style',()=>{
- for(const key of ['all','discount','missing','noRange'])assert.match(html,new RegExp('<button[^>]*data-price-summary="'+key+'"[^>]*aria-pressed='));
+test('five accessible summary buttons with a horizontal overflow strip and clear selected style',()=>{
+ for(const key of ['all','discount','missing','noRange','noStop'])assert.match(html,new RegExp('<button[^>]*data-price-summary="'+key+'"[^>]*aria-pressed='));
  assert.match(css,/\.price-summary\{[^}]*overflow-x:auto/);
  assert.match(css,/\.price-summary \.card\[aria-pressed=true\]/);
  assert.match(html,/Без диап\./);
@@ -91,4 +91,17 @@ test('unknown range is excluded from both pair modes; changing market resets pai
  f.fixture.set('Kaspi',[{...items[0],market:'Kaspi'}]);assert.equal(f.buttons[3].hidden,true);
  f.fixture.set('WB2',items);assert.equal(f.buttons[3].label.textContent,'Без диап.');assert.equal(f.buttons[0]['aria-pressed'],'true');
  assert.equal(f.fetches,0);
+});
+
+test('the stop pair counts disabled and absent stops, includes restoring in protected, and ignores range availability',()=>{
+ const f=fixture(),a=f.api;
+ f.fixture.set('WB2',[{...items[0],priceRangeEnabled:null,promoStop:null},{...items[1],promoStop:{enabled:false}},{...items[2],promoStop:{enabled:false,restoring:true}},items[3]]);
+ const stop=f.buttons[4];
+ assert.equal(f.elements.priceNoStopCount.textContent,'2');
+ a.priceSetSummaryFilter('noStop');assert.deepEqual(ids(f),['1','2']);assert.equal(stop.label.textContent,'Без стопа');
+ a.priceSelectAllVisible(true);a.priceSetSummaryFilter('noStop');assert.deepEqual(ids(f),['3','4']);assert.equal(stop.label.textContent,'Со стопом');assert.equal(f.elements.priceNoStopCount.textContent,'2');assert.equal(f.fixture.selection().size,0);
+ a.priceSetSummaryFilter('all');assert.deepEqual(ids(f),['1','2','3','4']);
+ f.fixture.set('Kaspi',[{...items[0],market:'Kaspi'}]);assert.equal(stop.hidden,true);a.priceSetSummaryFilter('noStop');assert.deepEqual(ids(f),['1']);
+ assert.equal(f.fetches,0);
+ assert.doesNotMatch(html,/id="priceWithoutStop"/);
 });

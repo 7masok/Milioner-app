@@ -14,7 +14,6 @@ try{
   if(PRICE_MARKETS.includes(saved.market))priceUi.market=saved.market;
   priceUi.q=String(saved.q||'');
   if(saved.sort==='desc'||saved.sort==='asc')priceUi.sort=saved.sort;
-  priceUi.withoutStop=saved.withoutStop===true;
   if(saved.sortMetric==='quantity')priceUi.sortMetric='quantity';
   if(saved.hidden&&typeof saved.hidden==='object')priceUi.hidden=saved.hidden;
   if(saved.groupFilter==='ungrouped')priceUi.groupFilter='ungrouped';
@@ -105,7 +104,6 @@ function priceBaseRows(){
   const q=priceUi.q.trim().toLocaleLowerCase('ru-RU');
   return activeRows().map((row,index)=>({row,index})).filter(({row})=>{
     if(priceIsHidden(row)||!priceMatchesGroup(row))return false;
-    if(priceIsWbMarket()&&priceUi.withoutStop&&(row.promoStop?.enabled||row.promoStop?.restoring))return false;
     if(!q)return true;
     return [row.name,row.sku,row.remoteId,row.account,row.groupName,row.groupImtId].some(value=>String(value||'').toLocaleLowerCase('ru-RU').includes(q));
   });
@@ -116,15 +114,18 @@ const PRICE_SUMMARY_FILTERS={
   noDiscount:{label:'Без скидки',matches:row=>priceDiscountValue(row)<=0},
   missing:{label:'Без цены',matches:row=>!(pNum(row.price)>0||pNum(row.finalPrice)>0)},
   hasPrice:{label:'С ценой',matches:row=>pNum(row.price)>0||pNum(row.finalPrice)>0},
-  noRange:{label:'Без диап.',wbOnly:true,matches:row=>row.priceRangeEnabled===false},
-  hasRange:{label:'С диап.',wbOnly:true,matches:row=>row.priceRangeEnabled===true}
+  noRange:{label:'Без диап.',wbOnly:true,range:true,matches:row=>row.priceRangeEnabled===false},
+  hasRange:{label:'С диап.',wbOnly:true,range:true,matches:row=>row.priceRangeEnabled===true},
+  noStop:{label:'Без стопа',wbOnly:true,matches:row=>!row.promoStop?.enabled&&!row.promoStop?.restoring},
+  hasStop:{label:'Со стопом',wbOnly:true,matches:row=>Boolean(row.promoStop?.enabled||row.promoStop?.restoring)}
 };
 // The stable button selects the displayed side, and repeat tap flips the pair.
 const PRICE_SUMMARY_BUTTONS={
   all:{countId:'pricePositionCount',modes:['all']},
   discount:{countId:'priceDiscountCount',modes:['discount','noDiscount']},
   missing:{countId:'priceMissingCount',modes:['missing','hasPrice']},
-  noRange:{countId:'priceNoRangeCount',modes:['noRange','hasRange']}
+  noRange:{countId:'priceNoRangeCount',modes:['noRange','hasRange']},
+  noStop:{countId:'priceNoStopCount',modes:['noStop','hasStop']}
 };
 const priceSummaryModes={};
 function resetPriceSummaryModes(){
@@ -144,7 +145,7 @@ function priceVisibleRows(){
 function priceSummaryCounts(base=priceBaseRows()){
   const valid=base.map(({row})=>row).filter(row=>!row.error),counts={};
   for(const [name,rule] of Object.entries(PRICE_SUMMARY_FILTERS)){
-    counts[name]=rule.wbOnly&&(!priceIsWbMarket()||valid.some(row=>typeof row.priceRangeEnabled!=='boolean'))?null:valid.filter(rule.matches).length;
+    counts[name]=(rule.wbOnly&&!priceIsWbMarket())||(rule.range&&valid.some(row=>typeof row.priceRangeEnabled!=='boolean'))?null:valid.filter(rule.matches).length;
   }
   return counts;
 }
@@ -282,17 +283,8 @@ function setPriceStatus(text,kind=''){
   el.textContent=text||'';
   el.className='price-status'+(kind?' '+kind:'');
 }
-window.priceToggleWithoutStop=function(){
-  priceUi.withoutStop=!priceUi.withoutStop;
-  priceExpanded=null;
-  rememberPriceUi();
-  setPriceTabs();
-  paintPrices();
-};
 function setPriceTabs(){
   const stockGuard=document.getElementById('priceStockGuard');if(stockGuard)stockGuard.hidden=!priceIsWbMarket();
-  const withoutStop=document.getElementById('priceWithoutStop');
-  if(withoutStop){withoutStop.hidden=!priceIsWbMarket();withoutStop.classList.toggle('active',!!priceUi.withoutStop);withoutStop.setAttribute('aria-pressed',String(!!priceUi.withoutStop));}
   const market=document.getElementById('priceMarketSelect');
   if(market){
     if(market.options)for(const option of market.options){
@@ -598,7 +590,7 @@ function paintPrices(){
     list.innerHTML='<div class="empty">Нет позиций для этого магазина</div>';return;
   }
   if(!indexed.length&&base.length&&priceSummaryFilter()!=='all'){
-    const unknown=PRICE_SUMMARY_FILTERS[priceSummaryFilter()]?.wbOnly&&base.some(({row})=>!row.error&&typeof row.priceRangeEnabled!=='boolean');
+    const unknown=PRICE_SUMMARY_FILTERS[priceSummaryFilter()]?.range&&base.some(({row})=>!row.error&&typeof row.priceRangeEnabled!=='boolean');
     list.innerHTML='<div class="empty">'+(unknown?'Нет данных о диапазонах рекламы':'Нет товаров по выбранному фильтру')+'</div>';return;
   }
   if(!indexed.length&&priceIsWbMarket()&&priceUi.groupId){
