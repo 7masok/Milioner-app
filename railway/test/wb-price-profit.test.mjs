@@ -84,3 +84,21 @@ test('new warehouse links supply landed cost before price snapshot is refreshed'
  assert.equal(result.models[0].unitCostKzt,211.35);
  assert.equal(result.models[0].available,false);
 });
+
+test('four-cell editor updates profit and toggles mini-report without closing or sending requests',()=>{
+ const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8'),at=ui.indexOf('const priceProfitCache='),end=ui.indexOf('async function loadPriceProfit',at);
+ const row={remoteId:'100',market:'WB',currency:'RUB'},model=build([sale(),delivery()]).models[0];
+ const fields={priceEditCurrent:{value:'150'},priceEditDiscount:{value:'0'},priceInlineTotal:{},priceInlineProfit:{},priceInlineProfitReport:{hidden:true,innerHTML:''},priceInlineProfitToggle:{setAttribute(k,v){this[k]=v}}};
+ const c={Map,Number,pEsc:String,pMoney:n=>Number.isFinite(n)?String(n)+' ₽':'—',window:{},document:{getElementById:id=>fields[id]},activeRows:()=>[row],priceExpanded:{index:0},fetch(){throw Error('no requests')}};
+ runInNewContext(ui.slice(at,end)+';function putModel(m){priceProfitCache.set("WB",{data:{models:[m]}})}\n'+ui.slice(ui.indexOf('window.priceToggleInlineProfit='),ui.indexOf('window.priceClearSelection=')),c);
+ c.putModel(model);c.window.priceInlinePreview();
+ assert.equal(fields.priceInlineTotal.textContent,'150 ₽');assert.equal(fields.priceInlineProfit.textContent,'+310 ₸');assert.equal(fields.priceInlineProfit.className,'positive');assert.equal(fields.priceInlineProfitReport.hidden,true);
+ c.window.priceToggleInlineProfit();assert.equal(fields.priceInlineProfitReport.hidden,false);assert.equal(fields.priceInlineProfitToggle['aria-expanded'],'true');
+ assert.match(fields.priceInlineProfitReport.innerHTML,/Себестоимость/);assert.match(fields.priceInlineProfitReport.innerHTML,/без рекламы и налогов/);
+ fields.priceEditCurrent.value='50';c.window.priceInlinePreview();assert.equal(fields.priceInlineProfit.textContent,'-110 ₸');assert.equal(fields.priceInlineProfit.className,'negative');assert.equal(fields.priceInlineProfitReport.hidden,false);
+ fields.priceEditDiscount.value='';c.window.priceInlinePreview();assert.equal(fields.priceInlineTotal.textContent,'—');assert.equal(fields.priceInlineProfit.textContent,'—');assert.match(fields.priceInlineProfitReport.innerHTML,/Введите цену и скидку/);
+ c.window.priceToggleInlineProfit();assert.equal(fields.priceInlineProfitReport.hidden,true);
+ const editor=ui.slice(ui.indexOf('function priceInlineEditor'),ui.indexOf('function priceCard'));
+ assert.match(editor,/class="price-edit-four"[\s\S]*id="priceEditCurrent"[\s\S]*id="priceEditDiscount"[\s\S]*id="priceInlineTotal"[\s\S]*id="priceInlineProfitToggle"[\s\S]*id="priceInlineProfitReport"[^>]*hidden/);
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');assert.match(css,/price-edit-four\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+});

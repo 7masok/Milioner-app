@@ -263,6 +263,17 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-inline-editor{background:var(--ad-surface)}
 #prices.active :is(.price-inline-editor,.price-protection-toggle,.price-advanced) :is(input:not([type=checkbox]),select){background:#fff;color:var(--text);border-color:var(--line)}
 #prices.active .price-protection-toggle{border-color:var(--line)}
+#prices.active .price-edit-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;align-items:stretch;margin:0 0 5px}
+#prices.active .price-edit-four .field,#prices.active .price-edit-readout{display:flex;flex-direction:column;justify-content:center;min-width:0;margin:0;padding:5px 4px;border:1px solid var(--line);border-radius:7px;background:#fff;box-sizing:border-box;text-align:left}
+#prices.active .price-edit-four label,#prices.active .price-edit-readout>span{display:block;margin:0 0 3px;color:var(--muted);font-size:10px;line-height:1.1;white-space:nowrap}
+#prices.active .price-edit-four .field input{width:100%;min-width:0;padding:0 2px;border:0;background:transparent;height:26px;font-size:13px;font-weight:650;box-sizing:border-box}
+#prices.active .price-edit-readout>b{display:flex;align-items:center;min-height:26px;font-size:12px;line-height:1.15;overflow-wrap:anywhere}
+#prices.active .price-profit-toggle{cursor:pointer;font:inherit;color:var(--text)}
+#prices.active .price-profit-toggle[aria-expanded=true]{border-color:var(--ad-accent);background:var(--ad-soft)}
+#prices.active .price-profit-toggle b.positive{color:#21865c}
+#prices.active .price-profit-toggle b.negative{color:#b52b2b}
+#prices.active .price-mini-profit{display:grid;gap:3px;padding:6px;margin:0 0 6px;border-radius:7px;background:#fff;border:1px solid var(--line);font-size:11px;line-height:1.35;color:var(--text)}
+#prices.active .price-mini-profit-title,#prices.active .price-mini-profit-foot{font-size:10px;color:var(--muted)}
 #prices.active .price-advanced summary{color:var(--ad-accent);font-weight:650}
 #prices.active #ozonProtectionTools{margin-bottom:6px}
 #prices.active .btn:disabled{opacity:.45;box-shadow:none}
