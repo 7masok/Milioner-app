@@ -240,6 +240,7 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-group-actions{grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);margin-top:7px;padding-top:7px}
 #prices.active .price-bulk-tools.kaspi .price-bulk-actions{grid-template-columns:1fr}
 #prices.active .price-status{margin:0 0 6px;min-height:0;font-size:10px}
+#prices.active .price-status:empty{display:none}
 #prices.active .price-item{border:1px solid var(--line);border-radius:10px;box-shadow:var(--ad-shadow);background:#fff;margin-bottom:6px}
 #prices.active .price-item.unlinked{border-style:dashed}
 #prices.active .price-item:is(.selected,.expanded){border-color:#c58b9d;box-shadow:0 0 0 1px #c58b9d inset}

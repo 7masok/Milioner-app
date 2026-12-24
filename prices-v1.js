@@ -387,10 +387,10 @@ function wbServerStatus(data){
   if(data?.waiting){
     return 'Ждём первый серверный сеанс с WB'+(next?' · следующая попытка '+next:'');
   }
-  let text='Данные WB на '+(stamp||'—');
-  if(queued)text+=' · изменений в очереди: '+queued;
+  if(!data?.syncError&&!queued)return '';
+  let text=data?.syncError?'Последняя связь с WB не удалась'+(stamp?' · данные на '+stamp:''):'';
+  if(queued)text+=(text?' · ':'')+'Изменений в очереди: '+queued;
   if(next)text+=' · следующий сеанс '+next;
-  if(data?.syncError)text+=' · последняя связь с WB не удалась';
   return text;
 }
 function priceErrorText(error){
@@ -739,7 +739,7 @@ window.renderPrices=async function(force=false){
   const market=priceUi.market,seq=++priceLoadSeq,existing=priceCache.get(market);
   if(existing&&!force&&priceSnapshotFresh(existing)){
     priceErrors.delete(market);paintPrices();
-    if(existing.serverSnapshot)setPriceStatus(wbServerStatus(existing),existing.syncError?'warn':'ok');
+    if(existing.serverSnapshot)setPriceStatus(wbServerStatus(existing),existing.syncError?'warn':existing.waiting?'loading':'');
     else setPriceStatus('Обновлено '+new Date(existing.fetchedAt||Date.now()).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),'ok');
     return;
   }
@@ -765,7 +765,7 @@ window.renderPrices=async function(force=false){
     if(Number(data.retryAt)>Date.now())priceCooldowns.set(market,Number(data.retryAt));else priceCooldowns.delete(market);
     paintPrices();
     if(data.serverSnapshot){
-      setPriceStatus(wbServerStatus(data),data.syncError?'warn':data.waiting?'loading':'ok');
+      setPriceStatus(wbServerStatus(data),data.syncError?'warn':data.waiting?'loading':'');
     }else{
       const when=Number(data.fetchedAt||Date.now()),stamp=new Date(when).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
       if(data.stale){

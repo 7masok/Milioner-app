@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
@@ -453,10 +454,23 @@ test('compact header puts swipe filters beside the store and selection left of g
  assert.match(picker,/id="priceMarketSelect"[\s\S]*class="price-summary"/);
  assert.doesNotMatch(picker,/id="priceGroupTools"|id="priceSearch"|priceRefresh\(/);
  assert.match(picker,/id="priceHiddenButton"[^>]*onclick="openHiddenPrices\(\)"/);
- assert.match(utility,/id="priceBulkToggle"[\s\S]*id="priceSortButton"[\s\S]*id="priceSortDirection"[\s\S]*id="priceGroupSelect"[\s\S]*id="priceSearch"[\s\S]*id="priceBulkTools"/);
+ assert.match(utility,/id="priceBulkToggle"[\s\S]*id="priceSearch"[\s\S]*id="priceGroupSelect"[\s\S]*id="priceSortButton"[\s\S]*id="priceSortDirection"[\s\S]*id="priceBulkTools"/);
  assert.doesNotMatch(section,/onclick="priceRefresh\(\)"/);
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  assert.match(css,/price-picker-row\{display:grid;grid-template-columns:76px minmax\(0,1fr\)/);
  assert.match(css,/price-summary\{[^}]*overflow-x:auto/);
  assert.match(css,/price-bulk-toggle\{[^}]*flex:0 0 36px/);
+});
+
+
+test('normal WB snapshot status stays invisible while pending work and errors remain visible',()=>{
+ const ctx=vm.createContext({priceTimeLabel:n=>n?'01:00':''});
+ vm.runInContext(ui.slice(ui.indexOf('function wbServerStatus('),ui.indexOf('function priceErrorText(')),ctx);
+ const snapshot={fetchedAt:1,nextSyncAt:2};
+ assert.equal(ctx.wbServerStatus(snapshot),'');
+ assert.match(ctx.wbServerStatus({...snapshot,pendingCount:2}),/Изменений в очереди: 2/);
+ assert.match(ctx.wbServerStatus({...snapshot,syncError:true}),/Последняя связь с WB не удалась/);
+ assert.match(ctx.wbServerStatus({...snapshot,waiting:true}),/Ждём первый/);
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ assert.match(css,/price-status:empty\{display:none\}/);
 });
