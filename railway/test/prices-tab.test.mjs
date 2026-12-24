@@ -434,8 +434,9 @@ test('compact WB editor hides campaign rename and keeps price protection',()=>{
 test('compact Prices layout uses one shop picker and preserves every action in the collapsed panel',()=>{
   const section=html.match(/<section id="prices" class="view">([\s\S]*?)<\/section>/)[1];
   assert.doesNotMatch(section,/Цены и скидки|Актуальные цены маркетплейсов|data-price-market/);
-  assert.match(section,/<select id="priceMarketSelect"[^>]+onchange="priceSetMarket\(this.value\)"/);
-  for(const market of ['Kaspi','WB','WB2','WB3','Ozon'])assert.ok(section.includes('value="'+market+'"'));
+  assert.match(section,/<button id="priceMarketSelect"[^>]+onclick="openPriceMarketMenu\(\)"/);
+  assert.doesNotMatch(section,/<select id="priceMarketSelect"|id="priceStockGuard"/);
+  assert.match(ui,/PRICE_MARKETS=window.WB3_ONLY\?\['WB'\]:\['Kaspi','WB','WB2','WB3','Ozon'\]/);
   assert.match(section,/<details id="priceBulkTools"[^>]*hidden>/);
   assert.doesNotMatch(section,/<details id="priceBulkTools"[^>]*\bopen\b/);
   for(const id of ['priceGroupName','priceGroupMerge','priceGroupDetach','priceSelectAll','priceBulkPrice','priceBulkPromoStop','priceBulkProtection','priceBulkDocuments','priceSelectedCount'])assert.equal((section.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);

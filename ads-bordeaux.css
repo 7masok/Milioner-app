@@ -185,7 +185,16 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
 #prices.active [hidden]{display:none!important}
 #prices.active .price-picker-row{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px;align-items:center;margin-bottom:7px}
-#prices.active :is(.price-picker-row .select,.price-utility-row .search,#priceGroupSelect){min-width:0;width:100%;height:40px;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text);font-size:12px;padding:7px 9px;box-shadow:var(--ad-shadow)}
+#prices.active :is(#priceMarketSelect,.price-utility-row .search,#priceGroupSelect){min-width:0;width:100%;height:40px;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text);font-size:12px;padding:7px 9px;box-shadow:var(--ad-shadow)}
+#prices.active .price-market-trigger{display:flex;align-items:center;justify-content:space-between;gap:2px;white-space:nowrap}
+#prices.active .price-market-trigger svg,.price-market-menu svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.price-market-menu{display:grid;gap:6px}
+.price-market-option{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:3px}
+.price-market-option.selected{background:var(--ad-soft);border-color:#e7c6d0}
+.price-market-choice,.price-market-stock{font:inherit;cursor:pointer;border:0;border-radius:9px;padding:10px 11px;min-height:44px;color:var(--text);background:transparent}
+.price-market-choice{display:flex;flex:1;min-width:0;align-items:center;justify-content:space-between;font-weight:650;gap:8px}
+.price-market-option.selected .price-market-choice{color:var(--ad-accent)}
+.price-market-stock{flex:none;color:var(--ad-accent);background:#fff;border:1px solid var(--line);font-size:12px}
 #prices.active .price-utility-row .search::placeholder{color:var(--muted)}
 #prices.active :is(#priceSortMenuButton,.price-bulk-toggle) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #prices.active .price-summary{display:flex;min-width:0;gap:4px;margin:0;padding:1px 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}

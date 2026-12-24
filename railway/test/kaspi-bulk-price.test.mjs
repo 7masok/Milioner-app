@@ -10,7 +10,6 @@ function fixture({ ready = true, confirmed = true, saved = true, pushed = true, 
     if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', textContent: '', classList: { contains: () => true, toggle() {} }, setAttribute() {} });
     return elements.get(id);
   };
-  element("priceMarketSelect").options=["Kaspi","WB","WB2","WB3","Ozon"].map(value=>({value,textContent:value}));
   const products = [{ id: 'yellow', kaspiPrice: 890 }, { id: 'red', kaspiPrice: 890 }, { id: 'knife', kaspiPrice: 1200 }];
   const rows = [
     { market: 'Kaspi', productId: 'yellow', sku: '1', name: 'Тетрис жёлтый', price: 890 },
@@ -153,10 +152,12 @@ test('compact market picker restores the selected store and resets bulk disclosu
   assert.equal(element('priceBulkPrice').textContent,'Изменить цену');
 });
 test('legacy WB3 profile exposes only its permitted store in the compact picker',()=>{
-  const {ctx,element}=fixture({wb3Only:true,savedUi:{market:'Kaspi'}});
+  const {ctx,element,sheet}=fixture({wb3Only:true,savedUi:{market:'Kaspi'}});
   const select=element('priceMarketSelect');
   assert.equal(select.value,'WB');
-  assert.deepEqual(select.options.filter(o=>!o.disabled).map(o=>[o.value,o.textContent]),[['WB','WB3']]);
+  assert.equal(element('priceMarketLabel').textContent,'WB3');
+  ctx.openPriceMarketMenu();assert.match(sheet(),/choosePriceMarket\('WB'\)/);assert.doesNotMatch(sheet(),/choosePriceMarket\('(?:Kaspi|WB2|WB3|Ozon)'\)/);
+  assert.match(sheet(),/Учёт остатков WB3/);
   let reads=0;ctx.renderPrices=()=>{reads++};
   ctx.priceSetMarket('WB2');assert.equal(reads,0);assert.equal(select.value,'WB');
 });
@@ -170,4 +171,16 @@ test('header refresh delegates once to Prices and releases its busy indicator',a
   assert.equal(button.disabled,true);
   await ctx.priceRefreshFromHeader();assert.equal(calls,1);
   finish();await first;assert.equal(button.disabled,false);
+});
+
+test('custom menu lists stores with separate stock actions only for WB, selection closes and renders once',()=>{
+ const {ctx,element,sheet}=fixture({savedUi:{market:'WB2'}});
+ let reads=0,closed=0;ctx.renderPrices=()=>{reads++};ctx.closeModal=()=>{closed++};
+ ctx.openPriceMarketMenu();assert.equal(reads,0);
+ for(const market of ['Kaspi','WB','WB2','WB3','Ozon'])assert.ok(sheet().includes("choosePriceMarket('"+market+"')"));
+ for(const market of ['WB','WB2','WB3'])assert.ok(sheet().includes("openWbStockGuard('"+market+"',true)"));
+ for(const market of ['Kaspi','Ozon'])assert.ok(!sheet().includes("openWbStockGuard('"+market+"',true)"));
+ assert.match(sheet(),/aria-pressed="true" onclick="choosePriceMarket\('WB2'\)"/);
+ ctx.choosePriceMarket('WB2');assert.equal(reads,0);assert.equal(closed,1);
+ ctx.choosePriceMarket('WB3');assert.equal(reads,1);assert.equal(closed,2);assert.equal(element('priceMarketLabel').textContent,'WB3');
 });
