@@ -283,16 +283,25 @@ function setPriceStatus(text,kind=''){
   el.textContent=text||'';
   el.className='price-status'+(kind?' '+kind:'');
 }
+function pricePickerMarketLabel(market){
+  return market==='WB'?(window.WB3_ONLY?'WB3':'WB1'):market;
+}
+window.openPriceMarketMenu=function(){
+  const rows=PRICE_MARKETS.map(market=>{
+    const selected=market===priceUi.market,label=pricePickerMarketLabel(market);
+    return '<div class="price-market-option'+(selected?' selected':'')+'"><button type="button" class="price-market-choice" aria-pressed="'+selected+'" onclick="choosePriceMarket(\''+market+'\')"><span>'+pEsc(label)+'</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/>'+(selected?'<path d="m8 12 3 3 5-6"/>':'')+'</svg></button>'+
+      (priceIsWbMarket(market)?'<button type="button" class="price-market-stock" aria-label="Учёт остатков '+pEsc(label)+'" onclick="openWbStockGuard(\''+market+'\',true)">Учёт остатков</button>':'')+'</div>';
+  }).join('');
+  showSheet('<h3>Магазин</h3><div class="price-market-menu">'+rows+'</div>');
+};
+window.choosePriceMarket=function(market){
+  if(!PRICE_MARKETS.includes(market))return;
+  closeModal();window.priceSetMarket(market);
+};
 function setPriceTabs(){
-  const stockGuard=document.getElementById('priceStockGuard');if(stockGuard)stockGuard.hidden=!priceIsWbMarket();
-  const market=document.getElementById('priceMarketSelect');
-  if(market){
-    if(market.options)for(const option of market.options){
-      option.hidden=option.disabled=!PRICE_MARKETS.includes(option.value);
-      if(window.WB3_ONLY&&option.value==='WB')option.textContent='WB3';
-    }
-    market.value=priceUi.market;
-  }
+  const market=document.getElementById('priceMarketSelect'),label=document.getElementById('priceMarketLabel');
+  if(market){market.value=priceUi.market;market.setAttribute('aria-label','Магазин: '+pricePickerMarketLabel(priceUi.market));}
+  if(label)label.textContent=pricePickerMarketLabel(priceUi.market);
   const q=document.getElementById('priceSearch');
   if(q&&q.value!==priceUi.q)q.value=priceUi.q;
   const sort=document.getElementById('priceSortButton');
@@ -1126,13 +1135,13 @@ async function wbStockGuardRequest(market,source){
   if(!response.ok||!data?.ok)throw new Error(data?.error||'Не удалось загрузить настройку остатков');
   return data;
 }
-window.openWbStockGuard=async function(market=priceUi.market){
+window.openWbStockGuard=async function(market=priceUi.market,fromMenu=false){
   if(!['WB','WB2','WB3'].includes(market))return;
-  if(market==='WB3'&&!window.WB3_ONLY){
+  if(market==='WB3'&&!window.WB3_ONLY&&!window.unifiedWarehouseEnabled){
     if(!window.WAREHOUSE_SCOPE_CONFIG?.enabled)return alert('Откройте склад «Инферно» и вкладку «Цены».');
     location.assign('/inferno/?view=prices');return;
   }
-  const editor={market:window.WB3_ONLY?'WB':market};
+  const editor={market:window.WB3_ONLY?'WB':market,fromMenu};
   wbStockGuardEditor=editor;
   showSheet('<h3>Учёт остатков</h3><div id="wbStockGuardLoading" role="status">Загрузка…</div>');
   const loading=document.getElementById('wbStockGuardLoading');
@@ -1146,7 +1155,7 @@ window.openWbStockGuard=async function(market=priceUi.market){
       '<label class="price-protection-toggle"><input id="wbStockGuardFbs" type="checkbox" '+(source!=='fbo'?'checked':'')+'> <b>Мой склад (FBS)</b></label>'+
       '<label class="price-protection-toggle"><input id="wbStockGuardFbo" type="checkbox" '+(source!=='fbs'?'checked':'')+'> <b>Склад ВБ (FBO)</b></label></div>'+
       (!current.source&&current.store==='WB3'?'<div class="muted">После сохранения выбранный вариант заменит отдельные настройки источника у товаров этого магазина.</div>':'')+
-      '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="closeModal()">Закрыть</button>'+
+      '<div id="wbStockGuardStatus" role="status"></div><div class="actions"><button class="btn" type="button" onclick="'+(editor.fromMenu?'openPriceMarketMenu()':'closeModal()')+'">'+(editor.fromMenu?'Магазины':'Закрыть')+'</button>'+
       '<button class="btn dark" type="button" onclick="saveWbStockGuard(this)">Сохранить</button></div></div>');
   }catch(error){if(wbStockGuardEditor===editor&&loading?.isConnected)loading.textContent=error.message;}
 };
@@ -1161,7 +1170,7 @@ window.saveWbStockGuard=async function(button){
     bumpPriceEpoch(editor.market);
     priceCache.delete(editor.market);
     if(status.isConnected) status.textContent='Сохранено. Новое правило применится при следующей проверке.';
-    if(document.getElementById('prices')?.classList.contains('active'))void window.renderPrices();
+    if(editor.market===priceUi.market&&document.getElementById('prices')?.classList.contains('active'))void window.renderPrices();
   }catch(error){if(status.isConnected)status.textContent=error.message;}
   finally{button.disabled=false;}
 };

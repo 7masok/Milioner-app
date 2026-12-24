@@ -130,3 +130,19 @@ test('price protection uses the same WB2 source and queues zero discount only on
  await synced({mode:'both',own:0,fbo:0,expected:true});
  await synced({mode:'both',own:null,fbo:0,expected:false});
 });
+
+test('WB3 stock source opens in unified menu without navigating or changing the selected store',async()=>{
+ const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
+ const source=ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('window.openPriceBulkProtection='));
+ const calls=[],loading={isConnected:true},status={isConnected:true},fields={wbStockGuardLoading:loading,wbStockGuardStatus:status,wbStockGuardFbs:{checked:true},wbStockGuardFbo:{checked:false}};
+ const context=vm.createContext({window:{unifiedWarehouseEnabled:true,renderPrices(){throw Error('unrelated store must not refresh')}},document:{getElementById:id=>fields[id]},MILLIONER_API:'',
+ priceUi:{market:'WB2'},pEsc:String,bumpPriceEpoch(market){assert.equal(market,'WB3')},priceCache:new Map(),showSheet(html){context.html=html;},location:{assign(){throw Error('must not navigate')}},
+ fetch:async(url,opts)=>{calls.push({url,body:opts.body&&JSON.parse(opts.body)});return {ok:true,json:async()=>({ok:true,store:'WB3',source:'both'})};}});
+ vm.runInContext(source,context);
+ await context.window.openWbStockGuard('WB3',true);
+ assert.match(context.html,/Учёт остатков · WB3/);assert.match(context.html,/onclick="openPriceMarketMenu\(\)">Магазины/);
+ assert.equal(calls[0].url,'/api/market-prices/stock-guard?market=WB3');
+ await context.window.saveWbStockGuard({disabled:false});
+ assert.deepEqual(calls[1].body,{market:'WB3',source:'fbs',confirm:true});
+ assert.equal(context.priceUi.market,'WB2');assert.match(status.textContent,/Сохранено/);
+});
