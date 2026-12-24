@@ -461,7 +461,7 @@ test('mandatory setup prevents scheduled starts before configuration',async()=>{
 test('archive keeps old daily observations and never requests status 4 statistics',async()=>{
  const h=harness(),today=h.api.localDate(),shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
  const historical=shift(today,-60),recent=shift(today,-29);
- const previous={day:today,archiveDay:today,campaigns:[{...campaign(1),name:'One',historyStart:historical,periodMetrics:[{date:historical,spend:100}],statsUpdatedAt:Date.now(),statsStale:false}]};
+ const previous={day:today,archiveSinceStats:true,campaigns:[{...campaign(1),name:'One',historyStart:historical,periodMetrics:[{date:historical,spend:100}],statsUpdatedAt:Date.now(),statsStale:false}]};
  h.context.mockRequest=async url=>{h.calls.push(url);if(url.includes('/api/advert/v2/adverts'))return {adverts:[{id:1,status:9,name:'One',timestamps:{created:historical}},{id:2,status:4,name:'Ready'}]};if(url.includes('/fullstats'))return [{advertId:1,days:[{date:today,sum:300,orders:2}]}];return {cards:[]};};
  const r=await h.api.fetchCampaigns('WB',previous);
  assert.equal(r.historyFrom,historical);assert.equal(r.campaigns[0].periodMetrics[0].spend,100);
@@ -475,7 +475,47 @@ test('historical refresh uses the same slot and does not replace current spend',
  const previous={day:today,listAt:Date.now(),statsAt:Date.now(),campaigns:[{...campaign(1),name:'One',historyStart:first,periodMetrics:[{date:recent,spend:500},{date:today,spend:500}],statsUpdatedAt:Date.now(),statsStale:false}]};
  h.context.mockRequest=async url=>{h.calls.push(url);if(url.includes('/api/advert/v2/adverts'))return {adverts:[{id:1,status:9,name:'One',timestamps:{created:first}}]};if(url.includes('/fullstats'))return [{advertId:1,days:[{date:oldEnd,sum:200}]}];return {cards:[]};};
  const r=await h.api.fetchCampaigns('WB',previous);
- assert.equal(r.archiveDay,today);assert.equal(r.campaigns[0].todaySpend,500);assert.equal(r.campaigns[0].statsUpdatedAt,previous.campaigns[0].statsUpdatedAt);assert.equal(r.campaigns[0].periodMetrics[0].date,oldStart);assert.ok(h.calls.some(x=>x.includes('beginDate='+oldStart+'&endDate='+oldEnd)));
+ assert.equal(r.archiveSinceStats,true);assert.equal(r.campaigns[0].todaySpend,500);assert.equal(r.campaigns[0].statsUpdatedAt,previous.campaigns[0].statsUpdatedAt);assert.equal(r.campaigns[0].periodMetrics[0].date,oldStart);assert.ok(h.calls.some(x=>x.includes('beginDate='+oldStart+'&endDate='+oldEnd)));
+});
+
+test('archive fills saved-history holes in alternating hourly slots, including after a restart',async()=>{
+ const today=new Date(Date.now()+5*3600000).toISOString().slice(0,10),shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const first=shift(today,-100),recent=shift(today,-29),oldEnd=shift(recent,-1);
+ // A saved early day must not hide the missing middle of the campaign history.
+ let snapshot={market:'WB',day:today,listAt:Date.now(),updatedAt:Date.now(),statsAt:Date.now(),archiveDay:today,campaigns:[{...campaign(1),name:'Saved',historyStart:first,historyArchiveCursor:first,periodMetrics:[{date:first,spend:120},...Array.from({length:30},(_,i)=>({date:shift(recent,i),spend:10}))],statsUpdatedAt:Date.now(),statsStale:false}]};
+ const windows=[];
+ async function next(blocked=false){
+  // Fresh harness = server restart. Only persisted snapshot/window are retained.
+  const h=harness();
+  h.context.readAdApiWindow=async (_db,url)=>url.includes('/adverts')||blocked?Date.now()+3600000:0;
+  h.context.mockRequest=async url=>{h.calls.push(url);const u=new URL(url),from=u.searchParams.get('beginDate'),to=u.searchParams.get('endDate');windows.push([from,to]);return [{advertId:1,days:[{date:to,sum:to===today?777:25}]}];};
+  const result=await h.api.fetchCampaigns('WB',snapshot);
+  assert.equal(h.calls.length,blocked?0:1);
+  if(!blocked)snapshot={...snapshot,...result};
+  return result;
+ }
+ await next();
+ assert.deepEqual(windows[0],[shift(oldEnd,-29),oldEnd]);assert.equal(snapshot.archiveSinceStats,true);assert.equal(snapshot.campaigns[0].todaySpend,500);
+ await next(true);assert.equal(windows.length,1,'persisted rate-limit window blocks both archive and fresh');
+ await next();assert.deepEqual(windows[1],[recent,today]);assert.equal(snapshot.archiveSinceStats,false);assert.equal(snapshot.campaigns[0].todaySpend,777);
+ await next();assert.deepEqual(windows[2],[shift(oldEnd,-59),shift(oldEnd,-30)]);assert.equal(snapshot.campaigns[0].todaySpend,777);
+ await next();assert.deepEqual(windows[3],[recent,today]);
+ await next();assert.deepEqual(windows[4],[shift(first,1),shift(oldEnd,-60)]);
+ await next();assert.deepEqual(windows[5],[recent,today]);
+ await next();assert.deepEqual(windows[6],[recent,today],'complete coverage resumes only routine recent requests');
+ assert.equal(snapshot.campaigns[0].periodMetrics.length,101);assert.equal(snapshot.campaigns[0].periodMetrics[0].spend,120);
+});
+
+test('unavailable archived intervals are not requested again and missing fresh campaigns take priority',async()=>{
+ const h=harness(),today=h.api.localDate(),shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),first=shift(today,-90),recent=shift(today,-29);
+ const row={...campaign(1),name:'Saved',historyStart:first,statsUpdatedAt:Date.now(),statsCheckedAt:Date.now(),statsStale:false,periodMetrics:[],historyUnavailableRanges:[{from:first,to:shift(recent,-1)}]};
+ h.context.readAdApiWindow=async (_db,url)=>url.includes('/adverts')?Date.now()+3600000:0;
+ h.context.mockRequest=async url=>{h.calls.push(url);return [{advertId:1,days:[{date:today,sum:300}]}];};
+ const r=await h.api.fetchCampaigns('WB',{day:today,updatedAt:Date.now(),campaigns:[row]});
+ assert.equal(r.archiveSinceStats,false);assert.ok(h.calls[0].includes('beginDate='+recent));
+ h.calls.length=0;
+ const r2=await h.api.fetchCampaigns('WB',{day:today,updatedAt:Date.now(),campaigns:[{...row,historyUnavailableRanges:[]},{...campaign(2),name:'New'}]});
+ assert.equal(r2.archiveSinceStats,false);assert.ok(h.calls[0].includes('ids=2,1&beginDate='+recent));
 });
 
 test('stock pause resumes only after purchase and reserve, never under manual stop or budget cap',async()=>{
