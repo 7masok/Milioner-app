@@ -157,3 +157,62 @@ test('count acknowledgement changes settings only and new shortage or stockout b
  f.window.openStockAlerts('recount');
  assert.match(f.sheet,/Нет запаса/);
 });
+
+test('week history retains acknowledgement after recovery, does not change stock, and ignores a repeated tap',()=>{
+ const f=weekFixture();f.state.products[0].stock=2;
+ const physical=JSON.stringify([f.state.products,f.state.purchases,f.state.reservations]);
+ f.window.confirmWeekCount('a',2,2,1);
+ f.window.confirmWeekCount('a',2,2,1);
+ assert.equal(JSON.stringify([f.state.products,f.state.purchases,f.state.reservations]),physical);
+ assert.equal(Object.keys(f.state.settings.warehouseCountHistory).length,1);
+ f.window.openStockAlerts('recount');assert.match(f.sheet,/История за 7 дней · 1/);
+ f.state.products[0].stock=8;f.window.openStockAlerts('recount');
+ assert.equal(f.state.settings.warehouseWeekCounts.a,undefined);
+ f.window.openStockAlerts('recount-history');
+ assert.match(f.sheet,/Посчитал · без изменения остатка/);
+ assert.match(f.sheet,/Товар &#39;А&#39;/);
+ assert.match(f.sheet,/По учёту 2 · на складе 2 · резерв 1 · Свободно 3 шт/);
+ assert.match(f.sheet,/К пересчёту/);
+});
+test('history includes retained old acknowledgements, deduplicated real inventory and no-change warehouse counts',()=>{
+ const f=weekFixture(),now=Date.now();
+ f.state.settings.warehouseWeekCounts={a:{at:now-1000,free:4},expired:{at:now-8*86400000,free:9}};
+ f.state.movements=[
+ {id:'old',type:'инвентаризация',productId:'a',date:now-8*86400000,qty:1,extra:'было 1, стало 2'},
+ {id:'sale',type:'инвентаризация',productId:'a',date:now-2000,qty:2,extra:'было 3, стало 5'},
+ {id:'wh',type:'инвентаризация',productId:'a',date:now-500,qty:-1,stockScope:'at_warehouse',stockBalance:{before:5,after:4}},
+ {id:'other',type:'приход',productId:'a',date:now,qty:8}];
+ f.state.movements.push({...f.state.movements[2]});
+ f.ctx.id=()=> 'match1';
+ f.window.recordWarehouseCountMatch(f.state.products[0],2);
+ f.ctx.warehouseLastCloudSnapshot={movements:[f.state.movements[1]],settings:{warehouseWeekCounts:{a:f.state.settings.warehouseWeekCounts.a}}};
+ f.window.openStockAlerts('recount-history');
+ assert.match(f.sheet,/3 → 5 шт\. · \+2 шт\./);
+ assert.equal((f.sheet.match(/5 → 4 шт/g)||[]).length,1);
+ assert.match(f.sheet,/2 → 2 шт\. · 0 шт\./);
+ assert.match(f.sheet,/Свободно 4 шт/);
+ assert.match(f.sheet,/ожидает сохранения/);
+ assert.doesNotMatch(f.sheet,/1 → 2 шт/);
+ assert.doesNotMatch(f.sheet,/Свободно 9 шт/);
+ assert.equal((f.sheet.match(/class="item count-history-card"/g)||[]).length,4);
+});
+
+test('recount inventory stays in notification sheet and returns to recount after confirmation, without navigating',()=>{
+ const f=weekFixture();let modalOpen=true,inventory=false,rendered=0,opened=[];
+ const button={isConnected:true},sheet={dataset:{},contains:b=>b===button};
+ const previousGet=f.ctx.document.getElementById;
+ f.ctx.document.getElementById=id=>id==='sheet'?sheet:id==='modal'?{classList:{contains:()=>modalOpen}}:id==='sizeInventorySave'&&inventory?button:previousGet(id);
+ f.ctx.openModal=(type,pid)=>{opened.push([type,pid]);inventory=true;};
+ f.ctx.openView=()=>assert.fail('must not navigate away from the original tab');
+ f.ctx.render=()=>{rendered++};
+ f.state.products[0].stock=2;
+ f.window.openStockAlerts('recount');
+ assert.equal(sheet.dataset.stockAlertPinned,'1');
+ f.window.openStockAlertProduct('a','recount');
+ assert.deepEqual(opened,[['inventory','a']]);assert.equal(sheet.dataset.stockAlertInventoryReturn,'recount');
+ assert.equal(f.window.finishStockAlertInventory(button),true);
+ assert.equal(rendered,1);assert.match(f.sheet,/Пересчёт · 1/);assert.equal(sheet.dataset.stockAlertPinned,'1');
+ assert.equal(sheet.dataset.stockAlertInventoryReturn,undefined);
+ f.window.openStockAlertProduct('a','recount');modalOpen=false;
+ assert.equal(f.window.finishStockAlertInventory(button),false);assert.equal(rendered,1);
+});
