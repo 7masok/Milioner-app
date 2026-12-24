@@ -6,9 +6,40 @@ export function bounds(input){
  if(!lo||hi<lo||typeof input.enabled!=='boolean')throw Object.assign(Error('Укажите диапазон цен от и до в рублях'),{status:400});
  return {lo,hi,enabled:input.enabled};
 }
+// Percent bounds are stored separately so existing ruble rules never change
+// their meaning until explicitly saved as a discount range.
+export function discountBounds(input,p){
+ const bps=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=99&&Math.abs(v*100-Math.round(v*100))<1e-5?Math.round(v*100):null;
+ const discountLo=bps(input?.discountMin),discountHi=bps(input?.discountMax);
+ if(discountLo===null||discountHi===null||discountLo>discountHi||input.enabled!==true)
+   throw Object.assign(Error('Укажите диапазон скидки от 0 до 99%'),{status:400});
+ const base=Number(p?.price),baseMax=Number(p?.priceMax||base);
+ if(!Number.isFinite(base)||base<=0||!Number.isFinite(baseMax)||baseMax<base||baseMax>1e7)
+   throw Object.assign(Error('Нет базовой цены WB для диапазона'),{status:400});
+ // Retain ruble compatibility for older clients; the worker uses percent bounds.
+ const lo=Math.max(1,Math.round(base*(10000-discountHi)/100));
+ const hi=Math.max(lo,Math.round(baseMax*(10000-discountLo)/100));
+ return {lo,hi,discountLo,discountHi};
+}
+export function discountProjection(r,p){
+ if(r?.discount_lo!=null&&r?.discount_hi!=null)return {discountMin:Number(r.discount_lo)/100,discountMax:Number(r.discount_hi)/100,legacyRange:false};
+ if(!r||!(Number(r.lo)>0)||!(Number(r.hi)>=Number(r.lo)))return {discountMin:null,discountMax:null,legacyRange:false};
+ const base=Number(p?.price),baseMax=Number(p?.priceMax||base);
+ if(!Number.isFinite(base)||base<=0||!Number.isFinite(baseMax)||baseMax<base)return {discountMin:null,discountMax:null,legacyRange:true};
+ // All sizes must have fitted the legacy ruble range. Round inward; if no
+ // representable discount fits, let the owner choose rather than invent a rule.
+ const lo=Math.max(0,Math.ceil(10000-Number(r.hi)*100/baseMax-1e-8));
+ const hi=Math.min(9900,Math.floor(10000-Number(r.lo)*100/base+1e-8));
+ return lo<=hi?{discountMin:lo/100,discountMax:hi/100,legacyRange:true}:{discountMin:null,discountMax:null,legacyRange:true};
+}
 export function priceReason(r,p,at){
  if(!r.enabled)return 'Выключено';
  if(!p||p.currency!=='RUB'||!(p.finalPrice>0)||!(Number(at)>Date.now()-70*60000))return 'Нет свежей цены WB';
+ if(r.discount_lo!=null||r.discount_hi!=null){
+   if(r.discount_lo==null||r.discount_hi==null||typeof p.discount!=='number'||!Number.isFinite(p.discount)||p.discount<0||p.discount>99||!(p.price>0))return 'Нет свежей цены WB';
+   const discount=Math.round(p.discount*100);
+   return discount>=Number(r.discount_lo)&&discount<=Number(r.discount_hi)?'':'Цена вне диапазона';
+ }
  const min=Math.round(p.finalPrice*100),max=Math.round((p.finalPriceMax||p.finalPrice)*100);
  return min>=r.lo&&max<=r.hi?'':'Цена вне диапазона';
 }
@@ -41,7 +72,7 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
    ready??=db.query(`CREATE TABLE IF NOT EXISTS wb_price_ads(
     market text,nm bigint,lo integer,hi integer,enabled boolean,cid bigint,creating boolean default false,
     running boolean default false,bid text default '',note text default '',retry bigint default 0,
-    PRIMARY KEY(market,nm), UNIQUE(market,cid))`).then(()=>db.query(`ALTER TABLE wb_price_ads ADD COLUMN IF NOT EXISTS manual_cpm boolean DEFAULT false, ADD COLUMN IF NOT EXISTS funding text DEFAULT ''`)).catch(e=>{ready=null;throw e});
+    PRIMARY KEY(market,nm), UNIQUE(market,cid))`).then(()=>db.query(`ALTER TABLE wb_price_ads ADD COLUMN IF NOT EXISTS manual_cpm boolean DEFAULT false, ADD COLUMN IF NOT EXISTS funding text DEFAULT '', ADD COLUMN IF NOT EXISTS discount_lo integer, ADD COLUMN IF NOT EXISTS discount_hi integer`)).catch(e=>{ready=null;throw e});
    await ready;
    return (await db.query(sql,args)).rows;
  }
@@ -176,7 +207,8 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
      if(req.body.enabled===false){
        await query('UPDATE wb_price_ads SET enabled=false,retry=0 WHERE market=$1 AND nm=$2',[m,n]);
      }else{
-       const {lo,hi}=bounds(req.body);
+       const percent=Object.hasOwn(req.body,'discountMin')||Object.hasOwn(req.body,'discountMax');
+       const {lo,hi,discountLo=null,discountHi=null}=percent?discountBounds(req.body,p):bounds(req.body);
        const current=await read(m,n);
        if(!current?.cid&&req.body.campaignId==null&&!current?.creating){
          const duplicates=duplicateKey(await choices(m,n));
@@ -186,9 +218,9 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
        if(req.body.manualCpm===true){
          if(current?.cid||current?.creating||current?.enabled||req.body.campaignId!=null||
              (current?.version||null)!==req.body.version)throw Object.assign(Error('Обновите статус кампании'),{status:409});
-         const changed=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,manual_cpm) VALUES($1,$2,$3,$4,true,true)
-           ON CONFLICT(market,nm) DO UPDATE SET enabled=true,manual_cpm=true,lo=$3,hi=$4,note='',retry=0
-           WHERE a.xmin::text=$5 AND a.cid IS NULL AND NOT a.creating AND NOT a.enabled RETURNING nm`,[m,n,lo,hi,req.body.version]);
+         const changed=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,manual_cpm,discount_lo,discount_hi) VALUES($1,$2,$3,$4,true,true,$6,$7)
+           ON CONFLICT(market,nm) DO UPDATE SET enabled=true,manual_cpm=true,lo=$3,hi=$4,discount_lo=$6,discount_hi=$7,note='',retry=0
+           WHERE a.xmin::text=$5 AND a.cid IS NULL AND NOT a.creating AND NOT a.enabled RETURNING nm`,[m,n,lo,hi,req.body.version,discountLo,discountHi]);
          if(!changed.length)throw Object.assign(Error('Обновите карточку'),{status:409});
        }else if(req.body.campaignId!=null){
          const id=Number(req.body.campaignId);
@@ -199,26 +231,26 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
          if(old&&(req.body.replaceId!==old||req.body.version!==current.version||current.running||
            !list.some(c=>c.id===old&&!c.active)))
            throw Object.assign(Error('Проверьте статус старой кампании. Для замены она должна быть остановлена в WB.'),{status:409});
-         const bound=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,cid,manual_cpm,running,note)
-          VALUES($1,$2,$3,$4,true,$5,$6,$7,CASE WHEN $7 THEN 'Запущена' ELSE '' END)
-          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,note=excluded.note,retry=0,
+         const bound=await query(`INSERT INTO wb_price_ads AS a(market,nm,lo,hi,enabled,cid,manual_cpm,running,note,discount_lo,discount_hi)
+          VALUES($1,$2,$3,$4,true,$5,$6,$7,CASE WHEN $7 THEN 'Запущена' ELSE '' END,$10,$11)
+          ON CONFLICT(market,nm) DO UPDATE SET enabled=true,cid=$5,lo=$3,hi=$4,discount_lo=$10,discount_hi=$11,note=excluded.note,retry=0,
             manual_cpm=$6,running=$7,bid='',funding=''
           WHERE NOT a.creating AND (a.cid IS NULL AND $8::bigint IS NULL OR
             a.cid=$8 AND a.xmin::text=$9 AND NOT a.running) RETURNING cid`,
-          [m,n,lo,hi,id,!!target.manual,!!target.active,old||null,current?.version||null]);
+          [m,n,lo,hi,id,!!target.manual,!!target.active,old||null,current?.version||null,discountLo,discountHi]);
          if(!bound.length)throw Object.assign(Error('Кампания уже привязана'),{status:409});
        }else if(req.body.retryVersion!=null){
          if(!refused(current?.note)||current.version!==req.body.retryVersion||
             current.cid||current.creating||current.enabled||(await choices(m,n)).length)
            throw Object.assign(Error('Обновите статус и проверьте доступные кампании WB'),{status:409});
-         const changed=await query(`UPDATE wb_price_ads SET enabled=true,lo=$3,hi=$4,note='',retry=0
+         const changed=await query(`UPDATE wb_price_ads SET enabled=true,lo=$3,hi=$4,discount_lo=$6,discount_hi=$7,note='',retry=0
            WHERE market=$1 AND nm=$2 AND xmin::text=$5 AND cid IS NULL AND NOT creating AND NOT enabled RETURNING nm`,
-           [m,n,lo,hi,current.version]);
+           [m,n,lo,hi,current.version,discountLo,discountHi]);
          if(!changed.length)throw Object.assign(Error('Статус изменился. Обновите карточку'),{status:409});
        }else{
        if(!current?.cid&&refused(current?.note))throw Object.assign(Error(rejection),{status:409});
-       await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled) VALUES($1,$2,$3,$4,true)
-         ON CONFLICT(market,nm) DO UPDATE SET enabled=true,lo=$3,hi=$4,retry=0`,[m,n,lo,hi]);
+       await query(`INSERT INTO wb_price_ads(market,nm,lo,hi,enabled,discount_lo,discount_hi) VALUES($1,$2,$3,$4,true,$5,$6)
+         ON CONFLICT(market,nm) DO UPDATE SET enabled=true,lo=$3,hi=$4,discount_lo=$5,discount_hi=$6,retry=0`,[m,n,lo,hi,discountLo,discountHi]);
        }
      }
      const row=await read(m,n);
@@ -231,7 +263,8 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
    const unavailable=(list||[]).filter(c=>c.blocked&&c.id!==Number(r?.cid)).map(c=>'№ '+c.id+' · '+c.blocked);
    const duplicate=!r?.cid&&list?duplicateKey(list):'';
    const canReplace=!r?.running&&list?.some(c=>c.id===Number(r?.cid)&&!c.active);
-   res.json({ok:true,unavailable,duplicate,canReplace,listUnavailable:!list,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
+   const projection=discountProjection(r,r?.discount_lo==null&&r?.lo!=null?(await prices(m)).items.get(n):undefined);
+   res.json({ok:true,...projection,unavailable,duplicate,canReplace,listUnavailable:!list,manual:!!r?.manual_cpm,version:r?.version||null,creating:!!r?.creating,funding:r?.funding,blocked,retryVersion:blocked&&!r.creating&&!r.enabled?r.version:null,available,enabled:!blocked&&!!r?.enabled,min:r?.lo/100||null,max:r?.hi/100||null,id:r?.cid,bid:r?.bid,note:blocked?rejection:r?.note,running:r?.running});
  }
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);

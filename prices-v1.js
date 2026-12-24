@@ -278,9 +278,9 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
 
        <div class="rule-fields" ${r.enabled?'':'hidden'}>
        <div class="price-inline-fields" style="margin:4px 0">
-       <div class="field"><label for="adFrom">От, ₽</label><input id="adFrom" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.min||''}"></div>
-       <div class="field"><label for="adTo">До, ₽</label><input id="adTo" inputmode="decimal" type="number" min="0.01" step="0.01" value="${r.max||''}"></div>
-       </div><div class="muted">Вне диапазона — пауза. Бюджет пополняется в WB.</div></div>
+       <div class="field"><label for="adFrom">Скидка от, %</label><input id="adFrom" inputmode="decimal" type="number" min="0" max="99" step="0.01" value="${r.discountMin??''}"></div>
+       <div class="field"><label for="adTo">До, %</label><input id="adTo" inputmode="decimal" type="number" min="0" max="99" step="0.01" value="${r.discountMax??''}"></div>
+       </div><div class="muted">Вне диапазона скидки — пауза. Бюджет пополняется в WB.</div>${r.legacyRange?'<div class="muted">Старый диапазон в ₽ действует до сохранения.</div>':''}</div>
        <div class="muted" role="status" style="margin-top:5px"></div>
        <button type="button" class="btn dark" style="margin-top:8px" ${r.enabled?'':'hidden'}></button>`;
      const [toggle,lo,hi]=this.querySelectorAll('input'),button=this.querySelector('button'),msg=this.querySelector('[role=status]');
@@ -348,11 +348,11 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      const validate=()=>{
        clear();
        const min=Number(lo.value),max=Number(hi.value);
-       const invalid=[lo,hi].filter(el=>!(Number(el.value)>0)||!el.validity.valid||Number(el.value)>1e7);
+       const invalid=[lo,hi].filter(el=>!String(el.value).trim()||!Number.isFinite(Number(el.value))||Number(el.value)<0||!el.validity.valid||Number(el.value)>99||Math.abs(Number(el.value)*100-Math.round(Number(el.value)*100))>1e-5);
        const reversed=!invalid.length&&min>max;
        if(!invalid.length&&!reversed)return true;
        for(const el of reversed?[lo,hi]:invalid){el.setAttribute('aria-invalid','true');el.style.borderColor='#c32b28'}
-       const message=reversed?'«От» '+min+' ₽ больше «До» '+max+' ₽. Поменяйте цены местами.':'Укажите обе цены от 0,01 до 10 000 000 ₽ с точностью до копейки.';
+       const message=reversed?'«От» '+min+'% больше «До» '+max+'%. Поменяйте местами.':'Укажите обе скидки от 0 до 99% (до двух знаков после запятой).';
        notice((r.id?'Изменения не сохранены. ':'Кампания не создана. ')+message,'error');
        if(reversed)swap.style.display='block';
        return false;
@@ -379,7 +379,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
      if(picker)picker.onchange=refresh;
      toggle.onchange=refresh;refresh();
      lo.oninput=hi.oninput=()=>{
-       if(!lo.value||!hi.value){clear();notice('Укажите обе цены','wait');return}
+       if(lo.value===''||hi.value===''){clear();notice('Укажите обе скидки','wait');return}
        if(validate()&&(!r.blocked||picker?.value))notice('Диапазон изменён. Для подтверждения нажмите «'+button.textContent+'».','wait');
      };
      swap.onclick=()=>{[lo.value,hi.value]=[hi.value,lo.value];lo.oninput()};
@@ -391,7 +391,7 @@ if(typeof customElements!=='undefined'&&!customElements.get('wb-price-ad'))custo
        if(toggle.checked&&!r.id&&!chosen&&r.duplicate&&!confirm('У товара уже есть реклама № '+r.duplicate+'. Создать ещё одну кампанию?'))return;
        button.disabled=true;
        this.previousId=r.id;
-       this.load({enabled:toggle.checked,min:Number(lo.value),max:Number(hi.value),...(toggle.checked&&chosen?{campaignId:chosen,...(r.id?{replaceId:Number(r.id),version:r.version}:{})}:!r.id&&toggle.checked?{manualCpm:true,version:r.version,...(r.duplicate?{confirmDuplicate:r.duplicate}:{})}:{})});
+       this.load({enabled:toggle.checked,discountMin:Number(lo.value),discountMax:Number(hi.value),...(toggle.checked&&chosen?{campaignId:chosen,...(r.id?{replaceId:Number(r.id),version:r.version}:{})}:!r.id&&toggle.checked?{manualCpm:true,version:r.version,...(r.duplicate?{confirmDuplicate:r.duplicate}:{})}:{})});
      };
    }catch(e){
      this.innerHTML='<span role="alert" style="color:#a5221b;font-weight:600"></span> <button type="button" class="btn">Обновить статус</button>';
