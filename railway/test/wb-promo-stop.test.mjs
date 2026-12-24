@@ -87,6 +87,28 @@ test('inline stop uses the ordinary save action without duplicate buttons',()=>{
  assert.match(ui,/window.openPriceBulkPromoStop=/);assert.match(ui,/window.savePriceBulkPromoStop=/);
 });
 
+test('compact percent stop, reserve and promo prohibition share one row; untouched legacy stop is not migrated',async()=>{
+ const ui=read('../../prices-v1.js'),start=ui.indexOf('function priceStopPercentValue'),end=ui.indexOf('function documentSelection',start),nodes={priceStopPercent:{value:'30',dataset:{},validity:{}},priceStopBase:{value:'350'},priceEditCurrent:{value:'350'},priceEditDiscount:{value:'0'}};
+ const row={market:'WB2',remoteId:1,price:350,discount:0,weekGuard:true,promoStop:{enabled:true,mode:'price',value:245,basePrice:350,minPrice:245}};
+ const writes=[],confirmations=[],alerts=[];let accepted=true;
+ const c={window:null,document:{getElementById:id=>nodes[id],querySelector:()=>null},pEsc:String,pNum:Number,marketLabel:x=>x,activeRows:()=>[row],priceExpanded:{},inputNumber:id=>Number(nodes[id]?.value),paintPrices(){},setPriceStatus(){},priceErrorText:e=>e.message,alert:s=>alerts.push(s),confirm:s=>{confirmations.push(s);return accepted},MILLIONER_API:'https://fixture.test',fetch:async(url,opts)=>{writes.push(JSON.parse(opts.body));return{ok:true,json:async()=>({ok:true})}},remotePriceUpdate(){assert.fail('no price change')}};
+ c.window=c;vm.runInNewContext(ui.slice(start,end)+ui.slice(ui.indexOf('window.submitPriceEdit='),ui.indexOf('window.ozonProtectionRows=')),c);
+ const html=c.pricePromoStopEditor(row,0);
+ assert.match(html,/price-protection-compact[\s\S]*priceStopPercent[\s\S]*value="30"[\s\S]*weekGuard[\s\S]*Запас 7 дн\.[\s\S]*promoBlock/);
+ assert.doesNotMatch(html,/priceStopAmount|Убрать стоп|возврат к/);
+ assert.match(c.pricePromoStopEditor({...row,promoStop:{...row.promoStop,restoring:true}},0),/disabled[\s\S]*Возврат цены/);
+ assert.equal(c.priceStopSettingsFromInput(row),null);
+ await c.submitPriceEdit(0);assert.deepEqual(writes,[]);assert.equal(row.promoStop.mode,'price');
+ nodes.priceStopPercent.dataset.edited='1';nodes.priceStopPercent.value='';nodes.priceStopPercent.validity.badInput=true;
+ await c.submitPriceEdit(0);assert.deepEqual(writes,[]);assert.equal(alerts.length,1);
+ nodes.priceStopPercent.validity.badInput=false;accepted=false;
+ await c.submitPriceEdit(0);assert.deepEqual(writes,[]);assert.match(confirmations.at(-1),/выключение стопа/);
+ accepted=true;await c.submitPriceEdit(0);assert.equal(writes[0].enabled,false);assert.equal(row.promoStop.enabled,false);
+ nodes.priceStopPercent.dataset.edited='1';nodes.priceStopPercent.value='0';
+ await c.submitPriceEdit(0);assert.deepEqual(writes[1],{market:'WB2',remoteId:1,confirm:true,enabled:true,mode:'percent',value:0});
+ assert.equal(row.promoStop.minPrice,350);
+});
+
 test('bulk stops freeze each original price, share the percentage and roll back the entire group on an invalid floor',async()=>{
  const f=await fixture();try{
   await f.pg.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows:[{remoteId:'1',price:1000,discount:0},{remoteId:'2',price:500,discount:0}]})]);
