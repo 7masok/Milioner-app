@@ -39,6 +39,7 @@ import {
 import {
   deleteWarehouseProducts,
   hydrateWarehouseProducts,
+  mirrorProducts,
   persistWarehouseProducts,
   replaceWarehouseProducts
 } from './warehouse-products.js';
@@ -116,58 +117,6 @@ function cleanState(input) {
   return result;
 }
 
-function marketplaceSkus(product, field) {
-  const primary = String(product?.[field] || '').trim();
-  const rawAliases = product?.[`${field}Aliases`];
-  const aliases = Array.isArray(rawAliases) ? rawAliases : String(rawAliases || '').split(/[;,\n]/);
-  return [...new Set([primary, ...aliases].map(value => String(value || '').trim()).filter(Boolean))];
-}
-
-async function repairProductLinks(client, products) {
-  const now = Date.now();
-  for (const product of products || []) {
-    const id = String(product?.id || '').trim();
-    if (!id) continue;
-    for (const [market, field] of [['Kaspi', 'kaspi'], ['WB', 'wb'], ['WB2', 'wb2'], ['Ozon', 'ozon']]) {
-      const skus=marketplaceSkus(product,field);
-      await client.query('DELETE FROM product_links WHERE product_id=$1 AND market=$2 AND NOT (sku = ANY($3::text[]))',[id,market,skus]);
-      for (const sku of skus) {
-        await client.query(`INSERT INTO product_links(product_id,market,sku,created_at,updated_at)
-          VALUES($1,$2,$3,$4,$4) ON CONFLICT(market,sku) DO UPDATE SET product_id=excluded.product_id,updated_at=excluded.updated_at`,
-        [id, market, sku, now]);
-      }
-    }
-  }
-}
-
-async function mirrorProducts(client, products) {
-  const now = Date.now();
-  const ids = [];
-  for (const product of products) {
-    const id = String(product?.id || '').trim();
-    if (!id) continue;
-    ids.push(id);
-    await client.query(`INSERT INTO products(id,name,category,photo,min_stock,stock,cost,total_profit,created_at,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-      ON CONFLICT(id) DO UPDATE SET name=excluded.name,category=excluded.category,photo=excluded.photo,
-      min_stock=excluded.min_stock,stock=excluded.stock,cost=excluded.cost,total_profit=excluded.total_profit,updated_at=excluded.updated_at`, [
-      id, String(product?.name || ''), String(product?.category || ''), String(product?.photo || ''),
-      Math.max(0, Number(product?.min ?? product?.minStock ?? 0) || 0), Number(product?.stock || 0) || 0,
-      Math.max(0, Number(product?.cost || 0) || 0), Number(product?.totalProfit || 0) || 0,
-      Number(product?.createdAt || now) || now, now
-    ]);
-    for (const [market, field] of [['Kaspi', 'kaspi'], ['WB', 'wb'], ['WB2', 'wb2'], ['Ozon', 'ozon']]) {
-      const skus = marketplaceSkus(product, field);
-      await client.query('DELETE FROM product_links WHERE product_id=$1 AND market=$2 AND NOT (sku = ANY($3::text[]))',[id,market,skus]);
-      for (const sku of skus) {
-        await client.query(`INSERT INTO product_links(product_id,market,sku,created_at,updated_at)
-          VALUES($1,$2,$3,$4,$4) ON CONFLICT(market,sku) DO UPDATE SET product_id=excluded.product_id,updated_at=excluded.updated_at`,
-        [id, market, sku, now]);
-      }
-    }
-  }
-  if (ids.length) await client.query('DELETE FROM products WHERE NOT (id = ANY($1::text[]))', [ids]);
-}
 
 warehouseRouter.get('/kaspi-weekly-history', requireTrustedOrigin, asyncRoute(async (req, res) => {
   const productId = req.query.productId;
