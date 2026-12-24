@@ -17,6 +17,6 @@ test('unchanged article keeps confirmed aliases and variant',()=>{
  assert.deepEqual([...p.wbAliases],['barcode']);assert.equal(p.wbVariant.chrtId,5);
 });
 test('server removes marketplace links absent from the authoritative snapshot',()=>{
- const source=readFileSync(new URL('../src/warehouse.js',import.meta.url),'utf8');
- assert.match(source,/DELETE FROM product_links WHERE product_id=\$1 AND market=\$2 AND NOT \(sku = ANY\(\$3::text\[\]\)\)/);
+ const source=readFileSync(new URL('../src/warehouse-products.js',import.meta.url),'utf8');
+ assert.match(source,/DELETE FROM product_links AS l[\s\S]*?NOT EXISTS[\s\S]*?x.market=l.market AND x.sku=l.sku/);
 });
