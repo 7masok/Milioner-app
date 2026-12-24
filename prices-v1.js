@@ -111,11 +111,26 @@ function priceBaseRows(){
   });
 }
 const PRICE_SUMMARY_FILTERS={
-  all:{countId:'pricePositionCount',matches:()=>true},
-  discount:{countId:'priceDiscountCount',matches:row=>priceDiscountValue(row)>0},
-  missing:{countId:'priceMissingCount',matches:row=>!(pNum(row.price)>0||pNum(row.finalPrice)>0)},
-  noRange:{countId:'priceNoRangeCount',wbOnly:true,matches:row=>row.priceRangeEnabled===false}
+  all:{label:'Все',matches:()=>true},
+  discount:{label:'Со скидкой',matches:row=>priceDiscountValue(row)>0},
+  noDiscount:{label:'Без скидки',matches:row=>priceDiscountValue(row)<=0},
+  missing:{label:'Без цены',matches:row=>!(pNum(row.price)>0||pNum(row.finalPrice)>0)},
+  hasPrice:{label:'С ценой',matches:row=>pNum(row.price)>0||pNum(row.finalPrice)>0},
+  noRange:{label:'Без диап.',wbOnly:true,matches:row=>row.priceRangeEnabled===false},
+  hasRange:{label:'С диап.',wbOnly:true,matches:row=>row.priceRangeEnabled===true}
 };
+// The stable button selects the displayed side, and repeat tap flips the pair.
+const PRICE_SUMMARY_BUTTONS={
+  all:{countId:'pricePositionCount',modes:['all']},
+  discount:{countId:'priceDiscountCount',modes:['discount','noDiscount']},
+  missing:{countId:'priceMissingCount',modes:['missing','hasPrice']},
+  noRange:{countId:'priceNoRangeCount',modes:['noRange','hasRange']}
+};
+const priceSummaryModes={};
+function resetPriceSummaryModes(){
+  for(const [name,button] of Object.entries(PRICE_SUMMARY_BUTTONS))priceSummaryModes[name]=button.modes[0];
+}
+resetPriceSummaryModes();
 function priceSummaryFilter(){
   const rule=PRICE_SUMMARY_FILTERS[priceUi.summaryFilter];
   return rule&&(!rule.wbOnly||priceIsWbMarket())?priceUi.summaryFilter:'all';
@@ -129,23 +144,28 @@ function priceVisibleRows(){
 function priceSummaryCounts(base=priceBaseRows()){
   const valid=base.map(({row})=>row).filter(row=>!row.error),counts={};
   for(const [name,rule] of Object.entries(PRICE_SUMMARY_FILTERS)){
-    counts[name]=name==='noRange'&&(!priceIsWbMarket()||valid.some(row=>typeof row.priceRangeEnabled!=='boolean'))?null:valid.filter(rule.matches).length;
+    counts[name]=rule.wbOnly&&(!priceIsWbMarket()||valid.some(row=>typeof row.priceRangeEnabled!=='boolean'))?null:valid.filter(rule.matches).length;
   }
   return counts;
 }
 function updatePriceSummaryButtons(){
   const selected=priceSummaryFilter();
   for(const button of document.querySelectorAll?.('[data-price-summary]')||[]){
-    const name=button.dataset.priceSummary,rule=PRICE_SUMMARY_FILTERS[name];
-    if(!rule)continue;
+    const name=button.dataset.priceSummary,config=PRICE_SUMMARY_BUTTONS[name];
+    if(!config)continue;
+    const mode=priceSummaryModes[name],rule=PRICE_SUMMARY_FILTERS[mode],active=selected===mode;
     button.hidden=!!rule.wbOnly&&!priceIsWbMarket();
-    button.setAttribute('aria-pressed',String(selected===name));
+    button.setAttribute('aria-pressed',String(active));
+    const label=button.querySelector?.('.label');if(label)label.textContent=rule.label;
+    const next=config.modes[(config.modes.indexOf(mode)+1)%config.modes.length];
+    button.title=active&&next!==mode?'Повторное нажатие: '+PRICE_SUMMARY_FILTERS[next].label:rule.label;
   }
 }
 function updatePriceSummary(base=priceBaseRows()){
   const counts=priceSummaryCounts(base);
-  for(const [name,rule] of Object.entries(PRICE_SUMMARY_FILTERS)){
-    const el=document.getElementById(rule.countId);if(el)el.textContent=counts[name]===null?'—':counts[name].toLocaleString('ru-RU');
+  for(const [name,config] of Object.entries(PRICE_SUMMARY_BUTTONS)){
+    const value=counts[priceSummaryModes[name]],el=document.getElementById(config.countId);
+    if(el)el.textContent=value===null?'—':value.toLocaleString('ru-RU');
   }
   updatePriceSummaryButtons();
 }
@@ -153,10 +173,15 @@ function prunePriceSummarySelection(){
   const visible=new Set(priceVisibleRows().map(({row})=>priceSelectionId(row)));
   const selected=priceSelection();for(const id of selected)if(!visible.has(id))selected.delete(id);
 }
-window.priceSetSummaryFilter=function(filter){
-  if(!Object.hasOwn(PRICE_SUMMARY_FILTERS,filter)||PRICE_SUMMARY_FILTERS[filter].wbOnly&&!priceIsWbMarket())return;
-  if(priceSummaryFilter()===filter)return;
-  priceUi.summaryFilter=filter;priceExpanded=null;prunePriceSummarySelection();paintPrices();
+window.priceSetSummaryFilter=function(name){
+  if(!Object.hasOwn(PRICE_SUMMARY_BUTTONS,name))return;
+  const config=PRICE_SUMMARY_BUTTONS[name],mode=priceSummaryModes[name];
+  if(PRICE_SUMMARY_FILTERS[mode].wbOnly&&!priceIsWbMarket())return;
+  const selected=priceSummaryFilter();
+  const next=selected===mode?config.modes[(config.modes.indexOf(mode)+1)%config.modes.length]:mode;
+  if(selected===next)return;
+  priceSummaryModes[name]=next;
+  priceUi.summaryFilter=next;priceExpanded=null;prunePriceSummarySelection();paintPrices();
 };
 function updatePriceRangeSnapshot(market,nm,rule){
   if(!priceIsWbMarket(market))return false;
@@ -312,7 +337,7 @@ function priceErrorText(error){
   return text;
 }
 function priceSetSummary(value='—'){
-  for(const id of Object.values(PRICE_SUMMARY_FILTERS).map(rule=>rule.countId)){
+  for(const id of Object.values(PRICE_SUMMARY_BUTTONS).map(rule=>rule.countId)){
     const el=document.getElementById(id);if(el)el.textContent=value;
   }
 }
@@ -570,7 +595,7 @@ function paintPrices(){
     list.innerHTML='<div class="empty">Нет позиций для этого магазина</div>';return;
   }
   if(!indexed.length&&base.length&&priceSummaryFilter()!=='all'){
-    const unknown=priceSummaryFilter()==='noRange'&&base.some(({row})=>!row.error&&typeof row.priceRangeEnabled!=='boolean');
+    const unknown=PRICE_SUMMARY_FILTERS[priceSummaryFilter()]?.wbOnly&&base.some(({row})=>!row.error&&typeof row.priceRangeEnabled!=='boolean');
     list.innerHTML='<div class="empty">'+(unknown?'Нет данных о диапазонах рекламы':'Нет товаров по выбранному фильтру')+'</div>';return;
   }
   if(!indexed.length&&priceIsWbMarket()&&priceUi.groupId){
@@ -695,7 +720,7 @@ window.priceSetMarket=function(market){
   if(!PRICE_MARKETS.includes(market)||market===priceUi.market)return;
   priceSelection(priceUi.market).clear();
   priceSelection(market).clear();
-  priceExpanded=null;const bulk=document.getElementById('priceBulkTools');if(bulk)bulk.open=false;priceUi.market=market;priceUi.summaryFilter='all';const summary=document.querySelector?.('.price-summary');if(summary)summary.scrollLeft=0;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
+  priceExpanded=null;const bulk=document.getElementById('priceBulkTools');if(bulk)bulk.open=false;priceUi.market=market;priceUi.summaryFilter='all';resetPriceSummaryModes();const summary=document.querySelector?.('.price-summary');if(summary)summary.scrollLeft=0;priceUi.groupFilter='all';priceUi.groupId='';rememberPriceUi();setPriceTabs();window.renderPrices(false);
 };
 window.priceSetGroup=function(value){
   priceUi.groupFilter=value==='__ungrouped__'?'ungrouped':'all';
