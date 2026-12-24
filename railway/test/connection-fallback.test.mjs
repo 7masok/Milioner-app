@@ -29,10 +29,11 @@ test('worker caches only the public status page, no business snapshot',async()=>
  let pending;handlers.install({waitUntil:p=>pending=p});await pending;assert.deepEqual(cached,['/offline.html']);
 });
 function panel(){
- const elements=new Map();for(const id of ['warehouseConnectionPanel','connectionTitle','connectionSummary','connectionReason','connectionTime','connectionSafety','connectionCode','connectionDetails','connectionDetailsToggle','connectionRetry','cloudStatus'])elements.set(id,{textContent:'',style:{},setAttribute(){}});
+ const elements=new Map(),attrs=()=>({textContent:'',style:{},attributes:{},setAttribute(key,value){this.attributes[key]=value}});elements.set('cloudStatus',attrs());
  let next=async()=>new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json'}});
  const window={fetch:(...args)=>next(...args),addEventListener(){}};
- const context={window,URL,Date,JSON,AbortController,setTimeout,clearTimeout,location:{href:'https://warehouse.test/'},MILLIONER_API:'https://warehouse.test',navigator:{onLine:true},localStorage:{getItem:()=>null},document:{getElementById:id=>elements.get(id),addEventListener(){},createElement:()=>({}),head:{appendChild(){}}}};
+ const document={getElementById:id=>elements.get(id),addEventListener(){},createElement:()=>attrs(),head:{appendChild(){}},querySelector:()=>({after(box){elements.set(box.id,box);for(const match of box.innerHTML.matchAll(/id="([^"]+)"/g))elements.set(match[1],attrs())}})};
+ const context={window,URL,Date,JSON,AbortController,setTimeout,clearTimeout,location:{href:'https://warehouse.test/'},MILLIONER_API:'https://warehouse.test',navigator:{onLine:true},localStorage:{getItem:()=>null},document};
  vm.runInNewContext(ui,context);return {window,elements,context,respond:fn=>next=fn};
 }
 test('warehouse errors stay visible through unrelated successes, then clear on warehouse recovery',async()=>{
@@ -148,5 +149,24 @@ test('connection diagnostics still expose the last successful check after a fail
  p.respond(async()=>new Response('{}',{status:503}));await p.window.fetch('https://warehouse.test/api/warehouse-state');
  assert.equal(p.elements.get('warehouseConnectionPanel').hidden,false);
  assert.match(p.elements.get('connectionTime').textContent,/Последняя успешная связь: \d{2}\.\d{2}.*\d{2}:\d{2} · Алматы/);
- assert.equal(p.elements.get('connectionDetails').hidden,false);
+ assert.equal(p.elements.get('connectionDetails').hidden,true);
+ p.elements.get('connectionDetailsToggle').onclick();assert.equal(p.elements.get('connectionDetails').hidden,false);
+});
+
+
+test('compact connection panel defaults closed, preserves the explicit toggle and hides on recovery',async()=>{
+ const p=panel(),url='https://warehouse.test/api/warehouse-state';
+ p.respond(async()=>new Response('{}',{status:503}));await p.window.fetch(url);
+ const get=id=>p.elements.get(id),toggle=get('connectionDetailsToggle');
+ assert.match(get('warehouseConnectionPanel').innerHTML,/<svg[^>]*viewBox="0 0 24 24"/);
+ assert.equal(get('connectionSummary').textContent,'Данные могут быть неактуальны.');
+ assert.equal(get('connectionDetails').hidden,true);assert.equal(toggle.attributes['aria-expanded'],'false');
+ toggle.onclick();assert.equal(get('connectionDetails').hidden,false);assert.equal(toggle.attributes['aria-expanded'],'true');
+ await p.window.fetch(url);assert.equal(get('connectionDetails').hidden,false);
+ toggle.onclick();await p.window.fetch(url);assert.equal(get('connectionDetails').hidden,true,'automatic repeated failures never expand diagnostics');
+ p.context.warehouseLocalDirty=true;await p.window.fetch(url);assert.match(get('connectionSummary').textContent,/Изменения не сохранены.*Не закрывайте/);
+ let saves=0;let release;p.context.pushWarehouseToServer=()=>{saves++;return new Promise(r=>release=r)};
+ const retry=get('connectionRetry');const pending=retry.onclick();assert.equal(retry.disabled,true);assert.equal(retry.attributes['aria-busy'],'true');
+ await retry.onclick();assert.equal(saves,1);release();await pending;assert.equal(retry.disabled,false);assert.equal(retry.attributes['aria-label'],'Проверить связь');
+ p.respond(async()=>new Response('{"ok":true}'));await p.window.fetch(url);assert.equal(get('warehouseConnectionPanel').hidden,true);assert.equal(get('connectionDetails').hidden,true);
 });
