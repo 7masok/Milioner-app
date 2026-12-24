@@ -8,11 +8,11 @@ const source=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
 function fixture(){
- const buttons=['all','discount','missing','noRange'].map(name=>({dataset:{priceSummary:name},setAttribute(key,value){this[key]=value}}));
+ const buttons=['all','discount','missing','noRange'].map(name=>({dataset:{priceSummary:name},label:{},querySelector(){return this.label},setAttribute(key,value){this[key]=value}}));
  const elements=Object.fromEntries(['pricePositionCount','priceDiscountCount','priceMissingCount','priceNoRangeCount','priceSelectedCount'].map(id=>[id,{}]));
  let fetches=0;
  const ctx={window:{},KEY:'fixture',localStorage:{getItem:()=>null,setItem(){}},document:{getElementById:id=>elements[id]||null,querySelectorAll:()=>buttons},fetch:()=>{fetches++;throw Error('No extra request')}};
- vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.fixture={set(m,rows){priceUi.market=m;priceUi.summaryFilter="all";priceUi.q="";priceUi.groupId="";priceUi.groupFilter="all";priceUi.withoutStop=false;priceCache.set(m,{rows});paintPrices()},visible:priceVisibleRows,selection:priceSelection,counts:priceSummaryCounts,update:updatePriceRangeSnapshot,ui:priceUi};})();'),ctx);
+ vm.runInNewContext(source.replace(/\}\)\(\);\s*$/,'window.fixture={set(m,rows){priceUi.market=m;priceUi.summaryFilter="all";resetPriceSummaryModes();priceUi.q="";priceUi.groupId="";priceUi.groupFilter="all";priceUi.withoutStop=false;priceCache.set(m,{rows});paintPrices()},visible:priceVisibleRows,selection:priceSelection,counts:priceSummaryCounts,update:updatePriceRangeSnapshot,ui:priceUi};})();'),ctx);
  return {ctx,buttons,elements,api:ctx.window,fixture:ctx.window.fixture,get fetches(){return fetches}};
 }
 const items=[
@@ -65,4 +65,30 @@ test('four accessible summary buttons with a horizontal overflow strip and clear
  assert.match(css,/\.price-summary\{[^}]*overflow-x:auto/);
  assert.match(css,/\.price-summary \.card\[aria-pressed=true\]/);
  assert.match(html,/Без диап\./);
+});
+
+test('one button toggles each pair, updates label and count without extra requests',()=>{
+ const f=fixture(),a=f.api;f.fixture.set('WB2',items.map(x=>({...x})));
+ const [all,discount,price,range]=f.buttons;
+ a.priceSetSummaryFilter('discount');assert.deepEqual(ids(f),['1','4']);assert.equal(discount.label.textContent,'Со скидкой');assert.equal(discount['aria-pressed'],'true');
+ a.priceSelectAllVisible(true);a.priceSetSummaryFilter('discount');assert.deepEqual(ids(f),['2','3']);assert.equal(discount.label.textContent,'Без скидки');assert.equal(f.fixture.selection().size,0);assert.equal(f.elements.priceDiscountCount.textContent,'2');
+ a.priceSetSummaryFilter('discount');assert.deepEqual(ids(f),['1','4']);assert.equal(discount.label.textContent,'Со скидкой');
+ a.priceSetSummaryFilter('missing');assert.deepEqual(ids(f),['3']);assert.equal(price.label.textContent,'Без цены');assert.equal(f.elements.priceMissingCount.textContent,'1');
+ a.priceSetSummaryFilter('missing');assert.deepEqual(ids(f),['1','2','4']);assert.equal(price.label.textContent,'С ценой');assert.equal(f.elements.priceMissingCount.textContent,'3');
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['2','3']);assert.equal(range.label.textContent,'Без диап.');
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['1','4']);assert.equal(range.label.textContent,'С диап.');assert.equal(f.elements.priceNoRangeCount.textContent,'2');
+ a.priceSetSummaryFilter('all');assert.deepEqual(ids(f),['1','2','3','4']);assert.equal(all['aria-pressed'],'true');assert.equal(range['aria-pressed'],'false');
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['1','4']);assert.equal(range.label.textContent,'С диап.');
+ assert.equal(f.fixture.update('WB2','1',{enabled:false,min:100,max:500}),true);assert.deepEqual(ids(f),['4']);assert.equal(f.elements.priceNoRangeCount.textContent,'1');
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['1','2','3']);assert.equal(f.elements.priceNoRangeCount.textContent,'3');
+ assert.equal(f.fetches,0);
+});
+test('unknown range is excluded from both pair modes; changing market resets pair modes',()=>{
+ const f=fixture(),a=f.api;
+ f.fixture.set('WB2',[{...items[0],priceRangeEnabled:null},items[1],items[3]]);
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['2']);assert.equal(f.elements.priceNoRangeCount.textContent,'—');
+ a.priceSetSummaryFilter('noRange');assert.deepEqual(ids(f),['4']);assert.equal(f.elements.priceNoRangeCount.textContent,'—');
+ f.fixture.set('Kaspi',[{...items[0],market:'Kaspi'}]);assert.equal(f.buttons[3].hidden,true);
+ f.fixture.set('WB2',items);assert.equal(f.buttons[3].label.textContent,'Без диап.');assert.equal(f.buttons[0]['aria-pressed'],'true');
+ assert.equal(f.fetches,0);
 });
