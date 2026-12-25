@@ -189,7 +189,7 @@ test('bell is present immediately and does not pulse on first paint',()=>{
   assert.match(html,/stock-alerts-rescue-v1\.js\?v=20261112-auto-realization/);
   assert.match(bell,/let lastSignature=null/);
   assert.match(bell,/const hadPrevious=lastSignature!==null/);
-  assert.match(bell,/if\(hadPrevious&&unread\.length\)/);
+  assert.match(bell,/if\(hadPrevious&&\(unread\.length\+packUnread\)\)/);
 });
 
 test('compact status renderer paints Ozon without rebuilding the header',()=>{

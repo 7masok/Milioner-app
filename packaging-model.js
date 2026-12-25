@@ -43,6 +43,39 @@ function adjust(item,input,now,entryId){
  const unitCost=input.type==='receipt'?(stock*(Number(item.unitCost)||0)+qty*cost)/nextStock:Number(item.unitCost)||0;
  return {item:{...item,stock:nextStock,unitCost,updatedAt:now},movement:{id:entryId,packagingId:item.id,type:input.type,qty:nextStock-stock,before:stock,after:nextStock,unitCost:input.type==='receipt'?cost:unitCost,...(receipt?{buyTotal:receipt.buyTotal,delivery:receipt.delivery,totalCost:receipt.totalCost}:{}),note:String(input.note||'').trim().slice(0,300),date:now}};
 }
+const DAY=86400000;
+function reorderSettings(days,daily){
+ const parse=(raw,max,integer,error)=>{
+  if(String(raw??'').trim()==='')return null;
+  const n=Number(raw);
+  if(!Number.isFinite(n)||n<=0||n>max||integer&&!Number.isSafeInteger(n))throw Error(error);
+  return n;
+ };
+ return {reorderDays:parse(days,365,true,'Укажите запас от 1 до 365 дней.'),reorderDaily:parse(daily,1000000,false,'Укажите положительный расход до 1 000 000 шт. в день.')};
+}
+// Actual recorded reductions only, not sales estimates. No history is not zero demand.
+function reorderRows(state,now=Date.now()){
+ const byId=new Map(),seen=new Set();
+ for(const m of rows(state?.settings?.packagingV1?.movements)){
+  const date=Number(m?.date),key=String(m?.packagingId||'');
+  if(!key||!Number.isFinite(date)||date<=0||date>now||!m.id||seen.has(m.id))continue;
+  seen.add(m.id);if(!byId.has(key))byId.set(key,[]);byId.get(key).push({...m,date});
+ }
+ return catalog(state).map(p=>{
+  let config;try{config=reorderSettings(p.reorderDays,p.reorderDaily)}catch{return null}
+  const stock=Number(p.stock);if(!Number.isSafeInteger(stock)||stock<0)return null;
+  const moves=byId.get(String(p.id))||[],start=Math.max(now-30*DAY,Number(p.createdAt)>0&&Number(p.createdAt)<=now?Number(p.createdAt):0);
+  const reduced=moves.filter(m=>m.date>=start&&['writeoff','inventory'].includes(m.type)&&Number.isFinite(Number(m.qty))&&Number(m.qty)<0).reduce((n,m)=>n-Number(m.qty),0);
+  const daily=config.reorderDaily??(reduced>0?reduced/Math.max(1,(now-start)/DAY):null);
+  const target=config.reorderDays&&daily?config.reorderDays*daily:null;
+  const daysLeft=stock===0?0:daily?stock/daily:null;
+  const low=Boolean(config.reorderDays&&(stock===0||target!==null&&stock<=target));
+  const ack=p.reorderAck;
+  const acknowledged=low&&Number(ack?.at)>0&&Number(ack.at)<=now&&!(stock===0&&!ack.zero)
+    &&!moves.some(m=>m.date>Number(ack.at)&&Number(m.qty)>0&&target!==null&&Number(m.after)>target);
+  return {p,stock,daily,daysLeft,target,days:config.reorderDays,low,acknowledged,manual:config.reorderDaily!==null};
+ }).filter(Boolean);
+}
 function updateGroup(state,groupId,input){
  const group=rows(state.products).find(p=>String(p.id)===String(groupId));
  if(group?.kind!=='variant-group')throw Error('Общая карточка не найдена.');
@@ -58,5 +91,5 @@ function updateGroup(state,groupId,input){
  }
  return updates;
 }
-root.PackagingModel={catalog,recipe,validateRecipe,costs,receiptCosts,adjust,updateGroup};
+root.PackagingModel={catalog,recipe,validateRecipe,costs,receiptCosts,adjust,updateGroup,reorderSettings,reorderRows};
 })(globalThis);

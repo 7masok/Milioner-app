@@ -97,3 +97,55 @@ test('quick action opens the existing new packaging form without writing stock',
  assert.equal(saves,0);assert.equal(JSON.stringify(s),before);
  ready=false;ctx.closeModal();ctx.openModal('packaging');assert.equal(sheet,'');
 });
+
+test('packaging reorder uses recorded reductions only, not receipts or positive corrections',()=>{
+ const now=Date.UTC(2026,11,25),day=86400000;
+ const box={id:'box',name:'Коробки',stock:14,reorderDays:7,createdAt:now-40*day};
+ const movements=[
+  {id:'1',packagingId:'box',type:'writeoff',qty:-30,date:now-2*day},
+  {id:'2',packagingId:'box',type:'inventory',qty:-30,date:now-5*day},
+  {id:'3',packagingId:'box',type:'receipt',qty:100,date:now-4*day},
+  {id:'4',packagingId:'box',type:'inventory',qty:20,date:now-3*day},
+  {id:'5',packagingId:'box',type:'writeoff',qty:-200,date:now-31*day},
+ ];
+ const s={settings:{packagingV1:{items:[box],movements:[...movements,movements[0]]}}};
+ const before=JSON.stringify(s),r=M.reorderRows(s,now)[0];
+ assert.equal(r.daily,2);assert.equal(r.daysLeft,7);assert.equal(r.low,true);assert.equal(r.target,14);assert.equal(JSON.stringify(s),before);
+ box.stock=15;assert.equal(M.reorderRows(s,now)[0].low,false);
+ box.reorderDaily=4;assert.equal(M.reorderRows(s,now)[0].low,true);
+ box.reorderDays=null;assert.equal(M.reorderRows(s,now)[0].low,false);
+});
+test('unknown usage, separately scoped packaging, and zero balance are not confused',()=>{
+ const now=Date.UTC(2026,11,25),s={settings:{packagingV1:{items:[
+  {id:'box',stock:2,reorderDays:7},
+  {id:'inferno:box',stock:0,reorderDays:7},
+  {id:'bag',stock:100,reorderDays:7,reorderDaily:20},
+ ],movements:[]}}};
+ const [a,b,c]=M.reorderRows(s,now);
+ assert.equal(a.daily,null);assert.equal(a.low,false);assert.equal(b.low,true);assert.equal(b.daysLeft,0);assert.equal(c.low,true);
+ for(const [d,v] of [['0','1'],['366',''],['1.5',''],['1','-2'],['1','0']])assert.throws(()=>M.reorderSettings(d,v));
+ assert.deepEqual(JSON.parse(JSON.stringify(M.reorderSettings('',''))),{reorderDays:null,reorderDaily:null});
+});
+test('acknowledgement suppresses blocking until stock is replenished and gets low again, or reaches zero',()=>{
+ const now=Date.UTC(2026,11,25),p={id:'box',stock:6,reorderDays:7,reorderDaily:1,reorderAck:{at:now-1000,zero:false}},s={settings:{packagingV1:{items:[p],movements:[]}}};
+ assert.equal(M.reorderRows(s,now)[0].acknowledged,true);
+ p.stock=0;assert.equal(M.reorderRows(s,now)[0].acknowledged,false);
+ p.reorderAck.zero=true;assert.equal(M.reorderRows(s,now)[0].acknowledged,true);
+ p.stock=6;s.settings.packagingV1.movements.push({id:'r',packagingId:'box',type:'receipt',qty:20,after:20,date:now-500},{id:'w',packagingId:'box',type:'writeoff',qty:-14,after:6,date:now-200});
+ assert.equal(M.reorderRows(s,now)[0].acknowledged,false);
+});
+test('packaging gate waits on existing editor, blocks only when enabled, and only explicit OK acknowledges',()=>{
+ const s=fixture(),p=s.settings.packagingV1.items[0];p.stock=5;p.reorderDays=7;p.reorderDaily=1;
+ const banner={hidden:true},count={textContent:''},content={innerHTML:''},gate={open:false,addEventListener(){},showModal(){this.open=true},close(){this.open=false}};
+ let saves=0,busy=true,ready=true;
+ const fields={packagingAlertBanner:banner,packagingAlertCount:count,packagingAlertGate:gate,packagingGateRows:content,modal:{classList:{contains:()=>busy}}};
+ const ctx={window:{},state:s,PackagingModel:M,document:{getElementById:id=>fields[id],querySelector:()=>null},esc:v=>String(v??''),requireWarehouseEditReady:()=>ready,warehouseEditReady:()=>ready,save:()=>saves++};
+ vm.runInNewContext(readFileSync(new URL('../../packaging-v1.js',import.meta.url),'utf8'),ctx);
+ ctx.window.renderPackagingAlerts();assert.equal(banner.hidden,false);assert.equal(count.textContent,'1');assert.equal(gate.open,false);
+ ctx.window.setPackagingAlertBlock(true);assert.equal(saves,1);assert.equal(gate.open,false);
+ busy=false;ctx.window.renderPackagingAlerts();assert.equal(gate.open,true);assert.match(content.innerHTML,/Короб/);assert.equal(saves,1);
+ ctx.window.ackPackagingGate();assert.equal(saves,2);assert.equal(gate.open,false);assert.equal(banner.hidden,false);
+ ctx.window.renderPackagingAlerts();assert.equal(saves,2);assert.equal(gate.open,false);
+ p.stock=100; // old object was replaced by ack; update current record
+ s.settings.packagingV1.items[0].stock=100;ctx.window.renderPackagingAlerts();assert.equal(banner.hidden,true);
+});
