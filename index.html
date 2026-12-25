@@ -1468,7 +1468,7 @@ function render(){
     renderAds();
 
   }
-  window.renderPackagingAlerts?.();
+  window.renderPackagingAlerts?.();window.refreshOpenPackagingCatalog?.();
   const lastSync=document.getElementById('lastSync');if(lastSync)lastSync.textContent=state.settings.lastSync?new Date(state.settings.lastSync).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
   const ab=document.getElementById('autoBackup');if(ab)ab.checked=state.settings.autoBackup!==false;
   renderIntegrationStatus();
@@ -3611,7 +3611,7 @@ async function loadSharedOrderCache({silent=true,after=null}={}){
     const success=(status.markets||[]).map(x=>Number(x.lastSuccessAt||0)).filter(Boolean);
     if(success.length)state.settings.lastSync=Math.max(Number(state.settings.lastSync||0),...success);
     saveLocalOnly();
-    window.renderPackagingAlerts?.();
+    window.renderPackagingAlerts?.();window.refreshOpenPackagingCatalog?.();
     const lastSync=document.getElementById('lastSync');if(lastSync)lastSync.textContent=state.settings.lastSync?new Date(state.settings.lastSync).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
     renderIntegrationStatus();
     window.refreshCompactMarketStatus?.();
@@ -3733,7 +3733,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./connection-status-v1.js?v=20261224"></script>
 <script src="./cloud-sync-v3.js?v=20261224-ad-setup-snapshot"></script>
 <script src="./packaging-model.js?v=20261225-reorder"></script>
-<script src="./packaging-v1.js?v=20261225-reorder"></script>
+<script src="./packaging-v1.js?v=20261225-catalog-scope"></script>
 <script src="./wb-variants-v1.js?v=20261210-hide-legacy-size"></script>
 <script src="./product-size-mode-model-v1.js?v=20261026-size-mode-stock-guard"></script>
 <script src="./product-size-mode-v1.js?v=20261105-size-inventory"></script>

@@ -80,7 +80,7 @@ test('quick action opens the existing new packaging form without writing stock',
  const start=html.indexOf('function quickActionIcon('),end=html.indexOf('\nfunction bundleEligibleProducts(',start);
  assert.ok(start>=0&&end>start);
  const s=fixture();let sheet='',saves=0,ready=true;
- const ctx={window:{unifiedWarehouseEnabled:true},state:s,PackagingModel:M,
+ const ctx={window:{unifiedWarehouseEnabled:true},productWarehouseFilter:'inferno',state:s,PackagingModel:M,
   document:{getElementById:()=>null},esc:v=>String(v??''),showSheet:v=>{sheet=v},closeModal:()=>{sheet=''},
   selectedStoreIds:()=>['WB3'],requireWarehouseEditReady:()=>ready,save:()=>{saves++}};
  vm.runInNewContext(html.slice(start,end),ctx);
@@ -148,4 +148,19 @@ test('packaging gate waits on existing editor, blocks only when enabled, and onl
  ctx.window.renderPackagingAlerts();assert.equal(saves,2);assert.equal(gate.open,false);
  p.stock=100; // old object was replaced by ack; update current record
  s.settings.packagingV1.items[0].stock=100;ctx.window.renderPackagingAlerts();assert.equal(banner.hidden,true);
+});
+
+test('catalog ignores marketplace cabinet filters and shows both accounting warehouses',()=>{
+ const s=fixture(),main=s.settings.packagingV1.items[0];main.name='Пакет основной';s.settings.packagingV1.items.push({id:'inferno:box',name:'Коробка другая',stock:9,unitCost:50});
+ const search={value:''},rows={innerHTML:''},modal={classList:{contains:()=>true}},fields={packSearch:search,packCatalogRows:rows,modal};
+ let saves=0,ready=true;
+ const ctx={window:{unifiedWarehouseEnabled:true},productWarehouseFilter:'main',state:s,PackagingModel:M,
+  document:{getElementById:id=>fields[id]},esc:v=>String(v??''),fmt:v=>String(v),warehouseEditReady:()=>ready,
+  selectedStoreIds:()=>{assert.fail('catalog must not depend on marketplace filters')},save:()=>saves++};
+ vm.runInNewContext(readFileSync(new URL('../../packaging-v1.js',import.meta.url),'utf8'),ctx);
+ const before=JSON.stringify(s);
+ ctx.window.renderPackagingCatalog();assert.match(rows.innerHTML,/Пакет основной/);assert.match(rows.innerHTML,/Коробка другая/);assert.match(rows.innerHTML,/Основной/);assert.match(rows.innerHTML,/Инферно/);assert.equal(JSON.stringify(s),before);
+ search.value='Пакет';ctx.window.refreshOpenPackagingCatalog();assert.match(rows.innerHTML,/Пакет основной/);assert.doesNotMatch(rows.innerHTML,/Коробка другая/);
+ s.settings.packagingV1.items=[];ready=false;search.value='';ctx.window.refreshOpenPackagingCatalog();assert.match(rows.innerHTML,/Загружаем упаковку/);
+ s.settings.packagingV1.items=[main];ready=true;ctx.window.refreshOpenPackagingCatalog();assert.match(rows.innerHTML,/Пакет основной/);assert.equal(saves,0);
 });
