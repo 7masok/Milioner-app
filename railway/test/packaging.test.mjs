@@ -74,3 +74,26 @@ test('common editor selects an existing category or creates one without renaming
  assert.equal(saves,2);assert.equal(s.products[0].category,'Кольца с камнями');
  assert.ok(s.settings.categories.includes('Кольца с камнями'));
 });
+
+test('quick action opens the existing new packaging form without writing stock',()=>{
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ const start=html.indexOf('function quickActionIcon('),end=html.indexOf('\nfunction bundleEligibleProducts(',start);
+ assert.ok(start>=0&&end>start);
+ const s=fixture();let sheet='',saves=0,ready=true;
+ const ctx={window:{unifiedWarehouseEnabled:true},state:s,PackagingModel:M,
+  document:{getElementById:()=>null},esc:v=>String(v??''),showSheet:v=>{sheet=v},closeModal:()=>{sheet=''},
+  selectedStoreIds:()=>['WB3'],requireWarehouseEditReady:()=>ready,save:()=>{saves++}};
+ vm.runInNewContext(html.slice(start,end),ctx);
+ vm.runInNewContext(readFileSync(new URL('../../packaging-v1.js',import.meta.url),'utf8'),ctx);
+ const before=JSON.stringify(s);
+ ctx.openModal('menu');
+ assert.match(sheet,/onclick="closeModal\(\);openModal\('packaging'\)"[^>]*><span[^>]*><svg[^]*?<\/svg><\/span><span>Добавить упаковку<\/span>/);
+ assert.ok(sheet.indexOf('Добавить товар')<sheet.indexOf('Добавить упаковку'));
+ assert.ok(sheet.indexOf('Добавить упаковку')<sheet.indexOf('Новая закупка'));
+ ctx.closeModal();ctx.openModal('packaging');
+ assert.match(sheet,/Новая упаковка/);
+ for(const field of ['packWarehouse','packName','packPhoto','packInitialStock','packInitialCost'])assert.ok(sheet.includes('id="'+field+'"'),field);
+ assert.match(sheet,/<option value="WB3" selected>/);
+ assert.equal(saves,0);assert.equal(JSON.stringify(s),before);
+ ready=false;ctx.closeModal();ctx.openModal('packaging');assert.equal(sheet,'');
+});
