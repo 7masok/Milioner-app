@@ -216,3 +216,15 @@ test('recount inventory stays in notification sheet and returns to recount after
  f.window.openStockAlertProduct('a','recount');modalOpen=false;
  assert.equal(f.window.finishStockAlertInventory(button),false);assert.equal(rendered,1);
 });
+
+test('packaging has an independent notification tab and opening it does not acknowledge other notices',()=>{
+ const f=notificationFixture();
+ f.window.packagingAlertRows=()=>[{p:{id:'pack'},low:true,acknowledged:false}];
+ f.window.packagingAlertPanel=()=>'<button>Ок</button>';
+ f.window.openStockAlerts('packaging');
+ assert.match(f.sheet,/Упаковка · 1/);
+ assert.match(f.sheet,/<button>Ок<\/button>/);
+ assert.doesNotMatch(f.sheet,/Выставить со склада/);
+ assert.equal(f.saves,0);
+ assert.equal(f.state.settings.warehouseReleaseAlertAcknowledged,undefined);
+});

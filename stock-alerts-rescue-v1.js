@@ -256,7 +256,7 @@ window.confirmWeekCount=function(encoded,book,warehouse,reserve){
  updateCountSettings({...readSharedMap(COUNTED_KEY),[id]:{at:Date.now(),name:String(x.p.name||'')+(x.p.variantLabel?' · '+String(x.p.variantLabel):''),book:x.book,warehouse:x.warehouse,reserve:x.reserve,free:x.free}});
  window.openStockAlerts('recount');
 };
-function paintBell(counts){const btn=ensureBell();if(!btn||!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return;const active=activeAlerts();newestAlerts(active);active.push(...(Array.isArray(counts)?counts:recountRows()));forgetResolvedAlerts(active);const unread=unreadAlerts(active),badge=document.getElementById('stockAlertCount'),label=active.length?`Уведомления: ${active.length}, новых: ${unread.length}. Нажмите, чтобы просмотреть.`:'Нет активных уведомлений';if(badge){badge.textContent=String(unread.length);badge.hidden=!unread.length}btn.title=label;btn.setAttribute('aria-label',label);btn.style.display='inline-flex';const sig=unread.map(alertIdentity).join('|');if(sig!==lastSignature){const hadPrevious=lastSignature!==null;lastSignature=sig;if(hadPrevious&&unread.length)btn.animate?.([{transform:'scale(1)'},{transform:'scale(1.08)'},{transform:'scale(1)'}],{duration:260})}}
+function paintBell(counts){const btn=ensureBell();if(!btn||!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return;const active=activeAlerts();newestAlerts(active);active.push(...(Array.isArray(counts)?counts:recountRows()));forgetResolvedAlerts(active);window.renderPackagingAlerts?.();const pack=window.packagingAlertRows?.()||[],packUnread=pack.filter(r=>!r.acknowledged).length,unread=unreadAlerts(active),badge=document.getElementById('stockAlertCount'),label=active.length+pack.length?`Уведомления: ${active.length+pack.length}, новых: ${unread.length+packUnread}. Нажмите, чтобы просмотреть.`:'Нет активных уведомлений';if(badge){badge.textContent=String(unread.length+packUnread);badge.hidden=!(unread.length+packUnread)}btn.title=label;btn.setAttribute('aria-label',label);btn.style.display='inline-flex';const sig=[...unread.map(alertIdentity),...pack.filter(r=>!r.acknowledged).map(r=>'packaging:'+r.p.id)].join('|');if(sig!==lastSignature){const hadPrevious=lastSignature!==null;lastSignature=sig;if(hadPrevious&&(unread.length+packUnread))btn.animate?.([{transform:'scale(1)'},{transform:'scale(1.08)'},{transform:'scale(1)'}],{duration:260})}}
 function findProduct(pid){try{return prod(pid)}catch{return products().find(p=>String(p.id)===String(pid))||null}}
 function releaseToolbar(){
  return `<div class="row" style="position:sticky;bottom:0;background:white;padding:8px 0;z-index:3;border-top:1px solid #ddd">
@@ -348,14 +348,14 @@ function hideAlert(id){
 }
 window.openStockAlerts=function(view='active'){
  const all=allAlerts(),alerts=newestAlerts(activeAlertsFrom(all,readHidden())),hidden=hiddenAlertEntries(all),isHidden=view==='hidden';
- const counts=recountRows(),isCount=view==='recount',isHistory=view==='recount-history';
- if(!isHidden&&!isHistory)acknowledgeAlerts(isCount?counts:alerts);paintBell(counts);
- const tabs=`<div style="display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:4px;margin-bottom:10px">`+
- [['active','Активные',alerts.length],['recount','Пересчёт',counts.length],['hidden','Скрытые',hidden.length]].map(([key,title,n])=>
+ const counts=recountRows(),isCount=view==='recount',isHistory=view==='recount-history',isPackaging=view==='packaging',pack=window.packagingAlertRows?.()||[];
+ if(!isHidden&&!isHistory&&!isPackaging)acknowledgeAlerts(isCount?counts:alerts);paintBell(counts);
+ const tabs=`<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:10px">`+
+ [['active','Активные',alerts.length],['recount','Пересчёт',counts.length],['hidden','Скрытые',hidden.length],['packaging','Упаковка',pack.length]].map(([key,title,n])=>
  `<button type="button" class="btn ${view===key||isHistory&&key==='recount'?'dark':''}" style="min-width:0;padding:7px 2px;font-size:12px;min-height:40px;line-height:1.25" onclick="openStockAlerts('${key}')">${title} · ${n}</button>`).join('')+'</div>';
  const history=isCount||isHistory?countHistoryRows():[];
  const historyNav=isCount||isHistory?'<button type="button" class="btn full count-history-nav" onclick="openStockAlerts(\''+(isHistory?'recount':'recount-history')+'\')">'+(isHistory?'← К пересчёту':'История за 7 дней · '+history.length)+'</button>':'';
- const body=isHistory?history.map(countHistoryCard).join(''):isCount?counts.map(recountCard).join(''):isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('')+(alerts.some(x=>!x.kind)?releaseToolbar():'');
+ const body=isPackaging?(window.packagingAlertPanel?.()||''):isHistory?history.map(countHistoryCard).join(''):isCount?counts.map(recountCard).join(''):isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('')+(alerts.some(x=>!x.kind)?releaseToolbar():'');
  showSheet('<h3>Уведомления</h3>'+tabs+historyNav+(body||`<div class="empty">${isHistory?'За последние 7 дней нет сохранённых пересчётов.':isCount?'Нет товаров для пересчёта.':isHidden?'Скрытых предупреждений нет.':'Сейчас нет активных предупреждений.'}</div>`));
  const sheet=document.getElementById('sheet');if(sheet?.dataset){if(isCount||isHistory)sheet.dataset.stockAlertPinned='1';else delete sheet.dataset.stockAlertPinned;}
 };
@@ -392,6 +392,7 @@ window.finishStockAlertInventory=function(button){
 };
 window.openStockAlertWarehouse=function(pid){if(!serverReady())return alert('Дождитесь статуса «онлайн».');closeModal();focusProduct(pid);setTimeout(()=>openProductWarehouseRelease(pid),120)};
 function refreshPurchaseAlerts(){if(serverReady())window.refreshPurchaseRealization?.().then(changed=>{if(changed)paintBell()})}
+window.paintPackagingBell=paintBell;
 function start(){migrateLegacyHidden();ensureBell();paintBell();refreshPurchaseAlerts();setInterval(()=>{migrateLegacyHidden();paintBell();refreshPurchaseAlerts()},30000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){setTimeout(paintBell,300);refreshPurchaseAlerts()}});window.addEventListener('focus',()=>{setTimeout(paintBell,300);refreshPurchaseAlerts()})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();setTimeout(paintBell,1800);setTimeout(paintBell,5000);
 })();

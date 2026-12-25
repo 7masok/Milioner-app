@@ -257,7 +257,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 #adsWbPanel.wb-testing #adsTableGrid .wb-ad-group-body{padding:0}
 #adsTableGrid .wb-ad-group-body>details .wb-ad-compare{overflow:auto}
 </style>
-<link rel="stylesheet" href="./packaging.css?v=20261019-1">
+<link rel="stylesheet" href="./packaging.css?v=20261225-reorder">
 <link rel="stylesheet" href="./ads-bordeaux.css?v=20261225-compact-protection">
 </head>
 <body class="auth-pending">
@@ -299,6 +299,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 <button id="storageAlert" class="storage-alert" type="button" onclick="openView('settings')" hidden><span id="storageAlertIcon">!</span><span><b id="storageAlertTitle">Хранилище заполняется</b><small id="storageAlertText"></small></span><span>›</span></button>
 <main>
 <section id="home" class="view active">
+  <button type="button" id="packagingAlertBanner" class="pack-alert-banner" hidden onclick="openStockAlerts('packaging')"><span>⚠ Закупить упаковку</span><b id="packagingAlertCount"></b><span>›</span></button>
 
   <div class="home-period-panel"><div id="orderPeriod" class="order-period"><button class="order-period-btn" data-order-period="today" onclick="setOrderPeriod('today')">Сегодня</button><button class="order-period-btn" data-order-period="yesterday" onclick="setOrderPeriod('yesterday')">Вчера</button><button class="order-period-btn" data-order-period="week" onclick="setOrderPeriod('week')">Неделя</button><button class="order-period-btn" data-order-period="month" onclick="setOrderPeriod('month')">Месяц</button><button class="order-period-btn" data-order-period="custom" onclick="setOrderPeriod('custom')">Период</button></div>
   <div id="orderCustomRange" class="order-custom-range" style="display:none"><div><label for="orderDateFrom">От</label><input id="orderDateFrom" type="date" onchange="setOrderCustomDate('from',this.value)"></div><div><label for="orderDateTo">До</label><input id="orderDateTo" type="date" onchange="setOrderCustomDate('to',this.value)"></div></div>
@@ -392,6 +393,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
   </div>
 </section>
 </main>
+<dialog id="packagingAlertGate" class="pack-alert-gate" aria-labelledby="packagingGateTitle"><h3 id="packagingGateTitle">Закупить упаковку</h3><div id="packagingGateRows"></div><button type="button" class="btn dark full" onclick="ackPackagingGate()">Ок</button></dialog>
 <button class="fab" aria-label="Добавить" onclick="openModal('menu')"><span class="fab-plus">+</span></button><nav><button class="active" data-view="home"><span>⌂</span>Главная</button><button data-view="products"><span>▦</span>Товары</button><button data-view="prices"><span>₸</span>Цены</button><button data-view="movement"><span>↕</span>Движение</button><button data-view="purchases"><span>□</span>Закупки</button><button data-view="reports"><span>◒</span>Отчёты</button><button data-view="ads"><span><svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="display:block"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M7 17v4m10-4v4M6 13l3-5 3 5m-5-2h4m3-3h2c4 0 4 5 0 5h-2z"/></svg></span>Реклама</button><button data-view="settings"><span>⚙</span>Настройки</button></nav><div id="modal" class="modal" onclick="if(event.target===this&&!document.getElementById('sheet')?.dataset?.stockAlertPinned)closeModal()"><div class="sheet" id="sheet"></div></div></div>
 <script>
 const KEY='sklad_mvp_v2';
@@ -1466,6 +1468,7 @@ function render(){
     renderAds();
 
   }
+  window.renderPackagingAlerts?.();
   const lastSync=document.getElementById('lastSync');if(lastSync)lastSync.textContent=state.settings.lastSync?new Date(state.settings.lastSync).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
   const ab=document.getElementById('autoBackup');if(ab)ab.checked=state.settings.autoBackup!==false;
   renderIntegrationStatus();
@@ -3455,7 +3458,7 @@ async function renameStore(id){const input=document.getElementById('renameStoreN
 async function openApiConnections(){await loadStoreSettings(true);openAddStore()}
 function openApiTokenForm(id,label){const isOzon=storeConnections.find(x=>x.id===id)?.provider==='OZON';showSheet('<h3>'+esc(label)+'</h3>'+(isOzon?'<div class="security-note">Схема ФБО. Остатки хранятся на складах Ozon. После подключения данные загружаются автоматически.</div><div class="field"><label for="marketClientId">Client ID Ozon</label><input id="marketClientId" inputmode="numeric" autocomplete="off" placeholder="Client ID из кабинета Ozon"></div>':'')+'<div class="security-note">Вставьте API‑ключ. Он будет проверен маркетплейсом и сохранён на Railway в зашифрованном виде.</div><div class="field"><label>API‑ключ</label><input id="marketApiToken" type="password" autocomplete="off" placeholder="Вставьте ключ"></div><div id="marketApiError" class="login-error"></div><div class="actions"><button class="btn" onclick="closeModal()">Позже</button><button id="saveMarketApiButton" class="btn dark">Проверить и сохранить</button></div>');document.getElementById('saveMarketApiButton').onclick=()=>saveMarketApiToken(id,label);setTimeout(()=>document.getElementById('marketApiToken')?.focus(),50)}
 async function saveMarketApiToken(id,label){const input=document.getElementById('marketApiToken'),button=document.getElementById('saveMarketApiButton'),error=document.getElementById('marketApiError'),token=String(input?.value||'').trim();if(!token){if(error)error.textContent='Вставьте API‑ключ';return}if(button){button.disabled=true;button.textContent='Проверяю…'}if(error)error.textContent='';try{await connectionsRequest('/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({token,label,clientId:document.getElementById('marketClientId')?.value?.trim()||''})});if(input)input.value='';storeConnections=[];selectedStoreId=id;await loadStoreSettings(true);closeModal();alert(label+': ключ проверен и сохранён на сервере')}catch(e){if(error)error.textContent=String(e.message||e)}finally{if(button){button.disabled=false;button.textContent='Проверить и сохранить'}}}
-function closeModal(){const sheet=document.getElementById('sheet');if(sheet?.dataset){delete sheet.dataset.stockAlertInventoryReturn;delete sheet.dataset.stockAlertPinned;}if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();pendingPurchaseDestinationDraft=null;try{stopKaspiReturnScan()}catch{}try{stopWbReturnScan()}catch{}document.getElementById('modal').classList.remove('open')}
+function closeModal(){const sheet=document.getElementById('sheet');if(sheet?.dataset){delete sheet.dataset.stockAlertInventoryReturn;delete sheet.dataset.stockAlertPinned;}if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();pendingPurchaseDestinationDraft=null;try{stopKaspiReturnScan()}catch{}try{stopWbReturnScan()}catch{}document.getElementById('modal').classList.remove('open');if(typeof window!=='undefined'&&typeof window.renderPackagingAlerts==='function')setTimeout(()=>window.renderPackagingAlerts?.(),0)}
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.getElementById('modal')?.classList.contains('open')&&!document.getElementById('sheet')?.dataset?.stockAlertPinned)closeModal()});
 async function kaspiStockRequest(path, options={}) {
   const r = await fetch(MILLIONER_API + path, { cache:'no-store', ...options, headers:{ ...(options.headers||{}) } });
@@ -3608,6 +3611,7 @@ async function loadSharedOrderCache({silent=true,after=null}={}){
     const success=(status.markets||[]).map(x=>Number(x.lastSuccessAt||0)).filter(Boolean);
     if(success.length)state.settings.lastSync=Math.max(Number(state.settings.lastSync||0),...success);
     saveLocalOnly();
+    window.renderPackagingAlerts?.();
     const lastSync=document.getElementById('lastSync');if(lastSync)lastSync.textContent=state.settings.lastSync?new Date(state.settings.lastSync).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
     renderIntegrationStatus();
     window.refreshCompactMarketStatus?.();
@@ -3728,8 +3732,8 @@ function enhanceArrivalProductSearch(){}
 <script async data-boot-optional="1" src="./warehouse-insights.js?v=20261107" onload="try{renderWarehouseInsights()}catch{}"></script>
 <script src="./connection-status-v1.js?v=20261224"></script>
 <script src="./cloud-sync-v3.js?v=20261224-ad-setup-snapshot"></script>
-<script src="./packaging-model.js?v=20261019-receipt-delivery"></script>
-<script src="./packaging-v1.js?v=20261221-group-category"></script>
+<script src="./packaging-model.js?v=20261225-reorder"></script>
+<script src="./packaging-v1.js?v=20261225-reorder"></script>
 <script src="./wb-variants-v1.js?v=20261210-hide-legacy-size"></script>
 <script src="./product-size-mode-model-v1.js?v=20261026-size-mode-stock-guard"></script>
 <script src="./product-size-mode-v1.js?v=20261105-size-inventory"></script>
@@ -3737,7 +3741,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./product-sales-trend-v1.js?v=20261208-orders-and-buyouts"></script>
 <script src="./wb-operation-audit-v1.js?v=20261218-report-product-scope"></script>
 <script src="./purchase-realization-v1.js?v=3"></script>
-<script src="./stock-alerts-rescue-v1.js?v=20261112-auto-realization-week-count-v1-history-20261224"></script>
+<script src="./stock-alerts-rescue-v1.js?v=20261112-auto-realization-week-count-v1-history-20261225-packaging"></script>
 <script src="./save-conflict-v1.js?v=20261224-header-20261129-stock-adjustments"></script>
 <script src="./finance-import-tools-v1.js?v=20261003-split-transit"></script>
 <script src="./finance-split-model.js?v=20261007-edit-split"></script>
