@@ -84,21 +84,23 @@ window.openIgnoredPurchasePlanProducts=function(){
   showSheet(`<h3>Скрытые из закупки · ${rows.length}</h3><div class="link-note">Эти товары остаются в складе, отчётах и истории, но не попадают в автоматический список «Надо купить». Вернуть рекомендацию можно вручную.</div>${html}`);
 };
 
-function paintPlanRefresh(root){
-  const controls=root?.querySelector('[data-purchase-plan-refresh-controls]');
-  if(!controls)return;
-  const button=controls.querySelector('[data-purchase-plan-refresh]');
+function paintPlanRefresh(){
+  const controls=document.getElementById('purchasePlanToolbar');
+  const button=controls?.querySelector('[data-purchase-plan-refresh]');
+  if(!button)return;
   button.disabled=refreshingPlan;
-  button.textContent=refreshingPlan?'Обновляю…':'Обновить';
+  button.textContent='↻';
+  button.title=refreshingPlan?'Обновляю закупки…':'Обновить закупки';
+  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-busy',String(refreshingPlan));
   controls.querySelector('[role="status"]').textContent=planRefreshMessage;
 }
 
 async function refreshPurchasePlan(){
   if(refreshingPlan)return;
-  const root=()=>document.getElementById('purchasePlan');
   refreshingPlan=true;
   planRefreshMessage='';
-  paintPlanRefresh(root());
+  paintPlanRefresh();
   try{
     // Refresh warehouse links before matching the server's orders to products.
     const warehouseReady=await pullWarehouseFromServer({force:true});
@@ -126,28 +128,18 @@ async function refreshPurchasePlan(){
   }
 }
 
-function addPlanRefresh(root){
-  const plan=root.querySelector('.purchase-plan');
-  if(!plan||root.querySelector('[data-purchase-plan-refresh-controls]'))return;
-  const controls=document.createElement('div');
-  controls.className='row';
-  controls.dataset.purchasePlanRefreshControls='1';
-  controls.style.cssText='gap:8px;flex-wrap:wrap;margin-bottom:10px';
-  controls.innerHTML='<button type="button" class="btn" data-purchase-plan-refresh>Обновить</button><span class="muted" role="status"></span>';
-  controls.querySelector('[data-purchase-plan-refresh]').onclick=refreshPurchasePlan;
-  const period=plan.previousElementSibling;
-  if(period?.matches('button')){
-    period.style.marginBottom='0';
-    root.insertBefore(controls,period);
-    controls.prepend(period);
-  }else root.insertBefore(controls,plan);
-  paintPlanRefresh(root);
+function addPlanRefresh(){
+  const controls=document.getElementById('purchasePlanToolbar');
+  const button=controls?.querySelector('[data-purchase-plan-refresh]');
+  if(!button)return;
+  button.onclick=refreshPurchasePlan;
+  paintPlanRefresh();
 }
 
 function decoratePurchasePlan(){
   const root=document.getElementById('purchasePlan');
   if(!root)return;
-  addPlanRefresh(root);
+  addPlanRefresh();
   const visible=window.__lastPurchaseRecommendations||lastVisibleRecommendations;
   // The existing Buy action contains the rendered row's exact product ID.
   const productIdsByAction=new Map(visible.map(({productId})=>{

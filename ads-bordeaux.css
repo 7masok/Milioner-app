@@ -308,8 +308,15 @@ body:has(#purchases.active) :is(#purchases,#sheet) input[type=checkbox]{accent-c
 #purchases.active .purchase-stage-tools{display:flex;justify-content:flex-end;gap:5px;margin-top:5px}
 #purchases.active .purchase-stage-tools .btn{margin:0;padding:5px 10px;min-height:30px;font-size:11px;background:#fff;color:var(--ad-accent)}
 #purchases.active .purchase-stage-tools .purchase-stage-settings{background:var(--ad-soft);font-size:14px;min-width:34px;padding:3px 5px}
-#purchases.active #purchaseWarehouseFilterBar{margin:0 0 8px}
-#purchases.active #purchaseWarehouseFilter{min-height:36px}
+#purchases #purchasePlanToolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(75px,auto) 40px;gap:6px;align-items:center;margin:0 0 8px}
+#purchases #purchasePlanToolbar:has(#purchaseWarehouseFilterBar[hidden]){grid-template-columns:minmax(0,1fr) 40px}
+#purchases #purchaseWarehouseFilterBar{margin:0;min-width:0}
+#purchases #purchaseWarehouseFilter{width:100%;height:40px;min-width:0;padding:5px 7px;font-size:12px;white-space:nowrap;text-overflow:ellipsis}
+#purchases #purchaseCoverDaysButton{height:40px;margin:0;padding:5px 8px;white-space:nowrap;font-size:12px}
+#purchases #purchasePlanToolbar [data-purchase-plan-refresh]{width:40px;height:40px;min-width:40px;padding:0;margin:0;border-radius:50%;background:var(--ad-soft);color:var(--ad-accent);font-size:23px;line-height:1;display:grid;place-items:center}
+#purchases #purchasePlanToolbar [data-purchase-plan-refresh][aria-busy="true"]{opacity:.6}
+#purchases #purchasePlanToolbar [role="status"]{grid-column:1/-1;font-size:11px}
+#purchases #purchasePlanToolbar [role="status"]:empty{display:none}
 #purchases.active :is(.purchase-card,.purchase-plan){border-color:var(--line);box-shadow:var(--ad-shadow);border-radius:10px;background:#fff}
 #purchases.active #purchaseList{gap:8px}
 #purchases.active .purchase-card-compact{padding:8px}

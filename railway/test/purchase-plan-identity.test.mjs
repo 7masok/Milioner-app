@@ -76,34 +76,35 @@ test('the purchase renderer puts the encoded product ID in the Buy action', () =
   assert.ok(page.includes("onclick=\"openRecommendedPurchase('${encodeURIComponent(key)}')\""));
 });
 
-test('refresh status changes only the refresh button beside the editable days of stock', () => {
-  const period = {textContent: 'Партия закупки: 30 дн. ⚙', style: {}, matches: s => s === 'button'};
-  const refresh = {textContent: 'Обновить'};
+test('static toolbar keeps the warehouse, period and refresh in one row', () => {
+  const purchases=page.match(/<section id="purchases"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  const toolbar=purchases.match(/<div id="purchasePlanToolbar">[\s\S]*?<span class="muted" role="status"><\/span><\/div>/)?.[0];
+  assert.ok(toolbar);
+  assert.match(toolbar,/id="purchaseWarehouseFilter"[^>]*aria-label="Склад учёта"[\s\S]*id="purchaseCoverDaysButton"[^>]*onclick="editPurchaseCoverDays\(\)"[\s\S]*data-purchase-plan-refresh[^>]*>↻<\/button>/);
+  assert.ok(purchases.indexOf('id="purchaseWorkflowBar"')<purchases.indexOf('id="purchasePlanToolbar"'));
+  assert.ok(purchases.indexOf('id="purchasePlanToolbar"')<purchases.indexOf('id="purchasePlan"'));
+  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+  assert.match(css,/#purchasePlanToolbar\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(75px,auto\) 40px/);
+  assert.match(css,/\[data-purchase-plan-refresh\]\{[^}]*border-radius:50%/);
+  assert.match(css,/\[role="status"\]:empty\{display:none\}/);
+});
+
+test('refresh binding keeps the fixed icon and status outside the rerendered plan', () => {
+  const refresh = {setAttribute(key,value){this[key]=value;}};
   const status = {};
-  const controls = {
-    dataset: {}, style: {},
-    querySelector: s => s === '[data-purchase-plan-refresh]' ? refresh : s === '[role="status"]' ? status : period,
-    prepend(button) { this.period = button; },
-  };
-  const plan = {previousElementSibling: period};
-  const root = {
-    querySelector: s => s === '.purchase-plan' ? plan : s === '[data-purchase-plan-refresh-controls]' ? root.controls : null,
-    insertBefore(node, before) { assert.equal(before, period); this.controls = node; },
-    querySelectorAll: () => [],
-  };
+  const controls = {querySelector: s => s === '[data-purchase-plan-refresh]' ? refresh : status};
+  const root = {querySelector: () => null,querySelectorAll: () => []};
   const context = {
     window: {}, state: {settings: {}}, purchaseRecommendations: () => [], renderPurchasePlan() {},
-    document: {getElementById: () => root, createElement: () => controls},
+    document: {getElementById: id => id === 'purchasePlanToolbar' ? controls : id === 'purchasePlan' ? root : null},
     setTimeout() {},
   };
   vm.runInNewContext(hideScript, context);
   context.renderPurchasePlan();
   context.renderPurchasePlan();
-  assert.equal(controls.period, period);
-  assert.equal(period.textContent, 'Партия закупки: 30 дн. ⚙');
-  assert.equal(refresh.textContent, 'Обновить');
+  assert.equal(refresh.textContent, '↻');
+  assert.equal(refresh['aria-label'], 'Обновить закупки');
   assert.equal(typeof refresh.onclick, 'function');
-  assert.equal((controls.innerHTML.match(/<button/g) || []).length, 1);
 });
 
 test('only empty historical rows are excluded from purchase recommendations', () => {
@@ -132,7 +133,7 @@ test('only empty historical rows are excluded from purchase recommendations', ()
 
 test('refresh reads the server, rerenders the plan, and labels partial failure', async () => {
   const calls = [];
-  const button = {};
+  const button = {setAttribute(key,value){this[key]=value;}};
   const status = {};
   const controls = {
     dataset: {}, style: {},
@@ -149,7 +150,7 @@ test('refresh reads the server, rerenders the plan, and labels partial failure',
   };
   const context = {
     state: {settings: {}},
-    document: {getElementById: () => root, createElement: () => controls},
+    document: {getElementById: id => id === 'purchasePlanToolbar' ? controls : id === 'purchasePlan' ? root : null, createElement: () => controls},
     purchaseRecommendations: () => [],
     renderPurchasePlan() { calls.push('render'); inserted = false; },
     async pullWarehouseFromServer() { calls.push('warehouse'); return true; },
@@ -166,10 +167,13 @@ test('refresh reads the server, rerenders the plan, and labels partial failure',
   context.renderPurchasePlan();
   const refresh = button.onclick();
   assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "↻");
+  assert.equal(button["aria-busy"], "true");
   await button.onclick();
   await refresh;
   assert.deepEqual(calls, ['render', 'warehouse', 'orders', 'ozon', 'wb3', 'render']);
   assert.equal(button.disabled, false);
+  assert.equal(button["aria-busy"], "false");
   assert.match(status.textContent, /Часть данных не обновилась/);
 });
 
@@ -180,5 +184,5 @@ test('optional Kaspi Pay settlement import belongs to Reports, not purchase plan
   assert.doesNotMatch(purchases, /chooseKaspiPurchaseReport|data-kaspi-purchase-report/);
   assert.doesNotMatch(hideScript, /chooseKaspiPurchaseReport|kaspiPurchaseReport/);
   assert.match(reports, /data-kaspi-purchase-report onclick="chooseKaspiPurchaseReport\(\)"/);
-  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-kaspi-report/);
+  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-purchases-toolbar/);
 });
