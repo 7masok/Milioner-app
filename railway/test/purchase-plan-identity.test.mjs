@@ -172,3 +172,13 @@ test('refresh reads the server, rerenders the plan, and labels partial failure',
   assert.equal(button.disabled, false);
   assert.match(status.textContent, /Часть данных не обновилась/);
 });
+
+test('optional Kaspi Pay settlement import belongs to Reports, not purchase planning', () => {
+  const purchases = page.match(/<section id="purchases"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  const reports = page.match(/<section id="reports"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(purchases && reports);
+  assert.doesNotMatch(purchases, /chooseKaspiPurchaseReport|data-kaspi-purchase-report/);
+  assert.doesNotMatch(hideScript, /chooseKaspiPurchaseReport|kaspiPurchaseReport/);
+  assert.match(reports, /data-kaspi-purchase-report onclick="chooseKaspiPurchaseReport\(\)"/);
+  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-kaspi-report/);
+});
