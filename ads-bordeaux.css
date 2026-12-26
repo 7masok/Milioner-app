@@ -328,6 +328,7 @@ body:has(#purchases.active) #purchases #purchaseSearch:focus{outline:none;border
 #purchases.active :is(.purchase-card,.purchase-plan){border-color:var(--line);box-shadow:var(--ad-shadow);border-radius:10px;background:#fff}
 #purchases.active #purchaseList{gap:8px}
 #purchases.active .purchase-card-compact{padding:8px}
+#purchases .purchase-more-items{display:inline-flex;align-items:center;min-height:26px;padding:2px 6px;margin-top:3px;border:0;border-radius:7px;background:var(--ad-soft);color:var(--ad-accent);font-size:11px;line-height:1.2;text-align:left}
 #purchases.active :is(.purchase-chevron,.purchase-plan-chevron,.purchase-row-total){background:var(--ad-soft);color:var(--ad-accent)}
 #purchases.active .purchase-plan-toggle .name{color:var(--text)}
 #purchases.active .purchase-plan-cost{color:var(--ad-accent)}
