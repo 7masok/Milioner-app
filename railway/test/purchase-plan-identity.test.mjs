@@ -184,5 +184,5 @@ test('optional Kaspi Pay settlement import belongs to Reports, not purchase plan
   assert.doesNotMatch(purchases, /chooseKaspiPurchaseReport|data-kaspi-purchase-report/);
   assert.doesNotMatch(hideScript, /chooseKaspiPurchaseReport|kaspiPurchaseReport/);
   assert.match(reports, /data-kaspi-purchase-report onclick="chooseKaspiPurchaseReport\(\)"/);
-  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-purchases-toolbar/);
+  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-purchases-cards/);
 });
