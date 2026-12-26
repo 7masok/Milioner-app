@@ -115,8 +115,14 @@ test('compact row keeps exact buy amount, stock, history, estimated price and sh
  assert.match(box.innerHTML,/purchase-recommendation-card/);
  assert.match(box.innerHTML,/Своб. 0 · Прод. 4.4\/д · Запас 0.0 дн. · 52 кал. дн./);
  assert.match(box.innerHTML,/≈ 9585 ₸ · 59 ₸\/шт./);
- assert.match(box.innerHTML,/⚠ К складу 150 шт. · 22 дн. · не хватит/);
+ assert.match(box.innerHTML,/⚠ В пути 150 шт. · 22 дн. · не хватит/);
  assert.match(box.innerHTML,/Купить 162/);
+ row.timeline.push({status:'to_me',qty:25,days:21},{status:'at_warehouse',qty:7,days:0});
+ ctx.renderPurchasePlan();
+ assert.match(box.innerHTML,/В пути 175 шт. · 21–22 дн. · На складе 7 шт./);
+ assert.equal((box.innerHTML.match(/В пути/g)||[]).length,1);
+ assert.doesNotMatch(box.innerHTML,/К складу/);
+
  assert.doesNotMatch(box.innerHTML,/закупка полной партией|Текущего остатка хватит|примерно/);
  row.unitCost=0;row.spanDays=37;row.timeline=[];row.nextArrivalDays=Infinity;
  ctx.renderPurchasePlan();
