@@ -76,7 +76,7 @@ test('each selected source drives ad pause; absent or stale stock never counts a
 
 test('the mobile stock setting will not save both boxes unchecked, then sends the chosen shop and both',async()=>{
  const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
- const source=ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('window.openPriceBulkProtection='));
+ const source=ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('let priceGroupNameContext='));
  const posts=[],status={isConnected:true,textContent:''},loading={isConnected:true};
  const fields={wbStockGuardLoading:loading,wbStockGuardStatus:status,wbStockGuardFbs:{checked:false},wbStockGuardFbo:{checked:false}};
  const context=vm.createContext({window:{},document:{getElementById:id=>fields[id]},MILLIONER_API:'',
@@ -134,7 +134,7 @@ test('price protection uses the same WB2 source and queues zero discount only on
 test('WB3 stock source expands only its own cell; the same button saves and collapses',async()=>{
  const ui=readFileSync(new URL('../../prices-v1.js',import.meta.url),'utf8');
  const source=ui.slice(ui.indexOf('function pricePickerMarketLabel'),ui.indexOf('function setPriceTabs'))+
-   ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('window.openPriceBulkProtection='));
+   ui.slice(ui.indexOf('let wbStockGuardEditor'),ui.indexOf('let priceGroupNameContext='));
  const calls=[],status={isConnected:true},fields={priceMarketMenu:{isConnected:true},modal:{classList:{contains:()=>true}},priceMarketStockStatus:status};
  let rejectSave=false;
  const context=vm.createContext({window:{unifiedWarehouseEnabled:true,renderPrices(){throw Error('unrelated store must not refresh')}},document:{getElementById:id=>fields[id]},MILLIONER_API:'',

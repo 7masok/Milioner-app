@@ -43,7 +43,7 @@ test('mass menu opens percentage sheet, sends exact selected IDs once, keeps fai
  const ctx={window:{},priceUi:{market:'WB2'},priceIsWbMarket:()=>true,marketLabel:x=>x,pEsc:x=>String(x),documentSelection:()=>[{id:'42',name:'A'},{id:'43',name:'B'}],showSheet:x=>sheet=x,
    document:{getElementById:id=>els[id]},MILLIONER_API:'',fetch:async(url,opt)=>{calls.push([url,JSON.parse(opt.body)]);await new Promise(r=>release=r);return {ok:true,json:async()=>({ok:true,applied:['42'],skipped:[{remoteId:'43',reason:'Нет диапазона'}]})}},
    priceSelection:()=>selection,bumpPriceEpoch(){},priceExpanded:null,paintPrices(){},closeModal(){closed++},setPriceStatus(){},priceErrorText:e=>e.message};
- vm.runInNewContext(source.slice(source.indexOf('let priceBulkRangeContext='),source.indexOf('window.openPriceBulkProtection=')),ctx);
+ vm.runInNewContext(source.slice(source.indexOf('let priceBulkRangeContext='),source.indexOf('let priceGroupNameContext=')),ctx);
  const w=ctx.window;w.openPriceBulkRange();assert.match(sheet,/Диапазон · WB2 · 2/);
  els.priceBulkRangeFrom.value='20';els.priceBulkRangeTo.value='10';await w.savePriceBulkRange();assert.equal(calls.length,0);
  els.priceBulkRangeFrom.value='0';els.priceBulkRangeTo.value='15.25';w.validatePriceBulkRange();assert.equal(els.priceBulkRangeSave.disabled,false);

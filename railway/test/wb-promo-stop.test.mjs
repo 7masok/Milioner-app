@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {PGlite} from '@electric-sql/pglite';
-import {promoStopSpec,promoStopCrossed,wbPromoStopObservedPrice,saveWbPromoStop,saveWbPromoStops,syncWbPromoStops} from '../src/wb-price-protection.js';
+import {promoStopSpec,promoStopCrossed,wbPromoStopObservedPrice,saveWbPromoStop,saveWbPromoStops,saveWbCompactProtection,syncWbPromoStops} from '../src/wb-price-protection.js';
 import {promoCandidateMeetsStop} from '../src/wb-promotions.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 async function fixture(){
@@ -122,11 +122,43 @@ test('bulk stops freeze each original price, share the percentage and roll back 
  }finally{await f.pg.close()}
 });
 
-test('bulk UI previews individual baselines and submits only the selection captured in its store',async()=>{
- const ui=read('../../prices-v1.js'),a=ui.indexOf('let priceBulkStopContext=null;'),b=ui.indexOf('window.togglePriceProtection=',a),nodes={priceBulkStopMode:{value:'percent'},priceBulkStopValue:{value:'20'},priceBulkStopPreview:{innerHTML:''},priceBulkStopSave:{disabled:true},priceBulkStopRemove:{disabled:false},priceBulkStopError:{textContent:''}},selected=new Map([['WB',new Set(['1','2'])],['WB2',new Set(['3'])]]),requests=[];
- const c={window:null,document:{getElementById:id=>nodes[id]},priceUi:{market:'WB'},priceIsWbMarket:()=>true,priceSelection:m=>selected.get(m||c.priceUi.market),priceSelectionId:r=>String(r.remoteId),activeRows:()=>[{market:'WB',remoteId:1,name:'Первый',price:1000,currency:'RUB'},{market:'WB',remoteId:2,name:'Второй',price:400,promoStop:{enabled:true,basePrice:500},currency:'RUB'}],showSheet(){},pEsc:String,pMoney:x=>String(x),MILLIONER_API:'https://warehouse.test',fetch:async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {ok:true,json:async()=>({ok:true,count:2})}},bumpPriceEpoch(){},closeModal(){},renderPrices:async()=>{},setPriceStatus(){},priceErrorText:e=>e.message};c.window=c;vm.runInNewContext(ui.slice(a,b),c);
- c.openPriceBulkPromoStop();assert.match(nodes.priceBulkStopPreview.innerHTML,/стоп ниже 800/);assert.match(nodes.priceBulkStopPreview.innerHTML,/стоп ниже 400/);assert.equal(nodes.priceBulkStopSave.disabled,false);
- c.priceUi.market='WB2';await c.savePriceBulkPromoStop(true);assert.equal(requests[0].body.market,'WB');assert.deepEqual(requests[0].body.remoteIds,['1','2']);assert.equal(selected.get('WB2').has('3'),true);assert.equal(selected.get('WB').size,0);
+test('compact mass editor preserves mixed and untouched fields and binds edits to captured selected store',async()=>{
+ const ui=read('../../prices-v1.js'),html=read('../../index.html'),a=ui.indexOf('let priceBulkStopContext=null;'),b=ui.indexOf('window.togglePriceProtection=',a),nodes={priceBulkStopValue:{value:'',dataset:{},validity:{}},priceBulkWeekGuard:{dataset:{}},priceBulkPromoBlock:{dataset:{}},priceBulkStopSave:{disabled:true},priceBulkStopError:{textContent:'',isConnected:true}},selected=new Map([['WB',new Set(['1','2'])],['WB2',new Set(['3'])]]),requests=[];
+ let sheet='',closed=0;
+ const rows=[{market:'WB',remoteId:1,name:'Первый',price:1000,weekGuard:true,promoBlocked:false,currency:'RUB'},{market:'WB',remoteId:2,name:'Второй',price:400,promoStop:{enabled:true,mode:'percent',value:20,basePrice:500},weekGuard:false,promoBlocked:true,currency:'RUB'}];
+ const c={window:null,document:{getElementById:id=>nodes[id]},priceUi:{market:'WB'},priceIsWbMarket:()=>true,priceSelection:m=>selected.get(m||c.priceUi.market),priceSelectionId:r=>String(r.remoteId),priceVisibleRows:()=>rows.map(row=>({row})),showSheet(v){sheet=v},pEsc:String,MILLIONER_API:'https://warehouse.test',fetch:async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {ok:true,json:async()=>({ok:true,count:2})}},bumpPriceEpoch(){},closeModal(){closed++},renderPrices:async()=>{},setPriceStatus(){},priceErrorText:e=>e.message};c.window=c;
+ vm.runInNewContext(ui.slice(ui.indexOf('function priceStopPercentValue'),ui.indexOf('function pricePromoStopEditor'))+ui.slice(a,b),c);
+ c.openPriceBulkPromoStop();assert.match(sheet,/price-protection-compact/);assert.match(sheet,/placeholder="Разные"/);assert.match(sheet,/Стоп акции, %[\s\S]*Запас 7 дн\.[\s\S]*Без акций/);assert.doesNotMatch(html,/id="priceBulkProtection"/);assert.doesNotMatch(sheet,/Снять ручной замок/);assert.equal(nodes.priceBulkWeekGuard.indeterminate,true);assert.equal(nodes.priceBulkPromoBlock.indeterminate,true);assert.equal(nodes.priceBulkStopSave.disabled,true);
+ await c.savePriceBulkPromoStop();assert.equal(requests.length,0);
+ nodes.priceBulkStopValue.dataset.edited='1';nodes.priceBulkStopValue.value='20';c.previewPriceBulkPromoStop();assert.equal(nodes.priceBulkStopSave.disabled,true);
+ nodes.priceBulkPromoBlock.dataset.edited='1';nodes.priceBulkPromoBlock.checked=false;c.previewPriceBulkPromoStop();assert.equal(nodes.priceBulkStopSave.disabled,false);
+ c.priceUi.market='WB2';await c.savePriceBulkPromoStop();assert.deepEqual(requests[0].body,{market:'WB',remoteIds:['1','2'],promoBlock:false,stopPercent:20,confirm:true});assert.equal(requests[0].url,'https://warehouse.test/api/market-prices/protection/compact-bulk');assert.equal(selected.get('WB2').has('3'),true);assert.equal(selected.get('WB').size,0);assert.equal(closed,1);
+});
+
+test('mass protection edits one atomic transaction; untouched fields, manual locks and other shops are retained',async()=>{
+ const f=await fixture();try{
+  await f.pg.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows:[{remoteId:'1',price:1000,discount:0},{remoteId:'2',price:500,discount:0}]})]);
+  await saveWbPromoStops('WB',[1,2],{mode:'percent',value:20},'fixture',f.db);
+  await f.pg.query("INSERT INTO wb_price_protection(market,nm_id,manual_price_lock,promo_block,week_guard) VALUES('WB',1,true,true,false),('WB',2,false,false,true),('WB2',1,true,true,true)");
+  await saveWbCompactProtection('WB',[1,2],{weekGuard:true},'fixture',f.db);
+  const all=async table=>(await f.pg.query('SELECT * FROM '+table+' ORDER BY market,nm_id')).rows;
+  let stops=await all('wb_promo_stops'),prefs=await all('wb_price_protection');
+  assert.deepEqual(stops.map(r=>Number(r.value)),[20,20]);assert.deepEqual(prefs.map(r=>[r.market,r.manual_price_lock,r.promo_block,r.week_guard]),[['WB',true,true,true],['WB',false,false,true],['WB2',true,true,true]]);
+  await saveWbCompactProtection('WB',[1,2],{stopPercent:30,promoBlock:false,weekGuard:false},'fixture',f.db);
+  stops=await all('wb_promo_stops');prefs=await all('wb_price_protection');
+  assert.deepEqual(stops.map(r=>Number(r.min_price)),[700,350]);assert.deepEqual(prefs.map(r=>[r.market,r.manual_price_lock,r.promo_block,r.week_guard]),[['WB',true,false,false],['WB',false,false,false],['WB2',true,true,true]]);
+  await f.pg.query("UPDATE wb_promo_stops SET restoring=true WHERE market='WB' AND nm_id=2");
+  const before=await all('wb_promo_stops'),beforePrefs=await all('wb_price_protection');
+  await assert.rejects(saveWbCompactProtection('WB',[1,2],{stopPercent:10,weekGuard:true,promoBlock:false},'fixture',f.db),/возврата/);
+  assert.deepEqual(await all('wb_promo_stops'),before);assert.deepEqual(await all('wb_price_protection'),beforePrefs);
+  await assert.rejects(saveWbCompactProtection('WB',[1],{stopPercent:10,promoBlock:true},'fixture',f.db),/Без акций/);
+  await assert.rejects(saveWbCompactProtection('WB',[1,3],{weekGuard:true},'fixture',f.db),/снимке/);
+  await f.pg.query("UPDATE wb_promo_stops SET restoring=false WHERE market='WB'");
+  await saveWbCompactProtection('WB',[1,2],{stopPercent:null},'fixture',f.db);assert.ok((await all('wb_promo_stops')).every(r=>!r.enabled));
+  await saveWbCompactProtection('WB',[1,2],{stopPercent:0},'fixture',f.db);assert.deepEqual((await all('wb_promo_stops')).map(r=>Number(r.min_price)),[1000,500]);
+  await assert.rejects(saveWbCompactProtection('WB',[1],{manualPriceLock:true},'fixture',f.db),/Выберите изменение/);
+  await saveWbCompactProtection('WB',[1],{manualPriceLock:false},'fixture',f.db);assert.deepEqual((await all('wb_price_protection')).map(r=>r.manual_price_lock),[false,false,true]);
+ }finally{await f.pg.close()}
 });
 
 test('calendar stop allows the exact floor, rejects below-floor offers and risky discount rounding',()=>{
