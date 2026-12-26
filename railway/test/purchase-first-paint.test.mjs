@@ -52,7 +52,7 @@ test('failed confirmation labels saved purchases or displays retry if there is n
   }
 });
 
-test('collapsed purchases show each purchased line quantity before opening, including cart and received rows',()=>{
+test('collapsed purchases show only the first product and expandable remaining count, including cart and received rows',()=>{
   const {ctx,list}=fixture();
   const rows=[{productId:'a',qty:7,status:'to_forwarder',workflowStageId:'cart',buyTotal:700},
     {productId:'b',qty:19,status:'to_forwarder',workflowStageId:'cart',buyTotal:1900},
@@ -64,12 +64,30 @@ test('collapsed purchases show each purchased line quantity before opening, incl
     purchaseWorkflow:()=>[{id:'cart',name:'Корзина'},{id:'received',name:'В продаже'}],purchaseWorkflowStage:x=>x.workflowStageId,
     purchasePage:1,PURCHASE_PAGE_SIZE:20,window:{},purchaseShipmentTotals:g=>({qty:g.rows.reduce((n,x)=>n+x.qty,0)}),
     productNameById:id=>({a:'Модель А',b:'Модель Б',c:'Модель В'}[id]),
-    esc:String,expandedPurchaseCards:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
+    esc:String,purchaseSharedDeliveryButton:()=>'',purchaseCopyAmount:()=>'',expandedPurchaseCards:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
   list.querySelectorAll=()=>[];
   ctx.renderPurchases();
   assert.match(list.innerHTML,/Модель А<\/b><span class="purchase-collapsed-qty">7 шт\.<\/span>/);
-  assert.match(list.innerHTML,/Модель Б<\/b><span class="purchase-collapsed-qty">19 шт\.<\/span>/);
+  assert.doesNotMatch(list.innerHTML,/Модель Б/);
+  assert.match(list.innerHTML,/purchase-more-items[^>]*>ещё 1 поз. ⌄/);
+  assert.match(list.innerHTML,/aria-expanded="false"/);
   assert.match(list.innerHTML,/Модель В<\/b><span class="purchase-collapsed-qty">3 шт\.<\/span><i>продажа/);
   assert.match(list.innerHTML,/26 шт\./);
+  ctx.expandedPurchaseCards.add("cart");
+  ctx.renderPurchases({listOnly:true});
+  assert.match(list.innerHTML,/aria-expanded="true"/);
+  assert.match(list.innerHTML,/Модель А<\/div>/);
+  assert.match(list.innerHTML,/Модель Б<\/div>/);
+  assert.doesNotMatch(list.innerHTML,/purchase-more-items/);
+  ctx.expandedPurchaseCards.clear();
+  const get=ctx.document.getElementById;
+  ctx.document.getElementById=id=>id==='purchaseSearch'?{value:'Модель Б'}:get(id);
+  ctx.renderPurchases({listOnly:true});
+  assert.match(list.innerHTML,/Модель А/);
+  assert.doesNotMatch(list.innerHTML,/Модель Б/);
+  assert.match(list.innerHTML,/совпадение внутри/);
+  ctx.expandedPurchaseCards.add('cart');
+  ctx.renderPurchases({listOnly:true});
+  assert.match(list.innerHTML,/purchase-price-line hit[^>]*><div class="top"><div class="name">Модель Б/);
   assert.equal(JSON.stringify(rows),before);
 });
