@@ -236,6 +236,7 @@ body:has(#prices.active) :is(#prices,#sheet) input[type=checkbox]{accent-color:v
 #prices.active .price-bulk-selection .price-hidden-button{margin-left:auto;min-height:32px}
 #prices.active .price-bulk-actions,#prices.active .price-group-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 #prices.active .price-bulk-actions #priceBulkProtection{grid-column:auto}
+#prices.active .price-bulk-actions #priceBulkDocuments{grid-column:1 / -1}
 #prices.active .price-bulk-actions .btn,#prices.active .price-group-actions .btn{min-width:0;min-height:38px;padding:6px;font-size:11px;white-space:normal;line-height:1.2}
 #prices.active .price-group-actions{grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);margin-top:7px;padding-top:7px}
 #prices.active .price-bulk-tools.kaspi .price-bulk-actions{grid-template-columns:1fr}

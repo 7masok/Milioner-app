@@ -793,6 +793,7 @@ const priceControl=priceAds({
 const pricePath='/promotion/price-rule/:market/:nm';
 wbAdsRouter.get(pricePath,asyncRoute(priceControl.handle));
 wbAdsRouter.put(pricePath,requireTrustedOrigin,requireWritesEnabled,asyncRoute(priceControl.handle));
+wbAdsRouter.post('/promotion/price-rule/:market/bulk',requireTrustedOrigin,requireWritesEnabled,asyncRoute(priceControl.handleBulk));
 
 function setupMarket(raw){
  const m=market(raw);

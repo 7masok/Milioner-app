@@ -225,7 +225,7 @@ function updatePriceGroupTools(){
 function updatePriceBulkTools(indexed=priceVisibleRows()){
   const tools=document.getElementById('priceBulkTools'),all=document.getElementById('priceSelectAll'),count=document.getElementById('priceSelectedCount'),
     night=document.getElementById('priceBulkNight'),
-    protection=document.getElementById('priceBulkProtection'),stop=document.getElementById('priceBulkPromoStop'),price=document.getElementById('priceBulkPrice');
+    range=document.getElementById('priceBulkRange'),protection=document.getElementById('priceBulkProtection'),stop=document.getElementById('priceBulkPromoStop'),price=document.getElementById('priceBulkPrice');
   const isWb=priceIsWbMarket(),selection=priceSelection(),visibleIds=indexed.filter(({row})=>!row.error).map(({row})=>priceSelectionId(row)).filter(Boolean),
     selectedVisible=visibleIds.filter(id=>selection.has(id)).length;
   if(tools){tools.hidden=!priceCanSelect();tools.classList.toggle('kaspi',priceUi.market==='Kaspi');}
@@ -234,7 +234,7 @@ function updatePriceBulkTools(indexed=priceVisibleRows()){
   if(badge){badge.hidden=!selection.size;badge.textContent=String(selection.size);}
   const docs=document.getElementById('priceBulkDocuments');if(docs)docs.hidden=!isWb;
   if(night)night.hidden=true;
-  for(const button of [protection,stop])if(button)button.hidden=!isWb;
+  for(const button of [range,protection,stop])if(button)button.hidden=!isWb;
   if(price)price.textContent=isWb?'Цена / скидка':'Изменить цену';
   if(all){
     all.checked=Boolean(visibleIds.length)&&selectedVisible===visibleIds.length;
@@ -244,6 +244,7 @@ function updatePriceBulkTools(indexed=priceVisibleRows()){
 
 
   if(night)night.disabled=!selection.size;
+  if(range)range.disabled=!selection.size;
   if(protection)protection.disabled=!selection.size;
   if(stop)stop.disabled=!selection.size;
   if(price)price.disabled=!selection.size;
@@ -1263,6 +1264,48 @@ window.saveWbStockGuard=async function(button){
     if(editor.market===priceUi.market&&document.getElementById('prices')?.classList.contains('active'))void window.renderPrices();
   }catch(error){if(status.isConnected)status.textContent=error.message;}
   finally{button.disabled=false;}
+};
+let priceBulkRangeContext=null;
+window.openPriceBulkRange=function(){
+  if(!priceIsWbMarket()||priceBulkRangeContext?.busy)return;
+  const market=priceUi.market,rows=documentSelection();if(!rows.length)return;
+  priceBulkRangeContext={market,rows,ids:[...new Set(rows.map(row=>row.id))],busy:false};
+  showSheet('<h3>Диапазон · '+pEsc(marketLabel(market))+' · '+rows.length+'</h3>'+
+    '<div class="price-inline-fields"><div class="field"><label for="priceBulkRangeFrom">Скидка от, %</label><input id="priceBulkRangeFrom" type="number" min="0" max="99" step="0.01" inputmode="decimal" oninput="validatePriceBulkRange()"></div>'+
+    '<div class="field"><label for="priceBulkRangeTo">До, %</label><input id="priceBulkRangeTo" type="number" min="0" max="99" step="0.01" inputmode="decimal" oninput="validatePriceBulkRange()"></div></div>'+
+    '<div class="muted">Только настроенные кампании. Новые не создаются.</div><div id="priceBulkRangeStatus" role="status"></div>'+
+    '<button id="priceBulkRangeSave" type="button" class="btn dark full" onclick="savePriceBulkRange()" disabled>Сохранить диапазон</button>');
+};
+window.validatePriceBulkRange=function(){
+  const ctx=priceBulkRangeContext,from=document.getElementById('priceBulkRangeFrom'),to=document.getElementById('priceBulkRangeTo'),button=document.getElementById('priceBulkRangeSave');
+  if(!ctx||!from||!to||!button)return null;
+  const valid=el=>String(el.value).trim()!==''&&Number.isFinite(Number(el.value))&&Number(el.value)>=0&&Number(el.value)<=99&&Math.abs(Number(el.value)*100-Math.round(Number(el.value)*100))<1e-5;
+  const lo=Number(from.value),hi=Number(to.value),ok=valid(from)&&valid(to)&&lo<=hi;
+  button.disabled=ctx.busy||!ok;
+  return ok?{discountMin:lo,discountMax:hi}:null;
+};
+window.savePriceBulkRange=async function(){
+  const ctx=priceBulkRangeContext,values=window.validatePriceBulkRange(),status=document.getElementById('priceBulkRangeStatus');
+  if(!ctx||ctx.busy||!values||!status||priceUi.market!==ctx.market)return;
+  ctx.busy=true;window.validatePriceBulkRange();status.textContent='Сохраняю…';
+  try{
+    const response=await fetch(MILLIONER_API+'/api/promotion/price-rule/'+ctx.market+'/bulk',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remoteIds:ctx.ids,...values,confirm:true})
+    }),data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.error||'Не удалось сохранить диапазон');
+    const applied=new Set((data.applied||[]).map(String));
+    for(const id of applied)priceSelection(ctx.market).delete(id);
+    bumpPriceEpoch(ctx.market);
+    if(priceUi.market===ctx.market){priceExpanded=null;paintPrices();}
+    if(priceBulkRangeContext!==ctx||!status.isConnected)return;
+    const skipped=(data.skipped||[]).map(item=>'<div>'+pEsc(ctx.rows.find(row=>row.id===String(item.remoteId))?.name||item.remoteId)+' · '+pEsc(item.reason)+'</div>').join('');
+    const summary='Сохранено: '+applied.size+' из '+ctx.ids.length;
+    if(!skipped&&applied.size===ctx.ids.length){priceBulkRangeContext=null;closeModal();setPriceStatus(summary,'ok');return;}
+    status.innerHTML='<b>'+pEsc(summary)+'</b>'+skipped;
+    ctx.ids=ctx.ids.filter(id=>!applied.has(id));
+    if(!ctx.ids.length)priceBulkRangeContext=null;
+  }catch(error){if(status.isConnected)status.textContent=priceErrorText(error);}
+  finally{ctx.busy=false;window.validatePriceBulkRange();}
 };
 window.openPriceBulkProtection=function(){
   if(!priceIsWbMarket())return;
