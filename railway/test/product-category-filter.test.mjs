@@ -24,7 +24,7 @@ function fixture(saved={},products=[
   productRenderStatsCache:stats,buildProductRenderStats:()=>{throw new Error('category choice must reuse the warehouse snapshot');},
   renderProductSummary(){},syncProductRankButton(){},scheduleProductHeavyMetrics(){},
   normalizeName:x=>String(x??'').trim().toLowerCase(),esc:x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c])),
-  productInventoryRow:()=>({available:0}),productCard:p=>p.id+'|',
+  productInventoryRow:()=>({available:0}),productCard:p=>p.id+'|',purchaseCoverDays:()=>37,homeOrdersSettled:false,
   compareProductOrderQuantity:(a,b,direction)=>(orders.get(a.id)-orders.get(b.id))*(direction==='asc'?1:-1),
   compareProductsForList:(a,b,sort,direction,stats,metrics)=>(metrics.get(a.id).qty-metrics.get(b.id).qty)*(direction==='asc'?1:-1),
   save(){throw new Error('category filter must not write warehouse data');}
