@@ -154,15 +154,11 @@ function decoratePurchasePlan(){
     if(!encodedId||line.querySelector('[data-purchase-plan-ignore]'))continue;
     const button=document.createElement('button');
     button.type='button';
-    button.className='btn danger';
+    button.className='btn danger purchase-rec-remove';
     button.dataset.purchasePlanIgnore='1';
     button.textContent='×';
     button.title='Больше не предлагать к закупке';
     button.setAttribute('aria-label','Больше не предлагать к закупке');
-    button.style.marginLeft='7px';
-    button.style.minWidth='42px';
-    button.style.fontSize='22px';
-    button.style.lineHeight='1';
     button.onclick=e=>{
       e.preventDefault();
       e.stopPropagation();

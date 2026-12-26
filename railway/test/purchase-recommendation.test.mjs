@@ -105,3 +105,24 @@ test('a confirmed zero balance for all of today extends the window one day; requ
  f.ctx.purchaseOrderCoverageStart=oldest;
  assert.ok(f.ctx.orderFeedAfterTimestamp()>oldest);
 });
+
+test('compact row keeps exact buy amount, stock, history, estimated price and shortage information',()=>{
+ const box={innerHTML:''},button={};
+ const row={productId:'p',product:{name:'Кока колла'},qty:162,available:0,daily:4.38,days:0,stockDays:0,sampleDays:37,spanDays:52,unitCost:59,estimatedCost:9585,timeline:[{status:'to_forwarder',qty:150,days:22}],nextArrivalDays:22};
+ const ctx={document:{getElementById:id=>id==='purchasePlan'?box:button},purchaseCoverDays:()=>37,purchaseRecommendations:()=>[row],purchasePlanSelection:new Set(),purchasePlanCollapsed:false,syncPurchasePlanSelection(){},fmt:n=>n+' ₸',esc:String};
+ vm.runInNewContext(sourceLines.find(l=>l.startsWith('function renderPurchasePlan()')),ctx);
+ ctx.renderPurchasePlan();
+ assert.match(box.innerHTML,/purchase-recommendation-card/);
+ assert.match(box.innerHTML,/Своб. 0 · Прод. 4.4\/д · Запас 0.0 дн. · 52 кал. дн./);
+ assert.match(box.innerHTML,/≈ 9585 ₸ · 59 ₸\/шт./);
+ assert.match(box.innerHTML,/⚠ К складу 150 шт. · 22 дн. · не хватит/);
+ assert.match(box.innerHTML,/Купить 162/);
+ assert.doesNotMatch(box.innerHTML,/закупка полной партией|Текущего остатка хватит|примерно/);
+ row.unitCost=0;row.spanDays=37;row.timeline=[];row.nextArrivalDays=Infinity;
+ ctx.renderPurchasePlan();
+ assert.match(box.innerHTML,/Нет закупочной цены/);
+ assert.doesNotMatch(box.innerHTML,/кал. дн.|purchase-rec-risk/);
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ assert.match(css,/purchase-recommendation-card\{display:grid;grid-template-columns:20px minmax\(0,1fr\) auto/);
+ assert.match(css,/purchase-rec-stats,#purchases .purchase-rec-price,#purchases .purchase-rec-delivery\{grid-column:1\/-1/);
+});
