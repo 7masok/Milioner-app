@@ -217,11 +217,13 @@ export async function syncWbDiscountBlocks(market,now=Date.now(),client=pool){
   }
   return {changed};
 }
-async function applyProtection(market,ids,input,actor){
-  const client=await pool.connect(),now=Date.now(),applied=[];
+async function applyProtection(market,ids,input,actor,transaction=null){
+  const client=transaction||await pool.connect(),now=Date.now(),applied=[];
   try{
-    await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    if(!transaction){
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    }
     const rows=await priceRows(market,client),byNm=new Map(rows.map(row=>[Number(row?.remoteId),row]));
     for(const nmId of ids){
       const row=byNm.get(nmId);if(!row)continue;
@@ -264,10 +266,9 @@ async function applyProtection(market,ids,input,actor){
       applied.push(String(nmId));
     }
     if(!applied.length){const error=new Error('Выбранные товары не найдены в последнем снимке цен WB');error.status=409;throw error;}
-    await syncWbDiscountBlocks(market,now,client);
-    await client.query('COMMIT');
-  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}finally{client.release()}
-  return {applied,rows:await protectionRows(market)};
+    if(!transaction){await syncWbDiscountBlocks(market,now,client);await client.query('COMMIT');}
+  }catch(error){if(!transaction)await client.query('ROLLBACK').catch(()=>{});throw error}finally{if(!transaction)client.release()}
+  return {applied,rows:transaction?undefined:await protectionRows(market)};
 }
 export async function syncWbPriceProtection(market,now=Date.now()){
   const [rows,prefs,inventory,storeSource]=await Promise.all([
@@ -448,14 +449,16 @@ export async function promoStopRows(market,client=pool){
 export async function saveWbPromoStop(market,nmId,input,actor='owner',db=pool){
   return saveWbPromoStops(market,[nmId],input,actor,db);
 }
-export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool){
+export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool,transaction=null){
   market=marketName(market);
   if(!Array.isArray(nmIds)||!nmIds.length||nmIds.length>1000||nmIds.some(id=>!Number.isSafeInteger(Number(id))||Number(id)<=0))throw promoStopError('Выберите от 1 до 1000 товаров WB.');
   nmIds=[...new Set(nmIds.map(Number))].sort((a,b)=>a-b);
-  const client=await db.connect(),now=Date.now();
+  const client=transaction||await db.connect(),now=Date.now();
   try{
-    await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    if(!transaction){
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    }
     const snapshot=input.enabled===false?[]:await priceRows(market,client),byNm=new Map(snapshot.map(row=>[Number(row.remoteId),row]));
     for(const nmId of nmIds){
     const old=(await client.query('SELECT enabled,base_price,restoring FROM wb_promo_stops WHERE market=$1 AND nm_id=$2 FOR UPDATE',[market,nmId])).rows[0];
@@ -478,8 +481,8 @@ export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool)
     }
     await history(client,market,nmId,'promo-stop',actor,{enabled:input.enabled!==false,mode:input.mode,value:input.value},now);
     }
-    await client.query('COMMIT');
-  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}finally{client.release()}
+    if(!transaction)await client.query('COMMIT');
+  }catch(error){if(!transaction)await client.query('ROLLBACK').catch(()=>{});throw error}finally{if(!transaction)client.release()}
   return {ok:true,count:nmIds.length};
 }
 // Called under the existing per-market price worker lock. No extra WB request:
@@ -541,6 +544,39 @@ wbPriceProtectionRouter.post('/market-prices/promo-stop',requireWritesEnabled,as
 wbPriceProtectionRouter.post('/market-prices/promo-stop/bulk',requireWritesEnabled,asyncRoute(async(req,res)=>{
   if(req.body?.confirm!==true)return res.status(400).json({ok:false,error:'Подтвердите установку стопов.'});
   return res.json(await saveWbPromoStops(req.body.market,req.body.remoteIds,req.body,actorFrom(req)));
+}));
+
+// One compact mass editor, atomic and limited to explicitly edited fields.
+export async function saveWbCompactProtection(market,remoteIds,input,actor='owner',db=pool){
+  market=marketName(market);
+  if(!Array.isArray(remoteIds)||!remoteIds.length||remoteIds.length>1000||remoteIds.some(id=>!(typeof id==='number'||typeof id==='string'&&/^\d+$/.test(id))||!Number.isSafeInteger(Number(id))||Number(id)<=0))
+    throw promoStopError('Выберите от 1 до 1000 товаров WB.');
+  const ids=[...new Set(remoteIds.map(Number))].sort((a,b)=>a-b);
+  const stop=Object.hasOwn(input,'stopPercent'),week=Object.hasOwn(input,'weekGuard'),promo=Object.hasOwn(input,'promoBlock'),manual=Object.hasOwn(input,'manualPriceLock');
+  if((!stop&&!week&&!promo&&!manual)||(manual&&input.manualPriceLock!==false)||(week&&typeof input.weekGuard!=='boolean')||(promo&&typeof input.promoBlock!=='boolean'))
+    throw promoStopError('Выберите изменение защиты.');
+  if(stop&&input.stopPercent!==null&&(typeof input.stopPercent!=='number'||!Number.isFinite(input.stopPercent)||input.stopPercent<0||input.stopPercent>=100||Math.abs(input.stopPercent*100-Math.round(input.stopPercent*100))>1e-5))
+    throw promoStopError('Стоп: от 0 до 99,99%.');
+  if(stop&&input.stopPercent!==null&&input.promoBlock===true)throw promoStopError('Для настройки стопа выключите «Без акций».');
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['millioner:wb-prices:'+market]);
+    const present=new Set((await priceRows(market,client)).filter(row=>!row.error).map(row=>Number(row.remoteId)));
+    if(ids.some(id=>!present.has(id)))throw promoStopError('Не все товары есть в последнем снимке WB. Обновите цены.',409);
+    // An explicit removal of the block may allow changing the stop in the same save.
+    if(manual||promo&&input.promoBlock===false)await applyProtection(market,ids,{...(manual?{manualPriceLock:false}:{}),...(promo&&input.promoBlock===false?{promoBlock:false}:{})},actor,client);
+    if(stop)await saveWbPromoStops(market,ids,input.stopPercent===null?{enabled:false}:{enabled:true,mode:'percent',value:input.stopPercent},actor,db,client);
+    if(week)await applyProtection(market,ids,{weekGuard:input.weekGuard},actor,client);
+    if(promo&&input.promoBlock===true)await applyProtection(market,ids,{promoBlock:true},actor,client);
+    if(week||promo||manual)await syncWbDiscountBlocks(market,Date.now(),client);
+    await client.query('COMMIT');
+    return {ok:true,count:ids.length};
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}finally{client.release()}
+}
+wbPriceProtectionRouter.post('/market-prices/protection/compact-bulk',requireWritesEnabled,asyncRoute(async(req,res)=>{
+  if(req.body?.confirm!==true)return res.status(400).json({ok:false,error:'Подтвердите изменение защиты.'});
+  return res.json(await saveWbCompactProtection(req.body.market,req.body.remoteIds,req.body,actorFrom(req)));
 }));
 
 export function weekCoverage(own,fbo,orders,days=7){

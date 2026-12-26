@@ -440,7 +440,7 @@ test('compact Prices layout uses one shop picker and preserves every action in t
   assert.match(ui,/PRICE_MARKETS=window.WB3_ONLY\?\['WB'\]:\['Kaspi','WB','WB2','WB3','Ozon'\]/);
   assert.match(section,/<details id="priceBulkTools"[^>]*hidden>/);
   assert.doesNotMatch(section,/<details id="priceBulkTools"[^>]*\bopen\b/);
-  for(const id of ['priceGroupName','priceGroupMerge','priceGroupDetach','priceSelectAll','priceBulkPrice','priceBulkPromoStop','priceBulkProtection','priceBulkDocuments','priceSelectedCount'])assert.equal((section.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+  for(const id of ['priceGroupName','priceGroupMerge','priceGroupDetach','priceSelectAll','priceBulkPrice','priceBulkPromoStop','priceBulkRange','priceBulkDocuments','priceSelectedCount'])assert.equal((section.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
   const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
   assert.match(css,/body:has\(#prices\.active\),body:has\(#ads\.active\)/);
   assert.match(css,/#prices\.active \.price-bulk-tools:not\(\[open\]\)/);
