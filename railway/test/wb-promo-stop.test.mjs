@@ -191,6 +191,8 @@ test('calendar scan skips the cheap offer in favor of one at the floor, then rec
 import {weekCoverage,weekDemand,syncWbDiscountBlocks} from '../src/wb-price-protection.js';
 test('week stock combines warehouse and WB, strict threshold and unknowns',()=>{
  assert.equal(weekCoverage(6,4,10).low,false);
+ assert.equal(weekCoverage(20,1,111,37).low,false);
+ assert.equal(weekCoverage(18,2,111,37).low,true);
  assert.equal(weekCoverage(6,3,10).low,true);
  assert.equal(weekCoverage(0,0,0).low,true);assert.equal(weekCoverage(1,0,0).low,false);
  assert.equal(weekCoverage(null,0,7),null);
@@ -219,14 +221,16 @@ test('weekly worker subtracts reservations, ignores stale stock and expired orde
  const f=await fixture(),now=Date.now();
  try{
  const c=await f.db.connect();
- await f.pg.exec(`CREATE TABLE warehouse_products(id text,name text,payload jsonb);
+ await f.pg.exec(`CREATE TABLE warehouse_state(id integer,payload jsonb);
+ INSERT INTO warehouse_state VALUES(1,'{"settings":{"purchaseCoverDays":37}}');
+ CREATE TABLE warehouse_products(id text,name text,payload jsonb);
  CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
  CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
  CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
  INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
  INSERT INTO warehouse_reservations VALUES('r',0,'{"id":"r","qty":2,"productId":"a","active":true}');
  INSERT INTO wb_price_protection(market,nm_id,week_guard) VALUES('WB',1,true);
- INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',8,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',99,'sold','',1);
+ INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',8,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',37,'sold','',${now-20*86400000}),('WB','{"order":{"nmId":1}}',99,'sold','',1);
  INSERT INTO wb_stock_snapshots(market,payload,fetched_at,last_error) VALUES('WB','{"items":{"1":{"quantity":2}}}',1,'');
  UPDATE wb_price_snapshots SET payload='{"rows":[{"remoteId":"1","productId":"a","discount":15}]}' WHERE market='WB'`);
  await syncWeekGuard('WB',now,c);
@@ -234,7 +238,7 @@ test('weekly worker subtracts reservations, ignores stale stock and expired orde
  await c.query('UPDATE wb_stock_snapshots SET fetched_at=$1',[now]);
  await syncWeekGuard('WB',now,c);await syncWeekGuard('WB',now,c);
  const p=await f.one('wb_price_protection');
- assert.equal(p.week_check.stock,7);assert.equal(p.week_check.orders,8);assert.equal(p.promo_block,false);
+ assert.equal(p.week_check.stock,7);assert.equal(p.week_check.orders,45);assert.equal(p.week_check.days,37);assert.equal(p.promo_block,false);
  assert.equal((await c.query("SELECT * FROM wb_control_history WHERE action='week-stock-low'")).rows.length,1);
  }finally{await f.pg.close()}
 });
@@ -243,14 +247,16 @@ test('same product in two stores, only WB2 lacks seven days',async()=>{
  const f=await fixture(),now=Date.now();
  try{
  const c=await f.db.connect();
- await f.pg.exec(`CREATE TABLE warehouse_products(id text,name text,payload jsonb);
+ await f.pg.exec(`CREATE TABLE warehouse_state(id integer,payload jsonb);
+ INSERT INTO warehouse_state VALUES(1,'{"settings":{"purchaseCoverDays":37}}');
+ CREATE TABLE warehouse_products(id text,name text,payload jsonb);
  CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
  CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
  CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
  INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
  INSERT INTO warehouse_reservations VALUES('r',0,'{"id":"r","qty":2,"productId":"a","active":true}');
  INSERT INTO wb_price_protection(market,nm_id,week_guard) VALUES('WB',1,true),('WB2',1,true);
- INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',7,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',99,'sold','',1),('WB2','{"order":{"nmId":1}}',9,'sold','',${now-1000});
+ INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',7,'sold','',${now-1000}),('WB','{"order":{"nmId":1}}',99,'sold','',1),('WB2','{"order":{"nmId":1}}',9,'sold','',${now-1000}),('WB2','{"order":{"nmId":1}}',35,'sold','',${now-20*86400000});
  INSERT INTO wb_stock_snapshots(market,payload,fetched_at,last_error) VALUES('WB','{"items":{"1":{"quantity":2}}}',${now},''),('WB2','{"items":{"1":{"quantity":3}}}',${now},'');
  UPDATE wb_price_snapshots SET payload='{"rows":[{"remoteId":"1","productId":"a","discount":15}]}'`);
  for(const m of ['WB2','WB']){

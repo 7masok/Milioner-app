@@ -8,13 +8,13 @@ const report=readFileSync(new URL('../../kaspi-report-v2.js',import.meta.url),'u
 const kaspiAds=readFileSync(new URL('../../kaspi-ads-v2-original.js',import.meta.url),'utf8');
 const compat=readFileSync(new URL('../../kaspi-status-compat-v1.js',import.meta.url),'utf8');
 
-test('product list uses one selected period for sales profit and stock days',()=>{
+test('product list uses the selected period for sales and profit, purchase period for stock days',()=>{
   const line=html.split('\n').find(row=>row.startsWith('function productCard('))||'';
   assert.match(line,/period=productRankSpec\(\)/);
   assert.match(line,/Выкупы · \$\{esc\(period\.label\)\}/);
   assert.match(line,/Прибыль · \$\{esc\(profitLabel\)\}/);
   assert.match(line,/profitLabel=period\?\.label\|\|'30 дней'/);
-  assert.match(line,/avgPerDay=periodReady&&period\.dayCount>0\?qty\/period\.dayCount:0/);
+  assert.match(line,/stockDays=forecast\?forecast\.stockDays\(forSale\):null/);
   const start=html.indexOf('function renderProducts(rebuildStats=false){');
   const end=html.indexOf('\nfunction wbRelinkNotice(',start);
   const render=html.slice(start,end);

@@ -7,7 +7,7 @@ const orders=readFileSync(new URL('../src/orders.js',import.meta.url),'utf8');
 const migration=readFileSync(new URL('../migrations/130_order_lines_creation_date.sql',import.meta.url),'utf8');
 
 test('normal Home order reads are bounded to a recent window',()=>{
-  assert.match(html,/function orderFeedAfterTimestamp\(\)\{const recent=Date\.now\(\)-45\*86400000/);
+  assert.match(html,/function orderFeedAfterTimestamp\(\)\{const recent=Date\.now\(\)-Math\.max\(45,purchaseCoverDays\(\),/);
   assert.match(html,/\/api\/orders\?limit=15000&after='\+encodeURIComponent\(afterTs\)/);
   assert.match(html,/async function loadSharedOrderCache\(\{silent=true,after=null\}=\{\}\)/);
 });

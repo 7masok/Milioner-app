@@ -5,6 +5,8 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../../stock-alerts-rescue-v1.js',import.meta.url),'utf8');
 const lines=source.split('\n');
+const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+const demandFunctions=html.split('\n').filter(l=>['function purchaseDemandByProduct(', 'function purchaseForecast('].some(prefix=>l.startsWith(prefix))).join('\n');
 const activeFunction=lines.find(line=>line.startsWith('function activeAlertsFrom('));
 const unreadFunction=lines.find(line=>line.startsWith('function unreadAlertsFrom('));
 
@@ -75,7 +77,9 @@ test('notification links safely encode apostrophes from shipment names and order
 
 function notificationFixture({shared={},legacy={},reserve=false}={}){
  const stored=new Map([['milioner_warehouse_release_hidden_v1',JSON.stringify(legacy)]]),state={settings:structuredClone(shared),products:[{id:'a',name:"Товар 'А'",stock:0}],purchases:[{id:'lot',productId:'a',qty:3,status:'at_warehouse',warehouseReceivedAt:200}],reservations:reserve?[{id:'r',source:'Kaspi',externalKey:'Kaspi:o:e',productId:'a',qty:1,date:100,active:true}]:[],kaspiOrderFeed:reserve?[{market:'Kaspi',orderId:'o',entryId:'e',code:'123',creationDate:100}]:[]};let sheet='',saves=0;
- const ctx=vm.createContext({window:{},state,warehouseRemoteReady:true,homeOrdersSettled:true,document:{readyState:'loading',addEventListener(){},getElementById:id=>id==='stockAlertStyle'?{}:null,querySelector:()=>null},localStorage:{getItem:key=>stored.get(key)||null,setItem:(key,value)=>stored.set(key,value)},setTimeout(){},setInterval(){},Date,console,prod:id=>state.products.find(p=>p.id===id),stockProducts:()=>state.products,isBundleProduct:()=>false,reserved:p=>state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0),productAvailableStock:p=>Math.max(0,p.stock-state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0)),purchaseAtWarehouseQty:id=>state.purchases.filter(r=>r.productId===id&&r.status==='at_warehouse').reduce((n,r)=>n+r.qty,0),showSheet:s=>sheet=s,save:()=>saves++,closeModal(){},requireWarehouseEditReady:()=>true,alert(){assert.fail('the bell must open a recoverable list instead of a browser alert')}});
+ const ctx=vm.createContext({window:{},state,warehouseRemoteReady:true,homeOrdersSettled:true,document:{readyState:'loading',addEventListener(){},getElementById:id=>id==='stockAlertStyle'?{}:null,querySelector:()=>null},localStorage:{getItem:key=>stored.get(key)||null,setItem:(key,value)=>stored.set(key,value)},setTimeout(){},setInterval(){},Date,console,prod:id=>state.products.find(p=>p.id===id),stockProducts:()=>state.products,isBundleProduct:()=>false,reserved:p=>state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0),productAvailableStock:p=>Math.max(0,p.stock-state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0)),purchaseWarehouseQty:x=>x.status==='at_warehouse'?Math.max(0,x.qty-(x.warehouseWrittenOffQty||0)):0,purchaseAtWarehouseQty:id=>state.purchases.filter(r=>r.productId===id&&r.status==='at_warehouse').reduce((n,r)=>n+r.qty,0),showSheet:s=>sheet=s,save:()=>saves++,closeModal(){},requireWarehouseEditReady:()=>true,alert(){assert.fail('the bell must open a recoverable list instead of a browser alert')}});
+ Object.assign(ctx,{purchaseCoverDays:()=>state.settings.purchaseCoverDays||37,reportPeriodStart:n=>Date.now()-n*86400000,reportPeriodEnd:()=>Date.now()+1,marketplaceLifecycleStage:(_market,status)=>status==='CANCELLED'?'cancelled':'new',bundleComponents:p=>p?.components||[]});
+ vm.runInContext(demandFunctions,ctx);
  vm.runInContext(source.replace(/\}\)\(\);\s*$/,'window.testApi={activeAlerts,hiddenAlertEntries,readHidden};})();'),ctx);
  return{ctx,state,stored,window:ctx.window,get sheet(){return sheet},get saves(){return saves}};
 }
@@ -116,27 +120,92 @@ function weekFixture(){
  const f=notificationFixture();
  f.ctx.marketplaceLifecycleStage=(m,status)=>status==='CANCELLED'?'cancelled':'new';
  f.ctx.purchaseWarehouseQty=x=>x.status==='at_warehouse'?x.qty-(x.warehouseWrittenOffQty||0):0;
- const order={productId:'a',creationDate:Date.now()-60000,qty:2};
+ const order={productId:'a',creationDate:Date.now()-60000,qty:5};
  f.state.products[0].stock=3;
  f.state.reservations=[{productId:'a',qty:1,active:true}];
  f.state.purchases=[{productId:'a',status:'at_warehouse',qty:3,warehouseWrittenOffQty:1},{productId:'a',status:'to_me',qty:99}];
- f.state.kaspiOrderFeed=[order,{...order,status:'CANCELLED',qty:50},{...order,creationDate:Date.now()-8*86400000,qty:20}];
- f.state.wbOrderFeed=[{...order,market:'WB2'},{...order,market:'WB3',fulfillment:'FBO',qty:80}];
+ f.state.kaspiOrderFeed=[order,{...order,status:'CANCELLED',qty:50},{...order,creationDate:Date.now()-8*86400000,qty:10},{...order,creationDate:Date.now()-38*86400000,qty:80}];
+ f.state.wbOrderFeed=[{...order,market:'WB2'}];
  return f;
 }
-test('recount uses the last seven days across shops, excludes transit, cancelled and stale orders, and includes reservations',()=>{
+test('recount uses the purchase planning period, including orders older than seven days, and projects seven days',()=>{
  const f=weekFixture();
  f.window.openStockAlerts('recount');
  assert.match(f.sheet,/Пересчёт · 0/);
- f.state.ozonOrderFeed=[{market:'Ozon',productId:'a',qty:3,creationDate:Date.now()-500}];
+ f.state.ozonOrderFeed=[{market:'Ozon',productId:'a',qty:17,creationDate:Date.now()-500}];
  f.window.openStockAlerts('recount');
  assert.match(f.sheet,/Пересчёт · 1/);
  assert.match(f.sheet,/4 дн\./);
  assert.match(f.sheet,/Свободно <b>4 шт/);
- assert.match(f.sheet,/За 7 дней <b>7 шт/);
+ assert.match(f.sheet,/Нужно на 7 дн\. <b>7 шт/);
  assert.match(f.sheet,/Не хватает <b>3 шт/);
  assert.match(f.sheet,/Посчитал/);
  assert.doesNotMatch(f.sheet,/Выставить со склада/);
+});
+test('37-day purchase rate matches the screenshot and changes with the configured period, not the last week',()=>{
+ const f=weekFixture(),now=Date.now();
+ f.state.products[0].stock=47;f.state.reservations=[{productId:'a',qty:13,active:true}];f.state.purchases=[];f.state.wbOrderFeed=[];f.state.kaspiOrderFeed=[{productId:'a',qty:45,creationDate:now-86400000},{productId:'a',qty:66,creationDate:now-15*86400000}];
+ const forecast=f.ctx.purchaseForecast(f.state.products[0],f.ctx.purchaseDemandByProduct(37),37);
+ assert.equal(forecast.daily,3);assert.equal(forecast.required(7),21);assert.equal(forecast.stockDays(34).toFixed(1),'11.3');
+ f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.products[0].stock=30;f.window.openStockAlerts('recount');assert.match(f.sheet,/Нужно на 7 дн\. <b>21 шт/);
+ assert.match(f.sheet,/5,7 дн\./);
+ f.state.settings.purchaseCoverDays=25;f.window.openStockAlerts('recount');assert.match(f.sheet,/Нужно на 7 дн\. <b>32 шт/);
+});
+test('a product without orders this week still has a nonzero seven-day requirement from procurement history',()=>{
+ const f=weekFixture(),now=Date.now();f.state.products[0].stock=4;f.state.reservations=[];f.state.purchases=[];f.state.wbOrderFeed=[];f.state.kaspiOrderFeed=[{productId:'a',qty:37,creationDate:now-20*86400000}];
+ f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 1/);assert.match(f.sheet,/Нужно на 7 дн\. <b>7 шт/);assert.match(f.sheet,/Не хватает <b>3 шт/);
+});
+test('stock of 0 through 3 requires recount even without recent orders; reservations and local warehouse still count',()=>{
+ const f=weekFixture();
+ f.state.products=[{id:'zero',name:'Ноль',stock:0},{id:'one',name:'Один',stock:1},{id:'two',name:'Два',stock:2},{id:'three',name:'Три',stock:4},{id:'four',name:'Четыре',stock:4},{id:'warehouse',name:'На складе есть',stock:1}];
+ f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.state.purchases=[{productId:'warehouse',status:'at_warehouse',qty:3},{productId:'one',status:'to_me',qty:90}];
+ f.state.reservations=[{productId:'three',qty:1,active:true}];
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 4/);
+ for(const name of ['Ноль','Один','Два','Три'])assert.match(f.sheet,new RegExp(name));
+ assert.doesNotMatch(f.sheet,/Четыре|На складе есть|Infinity|∞|NaN|Не хватает <b>-/);
+ assert.match(f.sheet,/Не хватает <b>0 шт/);
+ f.window.confirmWeekCount('three',4,0,1);
+ assert.match(f.sheet,/Пересчёт · 3/);
+ // Restocking above the minimum clears the previous acknowledgement; crossing 3 again returns it.
+ f.state.products[3].stock=5;
+ f.window.openStockAlerts('recount');
+ f.state.products[3].stock=4;f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 4/);
+});
+test('all physical warehouse placements are eligible independently of visible catalog and store filters',()=>{
+ const f=weekFixture();f.state.products=[{id:'a',name:'Товар А',stock:1},{id:'inferno:b',name:'Товар Б',stock:2},{id:'c',name:'Товар В',stock:3,stockWarehouseKey:'loc-extra'},{id:'group',name:'Группа размеров',stock:0,kind:'variant-group'},{id:'disabled',name:'Отключён',stock:0,stockWarehouseDisabled:true}];
+ f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.ctx.stockProducts=()=>[f.state.products[0]];
+ f.ctx.productWarehouses=()=>[{key:'main',name:'Основной'},{key:'inferno',name:'Инферно'},{key:'loc-extra',name:'Запасной'}];
+ f.ctx.warehousePlacementActive=p=>!p.stockWarehouseDisabled;
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 3/);assert.match(f.sheet,/Все склады · 3/);assert.match(f.sheet,/Запасной · 1/);
+ for(const name of ['Товар А','Товар Б','Товар В'])assert.match(f.sheet,new RegExp(name));assert.doesNotMatch(f.sheet,/Группа размеров|Отключён/);
+ f.window.setRecountWarehouse('inferno');assert.match(f.sheet,/Товар Б/);assert.doesNotMatch(f.sheet,/Товар А|Товар В/);
+ f.window.confirmWeekCount('inferno%3Ab',2,0,0);assert.match(f.sheet,/Нет товаров для пересчёта/);assert.match(f.sheet,/Пересчёт · 2/);
+ f.window.openStockAlerts('recount-history');assert.match(f.sheet,/Товар Б/);
+ f.window.setRecountWarehouse('main','recount-history');assert.doesNotMatch(f.sheet,/Товар Б/);
+ f.window.setRecountWarehouse('all');assert.match(f.sheet,/Товар А/);assert.match(f.sheet,/Товар В/);assert.doesNotMatch(f.sheet,/Товар Б/);
+});
+test('checked low stock returns when it drops from three to two or when required units increase',()=>{
+ const f=weekFixture();f.state.purchases=[];f.state.reservations=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];f.state.products[0].stock=3;
+ f.window.confirmWeekCount('a',3,0,0);assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.products[0].stock=2;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 1/);
+ f.window.confirmWeekCount('a',2,0,0);assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.kaspiOrderFeed=[{productId:'a',qty:37,creationDate:Date.now()-1000}];f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 1/);
+});
+test('dropping below the absolute threshold reopens a previously confirmed weekly shortage',()=>{
+ const f=weekFixture();f.state.ozonOrderFeed=[{productId:'a',qty:20,creationDate:Date.now()-1000}];
+ f.window.confirmWeekCount('a',3,2,1);
+ assert.match(f.sheet,/Пересчёт · 0/);
+ f.state.products[0].stock=2;
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 1/);
+ f.window.confirmWeekCount('a',2,2,1);
+ assert.match(f.sheet,/Пересчёт · 0/);
 });
 test('count acknowledgement changes settings only and new shortage or stockout brings it back',()=>{
  const f=weekFixture();
@@ -158,7 +227,7 @@ test('count acknowledgement changes settings only and new shortage or stockout b
  assert.match(f.sheet,/Нет запаса/);
 });
 
-test('reset restores all current zero/low-stock checks while retaining inventory, seven-day history and other notifications',()=>{
+test('reset restores all current zero/low-stock checks and restarts visible history without deleting inventory or other notifications',()=>{
  const f=weekFixture(),now=Date.now();
  f.state.products[0].stock=2;
  f.state.products.push({id:'b',name:'Нулевой запас',stock:0},{id:'c',name:'Запас достаточный',stock:10},{id:'d',name:'Без заказов',stock:0});
@@ -176,30 +245,52 @@ test('reset restores all current zero/low-stock checks while retaining inventory
  f.window.resetWeekCounts();
  assert.equal(physical(),before);
  assert.equal(Object.keys(f.state.settings.warehouseWeekCounts).length,0);
- assert.match(f.sheet,/Пересчёт · 2/);
+ assert.match(f.sheet,/Пересчёт · 3/);
  assert.match(f.sheet,/Нулевой запас/);
  assert.match(f.sheet,/Нет запаса/);
  assert.match(f.sheet,/Не хватает <b>1 шт/);
- assert.doesNotMatch(f.sheet,/Запас достаточный|Без заказов/);
- assert.match(f.sheet,/История за 7 дней · 5/);
+ assert.doesNotMatch(f.sheet,/Запас достаточный/);
+ assert.match(f.sheet,/Без заказов/);
+ assert.match(f.sheet,/История за 7 дней · 0/);
  assert.equal(f.state.settings.warehouseReleaseAlertDismissals.x.dismissed,true);
  assert.equal(f.state.settings.packagingExample.enabled,true);
  // Old confirmations can reappear after a stale snapshot arrives from another device.
  f.state.settings.warehouseWeekCounts.b={name:'Нулевой запас',at:now-2000,free:0};
  f.window.openStockAlerts('recount');
- assert.match(f.sheet,/Пересчёт · 2/);
+ assert.match(f.sheet,/Пересчёт · 3/);
  assert.equal(f.state.settings.warehouseWeekCounts.b,undefined);
- // Fresh acknowledgements work again, and are retained in history after another reset.
+ // Fresh acknowledgements work again and old entries remain hidden after stale sync.
+ assert.match(f.sheet,/История за 7 дней · 0/);
  f.window.confirmWeekCount('b',0,0,0);
- assert.match(f.sheet,/Пересчёт · 1/);
- assert.match(f.sheet,/История за 7 дней · 6/);
- f.window.resetWeekCounts();
  assert.match(f.sheet,/Пересчёт · 2/);
- assert.match(f.sheet,/История за 7 дней · 6/);
+ assert.match(f.sheet,/История за 7 дней · 1/);
+ f.window.resetWeekCounts();
+ assert.match(f.sheet,/Пересчёт · 3/);
+ assert.match(f.sheet,/История за 7 дней · 0/);
  assert.equal(physical(),before);
  f.window.openStockAlerts('recount-history');
  assert.doesNotMatch(f.sheet,/onclick="resetWeekCounts/);
- assert.match(f.sheet,/Посчитал · без изменения остатка/);
+ assert.doesNotMatch(f.sheet,/Посчитал · без изменения остатка/);
+ assert.doesNotMatch(f.sheet,/было 1/);
+ assert.equal(f.state.movements[0].id,'audit');
+});
+test('new inventory events start the next history and an older snapshot cannot restore a reset',()=>{
+ const f=weekFixture(),now=Date.now();
+ f.state.movements=[{id:'old',type:'инвентаризация',productId:'a',date:now-1000,qty:1,extra:'было 1, стало 2'}];
+ f.window.resetWeekCounts();
+ const cutoff=f.state.settings.warehouseCountHistoryResetAt;
+ f.ctx.id=()=> 'after-reset';
+ f.window.recordWarehouseCountMatch(f.state.products[0],2);
+ f.window.openStockAlerts('recount-history');
+ assert.match(f.sheet,/2 → 2 шт/);
+ assert.doesNotMatch(f.sheet,/1 → 2 шт/);
+ const merge=html.split('\n').find(l=>l.startsWith('function mergeWarehouseSnapshots('));
+ const c=vm.createContext({WAREHOUSE_ARRAY_FIELDS:[],normalizeWarehouseSnapshot:s=>s,mergeWbLinkInvalidations:()=>[],mergeObject3:(_b,r,l)=>({...r,...l})});
+ vm.runInContext(merge,c);
+ const snapshot=settings=>({settings,products:[],kaspiBaselineAt:null});
+ const result=c.mergeWarehouseSnapshots(snapshot({warehouseCountHistoryResetAt:cutoff-2}),snapshot({warehouseCountHistoryResetAt:cutoff}),snapshot({warehouseCountHistoryResetAt:cutoff-1}));
+ assert.equal(result.settings.warehouseCountHistoryResetAt,cutoff);
+ assert.equal(f.state.movements.length,1);
 });
 test('reset is safe until the warehouse and order snapshots are ready',()=>{
  const f=weekFixture(),legacy={a:{at:Date.now()-1000,free:3}};

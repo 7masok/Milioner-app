@@ -567,7 +567,11 @@ async function releaseWeekDiscount(client,market,id){
 export async function syncWeekGuard(market,now,client){
   const prefs=(await client.query('SELECT nm_id AS id,week_check FROM wb_price_protection WHERE market=$1 AND week_guard',[market])).rows;
   if(!prefs.length)return;
-  const days=7,from=now-days*86400000;
+  // The forecast horizon remains seven days; the averaging window follows Purchases.
+  const settings=parseJson((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]?.payload).settings||{};
+  const days=Math.max(25,Math.min(180,Number(settings.purchaseCoverDays)||25));
+  const today=Math.floor((now+5*3600000)/86400000)*86400000-5*3600000;
+  const from=today-(days-1)*86400000;
   const native=(await client.query('SELECT raw_json AS "rawJson",qty,status,state,creation_date AS "creationDate" FROM marketplace_order_lines WHERE market=$1 AND creation_date>=$2 AND creation_date<$3',[market,from,now])).rows;
   const archive=config.storeProfile==='WB3'?(await client.query('SELECT payload FROM wb3_order_history WHERE creation_date>=$1 AND creation_date<$2',[from,now])).rows.map(r=>r.payload):[];
   const demand=weekDemand(native,archive),inv=await warehouseAvailability(client),fbo=await protectionFbo(market,'both',client);

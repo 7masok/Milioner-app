@@ -19,7 +19,7 @@ function fixture(results = {}) {
   const context = vm.createContext({
     state, window: { purchaseShipmentNumber: () => '214' }, warehouseRemoteReady: true,
     apiJson: async () => ({ results }), MILLIONER_API: 'https://example.test',
-    fmt: n => n + ' ₸', setTimeout() {},
+    fmt: n => n + ' ₸', setTimeout() {},purchaseCoverDays:()=>37,purchaseDemandByProduct:()=>new Map(),purchaseWarehouseQty:x=>x.status==="at_warehouse"?Math.max(0,x.qty-(x.warehouseWrittenOffQty||0)):0,
     document: { readyState: 'loading', addEventListener() {}, getElementById: () => ({}), querySelector: () => null },
     localStorage: { getItem: () => null, setItem() {} }, showSheet: html => { sheet = html; }
   });
