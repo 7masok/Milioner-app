@@ -206,7 +206,7 @@
  window.amanDuplicateTracks=duplicateTracks;
  window.amanPurchaseTrackHtml=function(items){
   const track=purchaseTrack(items);
-  return (track?'<div class="muted" style="overflow-wrap:anywhere">'+(track.startsWith('TMP-')?'Временный трек':'Трек')+' · '+esc(track)+'</div>':'')+duplicateTrackHtml(items,track,true);
+  return (track?'<div class="muted" style="overflow-wrap:anywhere">'+(track.startsWith('TMP-')?'':'Трек · ')+esc(track)+'</div>':'')+duplicateTrackHtml(items,track,true);
  };
  let trackWarningItems=[];
  window.amanRefreshTrackWarning=function(input){

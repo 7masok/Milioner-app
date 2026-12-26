@@ -88,6 +88,19 @@ test('collapsed purchases show only the first product and expandable remaining c
   assert.match(list.innerHTML,/aria-expanded="true"/);
   assert.match(list.innerHTML,/Модель А<\/div>/);
   assert.match(list.innerHTML,/Модель Б<\/div>/);
+  const sharedButton=html.slice(html.indexOf('function purchaseSharedDeliveryButton('),html.indexOf('function filterSharedDeliveryPurchases('));
+  vm.runInContext(sharedButton,ctx);
+  ctx.renderPurchases({listOnly:true});
+  const actions=list.innerHTML.match(/<div class="purchase-compact-actions">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(actions);
+  assert.match(actions,/openEditPurchaseShipment\('cart'\)[^>]*>Изменить<\/button>/);
+  assert.match(actions,/openPurchaseSharedDelivery\('cart'\)[^>]*>Общ. доставка<\/button>/);
+  assert.match(actions,/exportPurchasePdf\('saved','cart',this\)[^>]*>PDF<\/button>/);
+  assert.equal((actions.match(/<button /g)||[]).length,3);
+  assert.match(html,/purchase-compact-actions\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,1.22fr\) minmax\(0,.52fr\)/);
+  assert.match(list.innerHTML,/Закуп <b>700<\/b>/);
+  assert.match(list.innerHTML,/Без дост. <b>100<\/b>\/шт/);
+
   assert.doesNotMatch(list.innerHTML,/purchase-more-items/);
   ctx.expandedPurchaseCards.clear();
   const get=ctx.document.getElementById;
