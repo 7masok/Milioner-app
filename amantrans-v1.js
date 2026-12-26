@@ -213,9 +213,16 @@
   const warning=document.getElementById('amanDuplicateTrackWarning');
   if(warning)warning.innerHTML=duplicateTrackHtml(trackWarningItems,input.value);
  };
+ window.amanClearPurchaseTrack=function(){
+  const input=document.getElementById('amanPurchaseTrackInput');
+  if(!input)return;
+  input.value='';
+  window.amanRefreshTrackWarning(input);
+  input.focus();
+ };
  window.amanPurchaseTrackField=items=>{
   trackWarningItems=items;
-  return '<div class="field"><label for="amanPurchaseTrackInput">Трек-код</label><input id="amanPurchaseTrackInput" value="'+esc(purchaseTrack(items))+'" oninput="amanRefreshTrackWarning(this)" autocomplete="off" placeholder="Можно добавить позже"></div>'
+  return '<div class="field"><label for="amanPurchaseTrackInput">Трек-код</label><div class="aman-track-field"><input id="amanPurchaseTrackInput" value="'+esc(purchaseTrack(items))+'" oninput="amanRefreshTrackWarning(this)" autocomplete="off" placeholder="Можно добавить позже"><button type="button" class="aman-track-clear" aria-label="Очистить трек-код" title="Очистить трек-код" onclick="amanClearPurchaseTrack()">×</button></div></div>'
    +'<div id="amanDuplicateTrackWarning">'+duplicateTrackHtml(items,purchaseTrack(items))+'</div>';
  };
  window.amanReadPurchaseTrack=()=>document.getElementById('amanPurchaseTrackInput')?.value;
