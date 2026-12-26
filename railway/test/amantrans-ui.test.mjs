@@ -60,7 +60,7 @@ test('old purchases are not sent by opening; a new payment without a track gets 
  f.ctx.amanPreparePurchase([row],'paid');await f.ctx.amanSubmitPurchase('main');assert.equal(f.requests.length,0);assert.equal(row.amantransAutoRequestedAt,undefined);
  row.batch='Китай 11.11.2026';
  f.ctx.amanPreparePurchase([row],'cart');assert.equal(row.batch,'Китай 11.11.2026');assert.equal(row.amantransTrack,'TMP-main');
- assert.match(f.ctx.amanPurchaseTrackHtml([row]),/Временный трек · TMP-main/);
+ assert.match(f.ctx.amanPurchaseTrackHtml([row]),/>TMP-main<\/div>/);
  f.view.createdOrderId='11';await f.ctx.amanSubmitPurchase('main');assert.equal(f.requests.length,1);assert.equal(JSON.parse(f.requests[0].options.body).fields.track,row.amantransTrack);
 });
 test('an Inferno payment uses its own stable purchase key and never merges quantities with the main warehouse',async()=>{
@@ -255,7 +255,7 @@ test('an existing automatic TMP title displays the original order date and retai
  row.batch='TMP-main';row.orderedAt=Date.parse('2026-11-10T21:00:00Z');
  assert.equal(f.ctx.amanPurchaseTitle(row),'Китай 11.11.2026');
  assert.equal(f.ctx.amanPurchaseTrack([row]),'TMP-main');
- assert.match(f.ctx.amanPurchaseTrackHtml([row]),/Временный трек · TMP-main/);
+ assert.match(f.ctx.amanPurchaseTrackHtml([row]),/>TMP-main<\/div>/);
  assert.equal(row.batch,'TMP-main');
 });
 
@@ -461,7 +461,7 @@ test('track field has one-tap draft clearing without updating a shipment or carr
  assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
  assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
  const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
- assert.match(page,/amantrans-v1\.js\?v=20261227-queue-fix/);
+ assert.match(page,/amantrans-v1\.js\?v=20261227-compact-details/);
  assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
 });
 
