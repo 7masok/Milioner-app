@@ -323,6 +323,19 @@ body:has(#purchases.active) :is(#purchases,#sheet) input[type=checkbox]{accent-c
 #purchases.active :is(.purchase-chevron,.purchase-plan-chevron,.purchase-row-total){background:var(--ad-soft);color:var(--ad-accent)}
 #purchases.active .purchase-plan-toggle .name{color:var(--text)}
 #purchases.active .purchase-plan-cost{color:var(--ad-accent)}
+#purchases .purchase-plan-heading{display:flex;gap:5px;align-items:center;min-width:0}
+#purchases .purchase-plan-heading .purchase-plan-toggle{flex:1;min-width:0;width:auto;gap:5px}
+#purchases .purchase-plan-heading .purchase-plan-toggle .grow{flex:1;min-width:0}
+#purchases .purchase-plan-heading .purchase-plan-cost{font-size:11px!important;max-width:47%!important;margin-left:2px!important;overflow-wrap:anywhere}
+#purchases .purchase-plan-heading .purchase-hidden-toggle{display:flex;align-items:center;gap:3px;flex:none;min-height:28px;margin:0;padding:3px 6px;background:var(--ad-soft);color:var(--ad-accent);font-size:11px;line-height:1.2;border-radius:9px}
+#purchases .purchase-hidden-chevron{font-size:15px;line-height:1;display:block}
+#purchases .purchase-hidden-toggle[aria-expanded="true"] .purchase-hidden-chevron{transform:rotate(180deg)}
+#purchases .purchase-hidden-panel{margin-top:6px;border-top:1px solid var(--line)}
+#purchases .purchase-hidden-panel[hidden]{display:none}
+#purchases .purchase-hidden-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12px}
+#purchases .purchase-hidden-row:last-child{border-bottom:0}
+#purchases .purchase-hidden-row .btn{font-size:11px;padding:4px 7px;margin:0;min-height:29px;white-space:nowrap}
+
 #purchases .purchase-plan .purchase-recommendation-card{display:grid;grid-template-columns:20px minmax(0,1fr) auto;column-gap:6px;row-gap:3px;align-items:center;justify-content:stretch;padding:7px 5px;border-bottom:1px solid var(--line)}
 #purchases .purchase-plan .purchase-recommendation-card:last-child{border-bottom:0}
 #purchases .purchase-recommendation-card .purchase-plan-check{grid-column:1;grid-row:1;width:19px;height:19px;margin:0;accent-color:var(--ad-accent)}

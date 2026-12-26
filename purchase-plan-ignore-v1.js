@@ -9,6 +9,7 @@ const originalRenderPurchasePlan=renderPurchasePlan;
 let lastVisibleRecommendations=[];
 let refreshingPlan=false;
 let planRefreshMessage='';
+let hiddenExpanded=false;
 
 function ignoredMap(){
   state.settings||={};
@@ -68,21 +69,39 @@ window.restorePurchasePlanProduct=function(encodedProductId){
   delete map[String(productId)];
   save();
   renderPurchasePlan();
-  const left=ignoredEntries();
-  if(left.length)window.openIgnoredPurchasePlanProducts();
-  else closeModal();
 };
 
-window.openIgnoredPurchasePlanProducts=function(){
+function renderHiddenPurchasePlan(root){
+  const heading=root.querySelector('.purchase-plan-heading');
+  const card=root.querySelector('.purchase-plan');
+  if(!heading||!card)return;
+  heading.querySelector('[data-purchase-hidden-toggle]')?.remove();
+  card.querySelector('[data-purchase-hidden-panel]')?.remove();
   const rows=ignoredEntries();
-  if(!rows.length)return alert('Скрытых товаров нет.');
-  const html=rows.map(x=>{
-    const key=encodeURIComponent(String(x.productId));
-    const date=x.hiddenAt?new Date(x.hiddenAt).toLocaleDateString('ru-RU'):'';
-    return `<div class="item row" style="margin-bottom:8px"><div class="grow"><b>${esc(x.name)}</b><div class="muted">Не предлагать к закупке${date?' · скрыто '+date:''}</div></div><button type="button" class="btn" onclick="restorePurchasePlanProduct('${key}')">Вернуть</button></div>`;
-  }).join('');
-  showSheet(`<h3>Скрытые из закупки · ${rows.length}</h3><div class="link-note">Эти товары остаются в складе, отчётах и истории, но не попадают в автоматический список «Надо купить». Вернуть рекомендацию можно вручную.</div>${html}`);
-};
+  if(!rows.length){hiddenExpanded=false;return;}
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='btn purchase-hidden-toggle';
+  button.dataset.purchaseHiddenToggle='1';
+  button.setAttribute('aria-controls','purchaseHiddenPanel');
+  button.setAttribute('aria-label','Скрытые товары: '+rows.length);
+  button.title='Скрытые товары: '+rows.length;
+  button.innerHTML=`<span>${rows.length}</span><span class="purchase-hidden-chevron" aria-hidden="true">⌄</span>`;
+  const panel=document.createElement('div');
+  panel.id='purchaseHiddenPanel';
+  panel.dataset.purchaseHiddenPanel='1';
+  panel.className='purchase-hidden-panel';
+  const paint=()=>{
+    button.setAttribute('aria-expanded',String(hiddenExpanded));
+    panel.hidden=!hiddenExpanded;
+    if(!hiddenExpanded){panel.innerHTML='';return;}
+    panel.innerHTML=rows.map(x=>`<div class="purchase-hidden-row"><b>${esc(x.name)}</b><button type="button" class="btn" onclick="restorePurchasePlanProduct('${encodeURIComponent(String(x.productId)).replace(/'/g,'%27')}')">Вернуть</button></div>`).join('');
+  };
+  button.onclick=()=>{hiddenExpanded=!hiddenExpanded;paint();};
+  heading.appendChild(button);
+  card.appendChild(panel);
+  paint();
+}
 
 function paintPlanRefresh(){
   const controls=document.getElementById('purchasePlanToolbar');
@@ -167,16 +186,7 @@ function decoratePurchasePlan(){
     right.appendChild(button);
   }
 
-  root.querySelector('[data-purchase-plan-hidden-manager]')?.remove();
-  const hidden=ignoredEntries();
-  if(hidden.length){
-    const manager=document.createElement('div');
-    manager.className='item';
-    manager.dataset.purchasePlanHiddenManager='1';
-    manager.style.marginTop='8px';
-    manager.innerHTML=`<div class="row"><b>Скрытые</b><button type="button" class="btn" style="margin-left:auto" onclick="openIgnoredPurchasePlanProducts()">Показать · ${hidden.length}</button></div>`;
-    root.appendChild(manager);
-  }
+  renderHiddenPurchasePlan(root);
   if(window.WB3_ONLY&&typeof window.wb3DecoratePurchasePlan==='function')window.wb3DecoratePurchasePlan(root,visible);
 }
 
