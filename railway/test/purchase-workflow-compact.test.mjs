@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+test('compact workflow keeps counts, cart totals, active state and stage actions with no numbers',()=>{
+ const stageRows=[{id:'cart',name:'КОРЗИНА',days:0},{id:'paid',name:'Оплачено',days:3},{id:"custom'o",name:'Алматинский склад',days:0}],groups=[{rows:[{stage:'cart',qty:2}]},{rows:[{stage:'paid'}]},{rows:[{stage:'paid'}]}],box={innerHTML:''};
+ const c={document:{getElementById:id=>id==='purchaseWorkflowBar'?box:null},purchaseWorkflow:()=>stageRows,purchaseShipmentGroups:()=>groups,purchaseWorkflowStage:x=>x.stage,purchaseStatusFilter:'stage:paid',normalizeName:x=>x.toLowerCase(),purchaseRowsCartFigures:rows=>({qty:rows.reduce((s,x)=>s+x.qty,0),value:250}),fmt:x=>x+' ₸',esc:x=>x};
+ vm.runInNewContext(html.slice(html.indexOf('function renderPurchaseWorkflowBar(){'),html.indexOf('function openPurchaseWorkflowEditor()')),c);
+ c.renderPurchaseWorkflowBar();
+ assert.equal((box.innerHTML.match(/class="purchase-stage-cell"/g)||[]).length,3);
+ assert.match(box.innerHTML,/aria-pressed="true" onclick="setPurchaseWorkflowFilter\('paid'\)"><b class="purchase-stage-name">Оплачено<\/b><span class="purchase-stage-meta">2 пост\. · 3 дн\./);
+ assert.match(box.innerHTML,/2 шт\. · 250 ₸/);
+ assert.match(box.innerHTML,/setPurchaseWorkflowFilter\('custom%27o'\)/);
+ assert.doesNotMatch(box.innerHTML,/\d+ этап|Этап \d+/);
+ assert.equal((box.innerHTML.match(/onclick="openPurchaseWorkflowEditor\(\)"/g)||[]).length,1);
+ assert.equal((box.innerHTML.match(/onclick="quickAddPurchaseWorkflowStage\(\)"/g)||[]).length,1);
+ assert.match(css,/#purchases.active .purchase-stage-grid\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+ assert.match(css,/#purchases.active .purchase-stage-cell\[aria-pressed="true"\]\{background:var\(--ad-gradient\)/);
+ assert.match(css,/body:has\(#purchases\.active\),body:has\(#prices\.active\),body:has\(#ads\.active\)\{/);
+ assert.match(css,/body:has\(#purchases\.active\) nav button\[data-view="purchases"\]\.active/);
+});
