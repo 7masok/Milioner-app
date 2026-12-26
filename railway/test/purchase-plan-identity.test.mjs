@@ -184,5 +184,32 @@ test('optional Kaspi Pay settlement import belongs to Reports, not purchase plan
   assert.doesNotMatch(purchases, /chooseKaspiPurchaseReport|data-kaspi-purchase-report/);
   assert.doesNotMatch(hideScript, /chooseKaspiPurchaseReport|kaspiPurchaseReport/);
   assert.match(reports, /data-kaspi-purchase-report onclick="chooseKaspiPurchaseReport\(\)"/);
-  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-purchases-cards/);
+  assert.match(page, /purchase-plan-ignore-v1\.js\?v=20261227-purchases-hidden/);
+});
+
+test('hidden purchases expand separately inside the renamed purchase card and restore without a modal', () => {
+  const state={settings:{purchasePlanIgnored:{a:{hidden:true,name:'А'},b:{hidden:true,name:'Б'}}}};
+  const node=()=>({dataset:{},attrs:{},children:[],innerHTML:'',setAttribute(k,v){this.attrs[k]=v;},appendChild(child){this.children.push(child);child.remove=()=>{this.children=this.children.filter(x=>x!==child)};},querySelector(s){return this.children.find(c=>s==='[data-purchase-hidden-toggle]'?c.dataset.purchaseHiddenToggle:s==='[data-purchase-hidden-panel]'?c.dataset.purchaseHiddenPanel:false)||null;}});
+  const heading=node(),card=node(),root={querySelector:s=>s==='.purchase-plan-heading'?heading:s==='.purchase-plan'?card:null,querySelectorAll:()=>[]};
+  let saves=0;
+  const ctx={state,document:{getElementById:id=>id==='purchasePlan'?root:null,createElement:node},purchaseRecommendations:()=>[],renderPurchasePlan(){},prod:()=>null,esc:String,save(){saves++;},showSheet(){throw Error('must not open separate modal')},setTimeout(){}};
+  ctx.window=ctx;vm.runInNewContext(hideScript,ctx);
+  ctx.renderPurchasePlan();
+  let button=heading.children[0],panel=card.children[0];
+  assert.equal(button.attrs['aria-expanded'],'false');assert.equal(panel.hidden,true);
+  assert.match(button.innerHTML,/<span>2<\/span>/);
+  button.onclick();assert.equal(button.attrs['aria-expanded'],'true');assert.equal(panel.hidden,false);
+  assert.match(panel.innerHTML,/restorePurchasePlanProduct\('a'\)/);assert.equal(saves,0);
+  ctx.restorePurchasePlanProduct('a');
+  button=heading.children[0];panel=card.children[0];
+  assert.equal(button.attrs['aria-expanded'],'true');assert.match(button.innerHTML,/<span>1<\/span>/);
+  assert.doesNotMatch(panel.innerHTML,/restorePurchasePlanProduct\('a'\)/);assert.equal(saves,1);
+  button.onclick();assert.equal(panel.hidden,true);
+  ctx.restorePurchasePlanProduct('b');assert.equal(heading.children.length,0);assert.equal(card.children.length,0);
+  assert.equal(saves,2);
+  const purchases=page.match(/<section id="purchases"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.doesNotMatch(purchases,/Новая закупка вручную|Приход сразу на склад/);
+  assert.match(page,/\['purchase','Новая закупка',''\],\['arrival','Приход сразу',''\]/);
+  assert.equal((page.match(/<div class="name">Закупка<\/div>/g)||[]).length,2);
+  assert.doesNotMatch(hideScript,/purchasePlanHiddenManager|openIgnoredPurchasePlanProducts/);
 });
