@@ -441,3 +441,19 @@ test('a single confirmed-track match offers one click on a saved purchase, never
  assert.doesNotMatch(f.ctx.amanPurchaseTrackHtml([rows[0]]),/linkSuggestedPurchaseSharedDelivery|Связать с|Такой трек уже указан/);
  assert.equal(f.calls.saved,0);
 });
+
+test('track field has one-tap draft clearing without updating a shipment or carrier',()=>{
+ const f=fixture(),row=f.ctx.state.purchases[0];row.amantransTrack='OLD-TRACK';
+ const before=JSON.stringify(f.ctx.state);
+ const html=f.ctx.amanPurchaseTrackField([row]);
+ assert.match(html,/class="aman-track-field"/);
+ assert.match(html,/id="amanPurchaseTrackInput" value="OLD-TRACK"/);
+ assert.match(html,/type="button" class="aman-track-clear"[^>]*onclick="amanClearPurchaseTrack\(\)">×<\/button>/);
+ const input=f.field('amanPurchaseTrackInput'),warning=f.field('amanDuplicateTrackWarning');input.value='OLD-TRACK';warning.innerHTML='Прежнее предупреждение';
+ f.ctx.amanClearPurchaseTrack();
+ assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
+ assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
+ const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ assert.match(page,/amantrans-v1\.js\?v=20261227-track-clear/);
+ assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
+});
