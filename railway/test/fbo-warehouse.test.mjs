@@ -84,3 +84,20 @@ test('legacy unit-cost-only lots keep proportional value when split for FBO',()=
  const other=fixture();delete other.purchases[0].buyTotal;other.purchases[0].unitCost=5;createDraft(other,request('cost-part-00001',5),resolver(other),'Ozon');dispatchDraft(other,'cost-part-00001',remote(5));assert.equal(other.purchases.find(p=>p.id==='wh').buyTotal,75);assert.equal(other.purchases.find(p=>p.id.startsWith('fbo-lot-')).buyTotal,25);
 });
 test.after(()=>pool.end());
+
+test('warehouse dashboard and planner overlay subtract only eligible direction reservations and allocate free stock to the additional plan',()=>{
+ const s={products:[{id:'p',name:'Вольтметр 220',ozon:'3596471680',stock:10}],purchases:[{id:'wh',productId:'p',qty:150,status:'at_warehouse'}],reservations:[],settings:{}};
+ const draft=createDraft(s,{id:'reserve-voltmeter',lines:[{sku:'3596471680',clusterKey:'id:10',cluster:'Ростов',qty:140}]},resolver(s),'Ozon').draft;
+ for(const r of draft.rows)r.orderId='900';
+ const item=(id,cluster)=>({sku:'3596471680',clusterId:id,cluster,stock:0,daily:1});
+ const plans=[{item:item('10','Ростов'),qty:73,pack:1,missing:null},{item:item('20','Екатеринбург'),qty:6,pack:1,missing:null}];
+ const shipment={id:'s1',source:'Ozon API',orderId:'900',sku:'3596471680',clusterId:'10',cluster:'Ростов',qty:140,ozonState:'READY_TO_SUPPLY',status:'pending'};
+ const data={plans,shipments:[shipment],catalog:[{sku:'3596471680'}]},context={ready:true,revision:9,state:s,stockRows:[]};
+ const before=JSON.stringify({data,s}),out=enrichWarehouseDashboard(data,context,'Ozon');
+ assert.equal(out.plans[0].qty,0);assert.equal(out.plans[0].grossQty,73);assert.equal(out.plans[0].reservedQty,140);assert.equal(out.plans[0].warehouseShortage,0);assert.equal(out.plans[0].warehouseSuggested,0);
+ assert.equal(out.plans[1].qty,6);assert.equal(out.plans[1].warehouseAvailable,20);assert.equal(out.plans[1].warehouseSuggested,6);assert.equal(out.plans[1].warehouseShortage,0);
+ assert.equal(out.warehouse.reservedDirections[0].creditQty,140);assert.equal(out.shipments[0].status,'pending');
+ assert.equal(JSON.stringify({data,s}),before);
+ const prep={plans,state:{items:plans.map(p=>p.item),shipments:[shipment],ownStocks:[],productNames:{}},configHash:'stable'},apk=enrichPreparedWithWarehouse(prep,context,'Ozon');
+ assert.equal(apk.plans[0].qty,0);assert.equal(apk.plans[1].allocated,6);assert.equal(apk.configHash,'stable');
+});
