@@ -329,8 +329,8 @@
  };
  function connectedCard(){return '<b>Aman Trans</b><div class="muted">'+(loaded?snapshot.connected?'Подключён '+esc(snapshot.phoneHint||''):'Не подключён':'Доставки из Китая')+'</div><button type="button" class="btn full" onclick="openAmanTrans()">'+(snapshot.connected?'Отправления и доставка':'Подключить Aman Trans')+'</button><button type="button" class="btn full" onclick="openPurchaseWorkflowEditor()">Привязать этапы</button>';}
  function install(){document.getElementById('amanPurchases')?.remove?.();if(!document.getElementById('amanSettings')){const root=document.getElementById('settings');if(root){const box=document.createElement('div');box.id='amanSettings';box.className='item';root.append(box);}}paint();}
- function paint(){for(const el of document.querySelectorAll('[data-aman-shipment]')){const key=decodeURIComponent(el.dataset.amanShipment),items=typeof state!=='undefined'?(state.purchases||[]).filter(x=>String(x.shipmentId||x.id||'')===key):[];el.outerHTML=amanShipmentHtml(key,items);}const box=document.getElementById('amanSettings');if(box)box.innerHTML=connectedCard();}
- window.amanShipmentHtml=function(key,items){
+ function paint(){for(const el of document.querySelectorAll('[data-aman-shipment]')){const key=decodeURIComponent(el.dataset.amanShipment),items=typeof state!=='undefined'?(state.purchases||[]).filter(x=>String(x.shipmentId||x.id||'')===key):[];el.outerHTML=amanShipmentHtml(key,items,el.dataset.amanExpanded==='1');}const box=document.getElementById('amanSettings');if(box)box.innerHTML=connectedCard();}
+ window.amanShipmentHtml=function(key,items,expanded=false){
   const row=linkedShipment(items),requested=items.some(x=>x.amantransAutoRequestedAt);
   const error=row&&items.every(item=>normalizedTrack(rowTrack(item))===normalizedTrack(row.track)&&(!item.amantransPendingTrack||normalizedTrack(item.amantransPendingTrack)===normalizedTrack(row.track)))?null:sendErrors.get(key);
   const label=sending.has(key)?'Синхронизирую трек…':error?error:row?row.statusLabel+(snapshot.lastError?' · нет обновления':'')
@@ -350,9 +350,9 @@
     +(ready&&changed?'<button type="button" class="btn" onclick="amanReviewShipmentData(\''+enc(key)+'\')">Сверить название и сумму</button>':'')
     +'</details>';
   }
-  return '<div class="aman-shipment" data-aman-shipment="'+enc(key)+'">'+(label?'<div class="muted">Aman Trans · '+esc(label)
+  return '<div class="aman-shipment" data-aman-shipment="'+enc(key)+'" data-aman-expanded="'+(expanded?'1':'0')+'">'+(label?'<div class="muted">Aman Trans · '+esc(label)
    +(row?' · '+esc(row.name||'Без названия')+' · доставка '+money(row.totalKzt):'')+'</div>':'')+details
-   +(rebindTarget(items)?'<button type="button" class="btn full" onclick="event.stopPropagation();openAmanRebind(\''+enc(key)+'\')">Сменить отправление Aman Trans</button>':'')+'</div>';
+   +(expanded&&rebindTarget(items)?'<button type="button" class="btn full" onclick="event.stopPropagation();openAmanRebind(\''+enc(key)+'\')">Сменить отправление Aman Trans</button>':'')+'</div>';
  };
  function rebindTarget(items){
   const row=items[0],id=String(row?.amantransOrderId||''),track=purchaseTrack(items);
