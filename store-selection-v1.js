@@ -65,7 +65,33 @@
  const stores=['Kaspi','WB','WB2','WB3','Ozon'],labels={Kaspi:'Kaspi',WB:'WB1',WB2:'WB2',WB3:'WB3',Ozon:'Ozon'},fields={Kaspi:'kaspi',WB:'wb',WB2:'wb2',WB3:'wb3',Ozon:'ozon'};
  const initialHome=selectedOrderMarket,initialAccount=selectedWbAccount,legacyInferno=new URLSearchParams(location.search).get('warehouse')==='inferno';
  const defaults=['Kaspi','WB','WB2','Ozon'],selection=new Map();
+ let purchaseWarehouseFilter=localStorage.getItem('sklad_purchase_warehouse_v1')||'all';
+ function purchaseWarehouseOptions(){return [{key:'all',name:'Все склады'},...productWarehouses()];}
+ function currentPurchaseWarehouse(){
+  return purchaseWarehouseOptions().some(w=>w.key===purchaseWarehouseFilter)?purchaseWarehouseFilter:'all';
+ }
+ function matchesPurchaseWarehouse(product){
+  const scope=currentPurchaseWarehouse();
+  return scope==='all'||productWarehouseKey(product)===scope;
+ }
+ function syncPurchaseWarehouseFilter(){
+  const bar=document.getElementById('purchaseWarehouseFilterBar'),select=document.getElementById('purchaseWarehouseFilter');
+  if(!bar||!select)return;
+  bar.hidden=false;
+  const markup=purchaseWarehouseOptions().map(w=>'<option value="'+esc(w.key)+'">'+esc(w.name)+'</option>').join('');
+  if(select.dataset.options!==markup){select.innerHTML=markup;select.dataset.options=markup;}
+  select.value=currentPurchaseWarehouse();
+ }
+ window.setPurchaseWarehouseFilter=function(scope){
+  if(!purchaseWarehouseOptions().some(w=>w.key===scope))scope='all';
+  purchaseWarehouseFilter=scope;localStorage.setItem('sklad_purchase_warehouse_v1',scope);
+  purchasePage=1;purchasePlanSelection.clear();renderPurchases();
+ };
+
  window.selectedStoreIds=function(section='home'){
+  // Existing refresh paths use this list only to decide which saved
+  // marketplace sources are needed; purchases themselves use accounting locations.
+  if(section==='purchases'){const scope=currentPurchaseWarehouse();return scope==='all'?stores.slice():scope==='inferno'?['WB3']:defaults.slice();}
   if(!selection.has(section)){let saved;try{saved=JSON.parse(localStorage.getItem('sklad_stores_v2_'+section)||'null')}catch{}
    let fallback=defaults;if(section==='home'&&initialHome!=='all')fallback=initialHome==='WB'?(initialAccount==='all'?['WB','WB2']:[initialAccount]):[initialHome];if(section==='reports'){const old=localStorage.getItem('milioner_report_market_v1');if(stores.includes(old))fallback=[old];}selection.set(section,new Set(Array.isArray(saved)?saved.filter(s=>stores.includes(s)):fallback));}
   return [...selection.get(section)];
@@ -94,6 +120,7 @@
   return false;
  };
  window.productMatchesSelectedStores=function(p,section){
+  if(section==='purchases')return matchesPurchaseWarehouse(p);
   if(section==='products'&&!isWarehouseCatalogProduct(p))return false;
   if(section==='products'&&productUnlinkedOnly)return productLinkedMarkets(p).length===0;
   const ids=selectedStoreIds(section),child=String(p.id||'').startsWith('inferno:');
@@ -112,7 +139,7 @@
   localStorage.setItem('sklad_stores_v2_products',JSON.stringify(defaults));
  };
  window.toggleStoreSelection=function(section,market){
-  if(!stores.includes(market))return;selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
+  if(section==='purchases'||!stores.includes(market))return;selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
   localStorage.setItem('sklad_stores_v2_'+section,JSON.stringify([...set]));
   if(section==='home'){selectedOrderMarket='all';selectedWbAccount='all';orderPage=1;renderMarketplaceOrders();}
   if(section==='products'){
@@ -121,9 +148,8 @@
    if(!set.has('Ozon'))productFboOnly=false;productPage=1;renderProducts(false);
   }
   if(section==='reports'){window.renderSelectedStoreReports?.();}
-  if(section==='purchases')renderPurchases();
   if(section==='movement')renderMovement();
-  paintStoreSelection(section,document.getElementById({home:'orderStoreSelection',products:'productStoreTabs',reports:'reportMarketTabs',purchases:'purchaseStoreSelection',movement:'movementStoreSelection'}[section]));
+  paintStoreSelection(section,document.getElementById({home:'orderStoreSelection',products:'productStoreTabs',reports:'reportMarketTabs',movement:'movementStoreSelection'}[section]));
  };
  // API federation is installed before auth/startup. Native forms keep their
  // existing revision protocol, while the server splits writes by warehouse.
@@ -185,11 +211,14 @@
   }
   return applySnapshot(snapshot,...args);
  };
- for(const section of ['purchases','movement']){
-  const root=document.getElementById(section);if(!root)continue;const row=document.createElement('div');row.id=section==='purchases'?'purchaseStoreSelection':'movementStoreSelection';row.className='market-tabs store-multi-tabs';root.prepend(row);paintStoreSelection(section,row);
- }
+ const movementRoot=document.getElementById('movement');
+ if(movementRoot){const row=document.createElement('div');row.id='movementStoreSelection';row.className='market-tabs store-multi-tabs';movementRoot.prepend(row);paintStoreSelection('movement',row);}
  const groups=purchaseShipmentGroups;
- purchaseShipmentGroups=function(...args){return groups(...args).filter(g=>g.rows.some(row=>productMatchesSelectedStores(prod(row.productId)||{id:row.productId},'purchases')));};
+ // Preserve entire shipments (including mixed legacy shipments), rather
+ // than truncating the rows used for delivery totals and editing.
+ purchaseShipmentGroups=function(...args){return groups(...args).filter(g=>currentPurchaseWarehouse()==='all'||g.rows.some(row=>matchesPurchaseWarehouse(prod(row.productId)||{id:row.productId||row.id})));};
+ const renderWarehousePurchases=renderPurchases;
+ renderPurchases=function(...args){syncPurchaseWarehouseFilter();return renderWarehousePurchases(...args)};
  const movement=renderMovement;
  renderMovement=function(...args){const all=state.movements;state.movements=all.filter(row=>productMatchesSelectedStores(prod(row.productId)||{id:row.productId},'movement'));try{return movement(...args);}finally{state.movements=all;}};
  // Retain Inferno's deficit calculation, including exact FBO sizes and paid
@@ -223,12 +252,12 @@
  window.refreshPurchaseWb3Inventory=loadInventory;
  const recommendations=purchaseRecommendations;
  purchaseRecommendations=function(){
-  const main=recommendations().filter(r=>!String(r.productId).startsWith('inferno:')&&productMatchesSelectedStores(r.product,'purchases'));
+  const main=recommendations().filter(r=>!String(r.productId).startsWith('inferno:')&&matchesPurchaseWarehouse(r.product||prod(r.productId)||{id:r.productId}));
   if(!selectedStoreIds('purchases').includes('WB3')||!Number(inventory.fetchedAt)){window.__lastPurchaseRecommendations=main;return main;}
   const cover=Math.max(25,Number(state.settings.infernoSettings?.purchaseCoverDays)||purchaseCoverDays()),since=reportPeriodStart(cover),until=reportPeriodEnd(cover),demand=new Map();
   for(const order of state.wbOrderFeed||[]){if(order.market!=='WB3'||Number(order.creationDate)<since||Number(order.creationDate)>=until||['cancel','return','returnDefective'].includes(order.orderStatus)||marketplaceLifecycleStage('WB3',order.status,order.state)==='cancelled')continue;const p=prod(order.productId);if(!p)continue;for(const part of isBundleProduct(p)?bundleComponents(p):[{productId:p.id,qty:1}])demand.set(String(part.productId),(demand.get(String(part.productId))||0)+Math.max(0,Number(order.qty)||0)*part.qty);}
   const child=[];
-  for(const p of stockProducts().filter(p=>String(p.id).startsWith('inferno:'))){
+  for(const p of stockProducts().filter(p=>String(p.id).startsWith('inferno:')&&matchesPurchaseWarehouse(p))){
    const qtyDemand=demand.get(String(p.id))||0;if(!qtyDemand||state.settings.purchasePlanIgnored?.[p.id]?.hidden)continue;
    const fbo=infernoFbo(p);if(fbo===null)continue;
    const local=productAvailableStock(p),timeline=purchaseInboundTimeline(p.id).filter(x=>purchaseWorkflowStage(x.row)!=='cart').map(x=>({...x,qty:x.status==='at_warehouse'?purchaseWarehouseQty(x.row):x.qty})),inbound=timeline.reduce((n,x)=>n+x.qty,0),qty=Math.max(0,Math.ceil(qtyDemand-local-fbo-inbound));if(!qty)continue;

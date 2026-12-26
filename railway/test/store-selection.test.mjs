@@ -5,7 +5,7 @@ import {splitWarehouses} from '../src/unified-warehouse-model.js';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../../store-selection-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
-function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
+function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommendations=[]}={}){
  const elements=new Map(),requests=[],calls={renders:0};
  const element={innerHTML:'',classList:{add(){},toggle(){}},setAttribute(){}};elements.set('orderStoreSelection',{...element});
  const ctx={URL,URLSearchParams,Response,AbortController,Date,Number,String,Math,Map,Set,JSON,
@@ -21,7 +21,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false}={}){
   esc:value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;'),
   normalizeName:x=>String(x??'').trim().toLowerCase(),rememberProductUi(){},
   normalizeWarehouseSnapshot:s=>({...s}),renderMarketplaceOrders(){calls.renders++;},renderIntegrationStatus(){},renderProducts(){},renderPurchases(){},renderPurchasePlan(){},renderMovement(){},
-  purchaseShipmentGroups:()=>[],purchaseRecommendations:()=>[],productForm:()=>'<h3>Добавить товар</h3>',validateProductMarketplaceSkus:()=>true,
+  purchaseShipmentGroups:()=>shipments,purchaseRecommendations:()=>recommendations,purchasePage:1,purchasePlanSelection:new Set(),productForm:()=>'<h3>Добавить товар</h3>',validateProductMarketplaceSkus:()=>true,
   startAppRuntime(){},applyWarehouseSnapshot:s=>{ctx.state=s;},save(){throw Error('selection must not save warehouse');},
   prod:id=>ctx.state.products.find(p=>p.id===id),purchaseCoverDays:()=>25,reportPeriodStart:()=>1,reportPeriodEnd:()=>100,
   isBundleProduct:()=>false,marketplaceLifecycleStage:()=> 'new',stockProducts:()=>ctx.state.products,
@@ -88,11 +88,36 @@ test('a main-only response from a legacy editor retains Inferno instead of treat
  assert.deepEqual(Array.from(f.ctx.state.products,x=>x.id),['new-main','inferno:child']);assert.equal(f.ctx.state.settings.unifiedWarehouseVersion,1);
 });
 test('Inferno procurement uses its exact FBO size and subtracts own free stock and paid inbound',async()=>{
- const f=fixture();f.ctx.toggleStoreSelection('purchases','WB3');const p=f.ctx.prod('inferno:child');p.reserved=2;
+ const f=fixture();f.ctx.setPurchaseWarehouseFilter('inferno');const p=f.ctx.prod('inferno:child');p.reserved=2;
  f.ctx.state.wbOrderFeed=[{market:'WB3',productId:p.id,qty:50,creationDate:50}];f.ctx.state.purchases=[{id:'inferno:p',productId:p.id,qty:10,status:'to_me',workflowStageId:'paid'}];
  f.ctx.startAppRuntime();await new Promise(resolve=>setTimeout(resolve,0));
  const [row]=f.ctx.purchaseRecommendations();assert.equal(row.qty,24);assert.equal(row.fbo,12);assert.equal(row.inbound,10);assert.equal(f.ctx.__lastPurchaseRecommendations[0].qty,24);
 });
+test('purchase stages precede accounting warehouse selector and marketplace tabs are not created',()=>{
+ const section=html.slice(html.indexOf('<section id="purchases"'),html.indexOf('</section>',html.indexOf('<section id="purchases"')));
+ assert.doesNotMatch(section,/<h2[^>]*>Закупки|purchaseStoreSelection|ozonFboSuppliesBtn/);
+ assert.match(section,/id="purchaseWorkflowBar"[\s\S]*id="purchaseWarehouseFilter"[\s\S]*id="purchasePlan"/);
+ assert.doesNotMatch(code,/purchaseStoreSelection/);
+});
+test('purchases select accounting warehouse independently of old store preferences and keep whole shipments',()=>{
+ const main={id:'main',stock:6},other={id:'bay',stockWarehouseKey:'loc-bay'},inferno={id:'inferno:child'};
+ const rows=[{key:'a',rows:[{productId:main.id}]},{key:'b',rows:[{productId:other.id}]},{key:'c',rows:[{productId:inferno.id}]},{key:'mixed',rows:[{productId:main.id},{productId:other.id}]}];
+ const recs=[main,other].map(product=>({productId:product.id,product,qty:3}));
+ const saved=new Map([['sklad_stores_v2_purchases',JSON.stringify(['Kaspi'])]]),f=fixture(saved,{shipments:rows,recommendations:recs});
+ f.ctx.state.products.push(other);f.ctx.state.settings.extraProductWarehouses=[{key:'loc-bay',name:'Байстор'}];
+ f.elements.set('purchaseWarehouseFilterBar',{});f.elements.set('purchaseWarehouseFilter',{dataset:{}});
+ f.ctx.renderPurchases();const e=f.elements.get('purchaseWarehouseFilter');assert.match(e.innerHTML,/>Все склады<.*>Основной<.*>Инферно<.*>Байстор/);assert.equal(e.value,'all');
+ assert.deepEqual(Array.from(f.ctx.purchaseShipmentGroups(),g=>g.key),['a','b','c','mixed']);assert.deepEqual(Array.from(f.ctx.selectedStoreIds('purchases')),['Kaspi','WB','WB2','WB3','Ozon']);
+ f.ctx.purchasePlanSelection.add('main');f.ctx.purchasePage=4;f.ctx.setPurchaseWarehouseFilter('loc-bay');
+ assert.equal(e.value,'loc-bay');assert.equal(f.ctx.purchasePage,1);assert.equal(f.ctx.purchasePlanSelection.size,0);assert.equal(saved.get('sklad_purchase_warehouse_v1'),'loc-bay');
+ assert.deepEqual(Array.from(f.ctx.purchaseShipmentGroups(),g=>g.key),['b','mixed']);assert.equal(f.ctx.purchaseShipmentGroups()[1].rows.length,2);
+ assert.deepEqual(Array.from(f.ctx.purchaseRecommendations(),g=>g.productId),['bay']);
+ assert.deepEqual(Array.from(f.ctx.selectedStoreIds('purchases')),['Kaspi','WB','WB2','Ozon']);
+ f.ctx.setPurchaseWarehouseFilter('inferno');assert.deepEqual(Array.from(f.ctx.purchaseShipmentGroups(),g=>g.key),['c']);assert.deepEqual(Array.from(f.ctx.selectedStoreIds('purchases')),['WB3']);
+ f.ctx.toggleStoreSelection('home','WB3');assert.equal(e.value,'inferno');assert.deepEqual(Array.from(f.ctx.purchaseShipmentGroups(),g=>g.key),['c']);assert.equal(f.requests.length,0);
+ f.ctx.setPurchaseWarehouseFilter('all');assert.equal(f.ctx.purchaseShipmentGroups().length,4);
+});
+
 test('order totals never label an unknown or foreign WB3 currency as tenge',()=>{
  const context={String,Number,Math,marketplaceLifecycleStage:()=> 'new',isPendingMarketplaceLine:()=>false};
  const line=html.split('\n').find(l=>l.startsWith('function marketplaceOrderTotals('));vm.createContext(context);vm.runInContext(line,context);
