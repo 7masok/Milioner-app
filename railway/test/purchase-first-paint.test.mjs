@@ -97,6 +97,32 @@ test('collapsed purchases show only the first product and expandable remaining c
   assert.match(actions,/openPurchaseSharedDelivery\('cart'\)[^>]*>Общ. доставка<\/button>/);
   assert.match(actions,/exportPurchasePdf\('saved','cart',this\)[^>]*>PDF<\/button>/);
   assert.equal((actions.match(/<button /g)||[]).length,3);
+  // Only the shipment header carries the repeated stage badge.
+  const productMarkup=list.innerHTML.match(/<div class="purchase-compact-product">([\s\S]*?)<\/div><\/div><\/div>/)?.[1];
+  assert.ok(productMarkup);
+  assert.doesNotMatch(productMarkup,/<span class="badge/);
+  ctx.window.amanRebindButtonHtml=()=>'<button class="btn aman-rebind-button">Aman Trans</button>';
+  ctx.renderPurchases({listOnly:true});
+  assert.match(list.innerHTML,/<div class="purchase-compact-actions">[^]*?PDF<\/button><span data-aman-rebind-slot><button class="btn aman-rebind-button">Aman Trans<\/button>/);
+  // A partial shipment keeps different row statuses instead of hiding important information.
+  rows[1].status='received';rows[1].workflowStageId='received';
+  ctx.renderPurchases({listOnly:true});
+  assert.match(list.innerHTML,/Частично в продаже/);
+  assert.match(list.innerHTML,/Модель Б<\/div><span class="badge ok">В продаже/);
+  rows[1].status='to_forwarder';rows[1].workflowStageId='cart';
+  const delay={textContent:'',pressed:'',classList:{toggle(){}},setAttribute(name,value){this.pressed=value}};
+  const oldGet=ctx.document.getElementById;
+  ctx.document.getElementById=id=>id==='purchaseDelayFilter'?delay:oldGet(id);
+  ctx.renderPurchases({listOnly:true});
+  assert.equal(delay.textContent,'Опаздывают · 0');assert.equal(delay.pressed,'false');
+  ctx.purchaseDelayOnly=true;ctx.renderPurchases({listOnly:true});
+  assert.equal(delay.textContent,'Опаздывают · 0');assert.equal(delay.pressed,'true');assert.match(list.innerHTML,/Нет опаздывающих поставок/);
+  ctx.purchaseGroupDelayDays=g=>g.key==='cart'?3:0;
+  ctx.renderPurchases({listOnly:true});
+  assert.equal(delay.textContent,'Опаздывают · 1');assert.doesNotMatch(list.innerHTML,/Модель В/);
+  ctx.purchaseDelayOnly=false;ctx.purchaseGroupDelayDays=()=>0;ctx.renderPurchases({listOnly:true});
+  assert.match(html,/purchase-sort-toolbar .purchase-delay-filter\{display:block/);
+
   assert.match(html,/purchase-compact-actions\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,1.22fr\) minmax\(0,.52fr\)/);
   assert.match(list.innerHTML,/Закуп <b>700<\/b>/);
   assert.match(list.innerHTML,/Без дост. <b>100<\/b>\/шт/);
