@@ -44,7 +44,7 @@ test('purchase plan reuses calculated rows and collapses without a full redraw',
 
 function recommendationFixture(){
  const state={settings:{purchaseCoverDays:25},products:[{id:'p',name:'Новый товар',stock:0}],purchases:[],reservations:[],kaspiOrderFeed:[],wbOrderFeed:[],ozonOrderFeed:[]};
- const ctx=vm.createContext({state,Date,Map,Infinity,prod:id=>state.products.find(p=>p.id===id),isBundleProduct:p=>p?.kind==='bundle',bundleComponents:p=>p?.components||[],stockProducts:()=>state.products.filter(p=>p.kind!=='bundle'),reportPeriodStart:()=>Date.now()-25*86400000,reportPeriodEnd:()=>Date.now()+86400000,marketplaceLifecycleStage:(_market,status)=>status==='CANCELLED'?'cancelled':'delivery',productAvailableStock:p=>Math.max(0,p.stock-state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0)),purchaseRemainingDeliveryDays:()=>5});
+ const ctx=vm.createContext({state,Date,Map,Infinity,prod:id=>state.products.find(p=>p.id===id),isBundleProduct:p=>p?.kind==='bundle',bundleComponents:p=>p?.components||[],stockProducts:()=>state.products.filter(p=>p.kind!=='bundle'),reportPeriodStart:()=>Math.floor(Date.now()/86400000)*86400000-24*86400000,reportPeriodEnd:()=>Math.floor(Date.now()/86400000)*86400000+86400000,marketplaceLifecycleStage:(_market,status)=>status==='CANCELLED'?'cancelled':'delivery',productAvailableStock:p=>Math.max(0,p.stock-state.reservations.filter(r=>r.active&&r.productId===p.id).reduce((n,r)=>n+r.qty,0)),purchaseRemainingDeliveryDays:()=>5});
  const fn=name=>sourceLines.find(l=>l.startsWith('function '+name+'('));
  vm.runInContext([constants,coverFunction,batchFunction,...['purchaseStatus','purchaseWarehouseQty','purchaseInboundTimeline','purchaseDemandByProduct','purchaseDemandQty','purchaseForecast','purchaseLastUnitCost','purchaseRecommendation'].map(fn),html.slice(html.indexOf('function purchaseRecommendations(){'),html.indexOf('\nfunction fifoLots('))].join('\n'),ctx);
  return{state,ctx,single:()=>ctx.purchaseRecommendation(state.products[0]),all:()=>ctx.purchaseRecommendations()};
@@ -65,4 +65,43 @@ test('ordinary demand keeps full-batch math and bundles remain excluded',()=>{
 test('the actual purchase row explains zero demand without Infinity or a fabricated daily forecast',()=>{
  const f=recommendationFixture(),box={innerHTML:''};Object.assign(f.ctx,{document:{getElementById:id=>id==='purchasePlan'?box:null},purchasePlanSelection:new Set(),purchasePlanCollapsed:false,syncPurchasePlanSelection(){},fmt:String,esc:String});
  vm.runInContext(sourceLines.find(l=>l.startsWith('function renderPurchasePlan()')),f.ctx);f.ctx.renderPurchasePlan();assert.match(box.innerHTML,/Купить 1/);assert.match(box.innerHTML,/продаж за 25 дн. нет/);assert.doesNotMatch(box.innerHTML,/Infinity|NaN|продажи 0\.0\/день/);
+});
+
+test('forecast looks back past stockouts to collect the full configured number of days',()=>{
+ const f=recommendationFixture(),D=86400000,today=Math.floor(Date.now()/D)*D,start=today-36*D;
+ f.state.settings.purchaseCoverDays=37;f.ctx.reportPeriodStart=()=>start;f.ctx.reportPeriodEnd=()=>today+D;
+ const product=f.state.products[0];product.stock=10;
+ const movement=(date,before,after)=>({productId:'p',date,type:'инвентаризация',qty:after-before,stockBalance:{version:1,productId:'p',date,type:'инвентаризация',scope:'sale',qty:after-before,before,after}});
+ f.state.movements=[movement(start+10*D,5,0),movement(start+20*D,0,10)];
+ f.state.kaspiOrderFeed=[{productId:'p',creationDate:start+3*D,qty:27},{productId:'p',creationDate:start-10*D,qty:10},{productId:'p',creationDate:start-11*D,qty:99}];
+ const forecast=f.ctx.purchaseForecast(product,f.ctx.purchaseDemandByProduct(37),37);
+ assert.equal(forecast.days,37);assert.equal(forecast.spanDays,47);assert.equal(f.ctx.purchaseDemandByProduct(37).requestedAfter,start-10*D);assert.equal(forecast.daily,1);assert.equal(forecast.required(7),7);
+ for(const row of [f.single(),f.all()[0]]){assert.equal(row.sampleDays,37);assert.equal(row.spanDays,47);assert.equal(row.daily,1);assert.equal(row.qty,37);}
+ // An order on a day of apparent zero stock is evidence against excluding that day.
+ f.state.kaspiOrderFeed.push({productId:'p',creationDate:start+14*D,qty:1});
+ assert.equal(f.ctx.purchaseForecast(product,f.ctx.purchaseDemandByProduct(37),37).spanDays,46);
+ f.state.kaspiOrderFeed[1].fulfillment='FBO';
+ assert.equal(f.ctx.purchaseForecast(product,f.ctx.purchaseDemandByProduct(37),37).spanDays,37);
+ delete f.state.kaspiOrderFeed[1].fulfillment;
+ // Unknown or broken history is not treated as zero stock.
+ f.ctx.purchaseOrderCoverageStart=start;
+ assert.equal(f.ctx.purchaseForecast(product,f.ctx.purchaseDemandByProduct(37),37).days,28);
+ f.state.movements[1].stockBalanceInvalidated=true;
+ assert.equal(f.ctx.purchaseForecast(product,f.ctx.purchaseDemandByProduct(37),37).days,37);
+});
+
+test('a confirmed zero balance for all of today extends the window one day; requesting older data is not repeated',()=>{
+ const f=recommendationFixture(),D=86400000,today=Math.floor(Date.now()/D)*D,start=today-36*D;
+ f.state.settings.purchaseCoverDays=37;f.ctx.reportPeriodStart=()=>start;f.ctx.reportPeriodEnd=()=>today+D;
+ f.state.movements=[{productId:'p',date:today,type:'инвентаризация',qty:-1,stockBalance:{version:1,productId:'p',date:today,type:'инвентаризация',scope:'sale',qty:-1,before:1,after:0}}];
+ const forecast=f.ctx.purchaseForecast(f.state.products[0],f.ctx.purchaseDemandByProduct(37),37);
+ assert.equal(forecast.days,37);assert.equal(forecast.spanDays,38);
+ const fn=sourceLines.find(l=>l.startsWith('function orderFeedAfterTimestamp('));
+ Object.assign(f.ctx,{orderPeriodMode:'today',purchaseOrderCoverageStart:0,purchaseOrderAttemptedStart:Infinity,purchaseOrderAttemptedAt:0});
+ vm.runInContext(fn,f.ctx);
+ // Simulate a longer history gap, and confirm a warm cache uses the ordinary recent query.
+ const oldest=today-60*D;f.ctx.purchaseDemandByProduct=()=>({requestedAfter:oldest});
+ assert.equal(f.ctx.orderFeedAfterTimestamp(),oldest);
+ f.ctx.purchaseOrderCoverageStart=oldest;
+ assert.ok(f.ctx.orderFeedAfterTimestamp()>oldest);
 });

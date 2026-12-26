@@ -26,13 +26,13 @@ export function arrivalDays(row, settings = {}, now = Date.now()) {
 
 // Complete Almaty calendar days. Do not treat missing history as stockout.
 export const demandWindow = now => Math.floor((now+5*3600000)/DAY)*DAY-5*3600000-30*DAY;
-export function zeroStockDays(product, movements, start, end, now) {
+export function zeroStockDays(product, movements, start, end, now, includeObservedToday=false) {
   const zero=new Set();
   if(product.stock==null||product.stock===''||!Number.isSafeInteger(Number(product.stock)))return zero;
   let balance=Number(product.stock),cursor=now;
   const rows=movements.filter(m=>String(m.productId)===String(product.id)&&Number(m.date)<=now&&
     (m.stockScope||m.stockBalance?.scope||'sale')==='sale').sort((a,b)=>Number(b.date)-Number(a.date));
-  function mark(from,to){if(balance!==0)return;for(let d=start;d<end;d+=DAY)if(d>=from&&d+DAY<=to)zero.add(d);}
+  function mark(from,to){if(balance!==0)return;for(let d=start;d<end;d+=DAY)if(d>=from&&(includeObservedToday?Math.min(d+DAY,now):d+DAY)<=to&&d<=now)zero.add(d);}
   for(let i=0;i<rows.length;){
     const stamp=Number(rows[i].date),group=[];
     do{group.push(movementBalance(rows[i++]));}while(i<rows.length&&Number(rows[i].date)===stamp);
