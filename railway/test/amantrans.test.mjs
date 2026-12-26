@@ -304,3 +304,30 @@ test('an existing accepted parcel replaces the short-track link without writing 
  assert.equal(purchase.qty,50);
  assert.equal(purchase.buyTotal,24104);
 });
+
+test('over 200 historical purchase receipts do not block a new registration or lose old bindings',async()=>{
+ const f=fixture();await f.connect();
+ for(let i=0;i<210;i++)f.stored.operations['historical-'+i]={purchaseKey:'old-'+i,orderId:String(1000+i),state:'done',fields:{track_code:'OLD-'+i},lastTrack:'OLD-'+i,at:1};
+ const prev=structuredClone(f.stored.operations);
+ const body={purchaseKey:'new-500',fields:{name:'Новая поставка',track:'TMP-NEW500',priceUsd:8855,amount:35,shippingMethod:'Avto'}};
+ const created=await f.service.registerPurchase(body);
+ assert.equal(created.createdOrderId,'15');
+ assert.equal(created.purchaseLinks['old-0'].id,'1000');
+ for(const [key,value] of Object.entries(prev))assert.deepEqual(f.stored.operations[key],value);
+ assert.equal((await f.service.registerPurchase(body)).createdOrderId,'15');
+ assert.equal(f.calls.filter(c=>c.url.pathname.endsWith('/create')).length,1);
+});
+
+test('unresolved operations protect their own purchase without blocking an independent exact-track registration',async()=>{
+ const f=fixture();await f.connect();
+ const uncertain={purchaseKey:'uncertain-one',fields:{name:'Товар',track:'UNCERTAIN-TRACK',priceUsd:100,amount:2,shippingMethod:'Avto'}};
+ f.mode='write-timeout';await assert.rejects(f.service.registerPurchase(uncertain));f.mode='';
+ for(let i=0;i<200;i++)f.stored.operations['manual-'+i]={state:'pending',at:1};
+ const pending=structuredClone(f.stored.operations);
+ const next={purchaseKey:'new-independent',fields:{...uncertain.fields,track:'INDEPENDENT-TRACK'}};
+ assert.equal((await f.service.registerPurchase(next)).createdOrderId,'15');
+ for(const [key,value] of Object.entries(pending))assert.deepEqual(f.stored.operations[key],value);
+ await assert.rejects(f.service.registerPurchase(uncertain),/повторно не отправляется/);
+ await assert.rejects(f.service.send(null,{fields:{...uncertain.fields,track:'MANUAL-TRACK'},operationId:'manual-new-fixture'}),/Очередь ручных отправок заполнена/);
+ assert.equal(f.calls.filter(c=>c.url.pathname.endsWith('/create')).length,2,'only uncertain initial attempt and independent purchase');
+});

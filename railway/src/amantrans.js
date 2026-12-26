@@ -211,7 +211,14 @@ export function createAmanService({read=readAmanAccess,write=saveAmanAccess,fetc
    }
    if(receipt){if(receipt.digest!==digest)throw fail('Эта закупка уже отправлялась с другими данными. Откройте её доставку для проверки и изменения.',409);if(receipt.state==='done'){await resolveCreated(receipt).catch(()=>{});return {...view(data),sent:true,createdOrderId:receipt.orderId||null,refreshNeeded:!data.fetchedAt};}throw fail('Результат предыдущей отправки требует проверки. Обновите список Aman Trans; автоматически запрос не повторён.',409);}
    let current;if(id){current=await freshOrder(data,id);if(current.fingerprint!==body.fingerprint)throw fail('Запись Aman Trans изменилась. Обновите и проверьте форму',409);}
-   const ops=Object.entries(data.operations);if(ops.length>=200){for(const [key,value]of ops)if(!value.purchaseKey&&value.state==='done'&&now()-value.at>30*86400000)delete data.operations[key];if(Object.keys(data.operations).length>=200)throw fail('Очередь отправок заполнена. Неотправленные запросы требуют проверки',409);}
+   // Purchase receipts are a durable identity ledger, not an outstanding queue.
+   // Never discard completed purchase links or uncertain creates to free capacity.
+   // Each purchase already has its own permanent idempotency key and exact-track
+   // lookup. Old unresolved/manual operations must not block a different purchase.
+   const ops=Object.entries(data.operations);
+   if(ops.length>=200)for(const [key,value]of ops)if(!value.purchaseKey&&value.state==='done'&&now()-value.at>30*86400000)delete data.operations[key];
+   if(!purchaseKey&&Object.values(data.operations).filter(value=>!value.purchaseKey&&value.state!=='done').length>=200)
+    throw fail('Очередь ручных отправок заполнена. Неотправленные запросы требуют проверки',409);
    data.operations[op]={digest,state:'pending',at:now(),...(purchaseKey?{purchaseKey,fields,beforeIds:before.map(x=>x.id)}:{})};await write(data);
    let sent;try{sent=await call(id?'/amantrans/orders/update':'/amantrans/orders/create',{token:data.token,method:id?'PUT':'POST',body:id?{id:Number(id),...fields}:{...fields,customer_id:Number(data.accountId)}});}
    catch(error){data.operations[op].error=error.status;await write(data);throw error;}

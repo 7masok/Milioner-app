@@ -461,6 +461,19 @@ test('track field has one-tap draft clearing without updating a shipment or carr
  assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
  assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
  const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
- assert.match(page,/amantrans-v1\.js\?v=20261227-rebind-expanded/);
+ assert.match(page,/amantrans-v1\.js\?v=20261227-queue-fix/);
  assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
+});
+
+test('automatic pending purchases resume one at a time and do not start another sweep while busy',async()=>{
+ let tick,release;const started=[];
+ const f=fixture(ctx=>{ctx.setInterval=fn=>{tick=fn;return 1;};ctx.document.querySelector=selector=>selector==='#purchases.view.active,#settings.view.active'?{}:null;});
+ for(const [i,row] of f.ctx.state.purchases.entries()){row.amantransAutoRequestedAt=1;row.amantransTrack='NEW-'+i;}
+ f.ctx.amanSubmitPurchase=key=>{started.push(key);return new Promise(resolve=>{release=resolve;});};
+ f.ctx.startAppRuntime();tick();await new Promise(setImmediate);
+ assert.deepEqual(started,['main']);
+ tick();await new Promise(setImmediate);assert.deepEqual(started,['main']);
+ release();await new Promise(setImmediate);
+ assert.deepEqual(started,['main','inferno%3Achild']);
+ release();await new Promise(setImmediate);
 });
