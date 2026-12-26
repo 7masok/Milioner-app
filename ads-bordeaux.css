@@ -298,6 +298,14 @@ body:has(#purchases.active) :is(#purchases,#sheet) .btn.danger{color:#b42318}
 body:has(#purchases.active) :is(#purchases,#sheet) :is(.field input:not([type=checkbox]),.field select,.select,#purchaseSearch,#purchaseSort){background:#fff;border-color:var(--line);color:var(--text);border-radius:10px}
 body:has(#purchases.active) :is(#purchases,#sheet) input[type=checkbox]{accent-color:var(--ad-accent)}
 #purchases.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
+#purchases .purchase-search-wrap{position:relative}
+body:has(#purchases.active) #purchases #purchaseSearch{border:2px solid #14965c;background:#effaf3;color:#125a37;box-shadow:0 0 0 3px #d7f3e2;padding-right:43px}
+#purchases #purchaseSearch::placeholder{color:#0d7045;opacity:1}
+body:has(#purchases.active) #purchases #purchaseSearch:focus{outline:none;border-color:#087443;box-shadow:0 0 0 4px #c4efd4}
+#purchases #purchaseSearchClear{position:absolute;top:50%;right:5px;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:9px;background:#d7f3e2;color:#087443;font-size:22px;line-height:1;padding:0;display:grid;place-items:center}
+#purchases #purchaseSearch:placeholder-shown + #purchaseSearchClear{visibility:hidden}
+#purchases #purchaseSearchClear:focus-visible{outline:2px solid #087443}
+
 #purchases.active #purchaseWorkflowBar{padding:6px;background:#fff;border-color:var(--line);border-radius:12px;box-shadow:var(--ad-shadow);margin-bottom:8px}
 #purchases.active .purchase-stage-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 #purchases.active .purchase-stage-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;width:100%;min-height:58px;padding:6px 4px;border:1px solid var(--line);border-radius:10px;background:var(--ad-soft);color:var(--ad-accent);text-align:center;line-height:1.15;font:inherit}

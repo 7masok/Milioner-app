@@ -213,3 +213,18 @@ test('hidden purchases expand separately inside the renamed purchase card and re
   assert.equal((page.match(/<div class="name">Закупка<\/div>/g)||[]).length,2);
   assert.doesNotMatch(hideScript,/purchasePlanHiddenManager|openIgnoredPurchasePlanProducts/);
 });
+
+test('green purchase search has a single-tap clear without changing filters',()=>{
+ const section=page.match(/<section id="purchases"[^>]*>[\s\S]*?<\/section>/)?.[0];
+ assert.match(section,/id="purchaseSearch"[^>]*oninput="purchaseSearchChanged\(\)"[^>]*><button id="purchaseSearchClear"[^>]*onclick="clearPurchaseSearch\(\)">×<\/button>/);
+ assert.doesNotMatch(section,/purchase-search-hint|Название товара, поставки или трек-код/);
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ assert.match(css,/#purchaseSearch\{border:2px solid #14965c;background:#effaf3/);
+ assert.match(css,/#purchaseSearch:placeholder-shown \+ #purchaseSearchClear\{visibility:hidden/);
+ const input={value:'ABC'},calls=[];
+ const ctx={document:{getElementById:id=>id==='purchaseSearch'?input:null},purchaseSearchTimer:7,purchasePage:4,clearTimeout:id=>calls.push(id),renderPurchases:opts=>calls.push(opts.listOnly),purchaseStatusFilter:'stage:paid',purchaseDelayOnly:true};
+ vm.runInNewContext(page.split('\n').find(l=>l.startsWith('function clearPurchaseSearch()')),ctx);
+ ctx.clearPurchaseSearch();
+ assert.equal(input.value,'');assert.equal(ctx.purchasePage,1);assert.equal(ctx.purchaseSearchTimer,0);
+ assert.deepEqual(calls,[7,true]);assert.equal(ctx.purchaseStatusFilter,'stage:paid');assert.equal(ctx.purchaseDelayOnly,true);
+});
