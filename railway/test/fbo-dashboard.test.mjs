@@ -109,3 +109,17 @@ test('Advertising navigation shows selected AD billboard, retaining its label an
  assert.doesNotMatch(buttons[0][1],/◉/);
  assert.equal((nav.match(/data-view="/g)||[]).length,10);
 });
+
+test('product UI shows the local reserve separately, zero in transit, additional need and reserve dispatch date even if covered',async()=>{
+ const els=new Map(),el=id=>{if(!els.has(id))els.set(id,{dataset:{},innerHTML:'',textContent:'',value:'',checked:false,listeners:new Map(),addEventListener(type,fn){this.listeners.set(type,fn)},querySelectorAll:()=>[],classList:{contains:()=>true}});return els.get(id)};
+ const data={ok:true,calculatedDay:today(),catalog:[{sku:'3596471680',name:'Вольтметр 220',warehouseAvailable:20}],plans:[
+  {item:{sku:'3596471680',cluster:'Ростов',clusterId:'10',stock:0,daily:1},qty:0,grossQty:73,reservedQty:140,reservedCoveredQty:73,lead:4,deadline:today()},
+  {item:{sku:'3596471680',cluster:'Екатеринбург',clusterId:'20',stock:0,daily:1},qty:6,lead:2,deadline:addDay(2)}
+ ],shipments:[{id:'s',source:'Ozon API',orderId:'900',sku:'3596471680',cluster:'Ростов',clusterId:'10',status:'pending',category:'preparing',qty:140}],warehouse:{reservedDirections:[{sku:'3596471680',clusterKey:'id:10',cluster:'Ростов',qty:140,creditQty:140}]}};
+ const c={window:{FboDashboardModel:M},MILLIONER_API:'',document:{getElementById:el,activeElement:null},localStorage:{getItem:()=>null,setItem(){}},AbortController,AbortSignal,Date,Intl,setTimeout,clearTimeout,fetch:async()=>({ok:true,json:async()=>data})};
+ vm.runInNewContext(read('fbo-dashboard-v1.js'),c);await c.window.renderFboDashboard();c.window.fboMode('products');
+ const list=el('fboList');assert.match(list.innerHTML,/Доп\. отправить<\/span><b>6 шт/);assert.match(list.innerHTML,/Уже едет<\/span><b>0 шт/);assert.match(list.innerHTML,/В резерве: 140 шт\. · Учтено в плане: 73 шт\. · Отправить из резерва до завтра: 73 шт/);assert.doesNotMatch(list.innerHTML,/не хватает/);
+ c.window.fboSelectCluster('id:10');c.window.fboNeed(true);assert.match(list.innerHTML,/Доп\. отправить<\/span><b>0 шт/);assert.match(list.innerHTML,/Отправить из резерва до завтра: 73 шт/);
+ const button={dataset:{fboProduct:'3596471680'},hasAttribute:k=>k==='data-fbo-product'};el('fboRoot').listeners.get('click')({target:{closest:()=>button}});
+ assert.match(list.innerHTML,/Резерв кластера: 140 шт\. · учтено: 73 шт/);assert.match(list.innerHTML,/Рез\. 140/);assert.doesNotMatch(list.innerHTML,/Екатеринбург/);
+});
