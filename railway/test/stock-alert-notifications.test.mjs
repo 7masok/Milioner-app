@@ -158,6 +158,64 @@ test('count acknowledgement changes settings only and new shortage or stockout b
  assert.match(f.sheet,/Нет запаса/);
 });
 
+test('reset restores all current zero/low-stock checks while retaining inventory, seven-day history and other notifications',()=>{
+ const f=weekFixture(),now=Date.now();
+ f.state.products[0].stock=2;
+ f.state.products.push({id:'b',name:'Нулевой запас',stock:0},{id:'c',name:'Запас достаточный',stock:10},{id:'d',name:'Без заказов',stock:0});
+ f.state.kaspiOrderFeed.push({productId:'b',creationDate:now-60000,qty:5},{productId:'c',creationDate:now-60000,qty:2});
+ f.state.settings.warehouseWeekCounts={a:{name:'Товар А',at:now-3000,free:3},b:{name:'Нулевой запас',at:now-2000,free:0},c:{name:'Запас достаточный',at:now-1000,free:1},d:{name:'Без заказов',at:now-3000,free:0}};
+ f.state.settings.warehouseReleaseAlertDismissals={x:{dismissed:true,at:1}};
+ f.state.settings.packagingExample={enabled:true};
+ f.state.movements=[{id:'audit',type:'инвентаризация',productId:'a',date:now-200,qty:1,extra:'было 1, стало 2'}];
+ const physical=()=>JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]);
+ const before=physical();
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 0/);
+ assert.match(f.sheet,/onclick="resetWeekCounts\(\)">Сброс/);
+ assert.match(f.sheet,/История за 7 дней · 5/);
+ f.window.resetWeekCounts();
+ assert.equal(physical(),before);
+ assert.equal(Object.keys(f.state.settings.warehouseWeekCounts).length,0);
+ assert.match(f.sheet,/Пересчёт · 2/);
+ assert.match(f.sheet,/Нулевой запас/);
+ assert.match(f.sheet,/Нет запаса/);
+ assert.match(f.sheet,/Не хватает <b>1 шт/);
+ assert.doesNotMatch(f.sheet,/Запас достаточный|Без заказов/);
+ assert.match(f.sheet,/История за 7 дней · 5/);
+ assert.equal(f.state.settings.warehouseReleaseAlertDismissals.x.dismissed,true);
+ assert.equal(f.state.settings.packagingExample.enabled,true);
+ // Old confirmations can reappear after a stale snapshot arrives from another device.
+ f.state.settings.warehouseWeekCounts.b={name:'Нулевой запас',at:now-2000,free:0};
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 2/);
+ assert.equal(f.state.settings.warehouseWeekCounts.b,undefined);
+ // Fresh acknowledgements work again, and are retained in history after another reset.
+ f.window.confirmWeekCount('b',0,0,0);
+ assert.match(f.sheet,/Пересчёт · 1/);
+ assert.match(f.sheet,/История за 7 дней · 6/);
+ f.window.resetWeekCounts();
+ assert.match(f.sheet,/Пересчёт · 2/);
+ assert.match(f.sheet,/История за 7 дней · 6/);
+ assert.equal(physical(),before);
+ f.window.openStockAlerts('recount-history');
+ assert.doesNotMatch(f.sheet,/onclick="resetWeekCounts/);
+ assert.match(f.sheet,/Посчитал · без изменения остатка/);
+});
+test('reset is safe until the warehouse and order snapshots are ready',()=>{
+ const f=weekFixture(),legacy={a:{at:Date.now()-1000,free:3}};
+ f.state.settings.warehouseWeekCounts=legacy;
+ for(const key of ['warehouseRemoteReady','homeOrdersSettled']){
+  f.ctx[key]=false;const saves=f.saves;
+  f.window.resetWeekCounts();
+  assert.equal(f.saves,saves);assert.equal(f.state.settings.warehouseWeekCounts,legacy);
+  f.ctx[key]=true;
+ }
+ f.ctx.requireWarehouseEditReady=()=>false;
+ f.window.resetWeekCounts();
+ assert.equal(f.state.settings.warehouseWeekCounts,legacy);
+ assert.equal(f.state.settings.warehouseWeekCountsResetAt,undefined);
+});
+
 test('week history retains acknowledgement after recovery, does not change stock, and ignores a repeated tap',()=>{
  const f=weekFixture();f.state.products[0].stock=2;
  const physical=JSON.stringify([f.state.products,f.state.purchases,f.state.reservations]);
