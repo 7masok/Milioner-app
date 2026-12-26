@@ -8,7 +8,7 @@ import {promoCandidateMeetsStop} from '../src/wb-promotions.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 async function fixture(){
  const pg=new PGlite();
- for(const name of ['005_wb_ad_limits','131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source','165_wb_week_guard'])await pg.exec(read('../migrations/'+name+'.sql'));
+ for(const name of ['005_wb_ad_limits','131_wb_price_sync_queue','132_wb_promo_preferences','134_wb_price_schedules','135_wb_price_upload_verification','136_wb_price_controls','144_wb_price_protection_overrides','157_wb_promo_stops','160_wb_auto_zero_stock_source','162_wb_store_stock_guard','165_wb_week_guard'])await pg.exec(read('../migrations/'+name+'.sql'));
  const client={query:(sql,args)=>sql.includes('pg_advisory_xact_lock')?Promise.resolve({rows:[]}):pg.query(sql,args),release(){}},db={connect:async()=>client};
  const snapshot=async(market,price,discount,finalPrice)=>pg.query(`INSERT INTO wb_price_snapshots(market,payload) VALUES($1,$2) ON CONFLICT(market) DO UPDATE SET payload=excluded.payload`,[market,JSON.stringify({rows:[{remoteId:'1',price,discount,finalPrice}]})]);
  await snapshot('WB',1000,0);await snapshot('WB2',1000,0);
@@ -240,6 +240,17 @@ test('weekly worker subtracts reservations, ignores stale stock and expired orde
  const p=await f.one('wb_price_protection');
  assert.equal(p.week_check.stock,7);assert.equal(p.week_check.orders,45);assert.equal(p.week_check.days,37);assert.equal(p.promo_block,false);
  assert.equal((await c.query("SELECT * FROM wb_control_history WHERE action='week-stock-low'")).rows.length,1);
+ const D=86400000,today=Math.floor((now+5*3600000)/D)*D-5*3600000;
+ await f.pg.exec("CREATE TABLE warehouse_movements(product_id text,movement_date bigint,payload jsonb); INSERT INTO wb_store_stock_guard(store_id,source,updated_at) VALUES('WB1','fbs',1),('WB3','fbs',1)");
+ for(const [date,before,after] of [[today-30*D+D/2,5,0],[today-20*D+D/2,0,7]]){
+   const payload={productId:'a',date,type:'инвентаризация',qty:after-before,stockBalance:{version:1,productId:'a',date,type:'инвентаризация',scope:'sale',qty:after-before,before,after}};
+   await c.query("INSERT INTO warehouse_movements VALUES('a',$1,$2::jsonb)",[date,JSON.stringify(payload)]);
+ }
+ await syncWeekGuard('WB',now,c);
+ const extended=(await f.one('wb_price_protection')).week_check;assert.equal(extended.days,37);assert.equal(extended.calendarDays,46);
+ await c.query("UPDATE wb_store_stock_guard SET source='both'");
+ await syncWeekGuard('WB',now,c);
+ assert.equal((await f.one('wb_price_protection')).week_check.days,37);
  }finally{await f.pg.close()}
 });
 

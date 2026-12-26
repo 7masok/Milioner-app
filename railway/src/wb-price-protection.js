@@ -1,4 +1,5 @@
 import {combineOrders} from './wb3-order-model.js';
+import {zeroStockDays} from './wb-ad-inventory.js';
 import express from 'express';
 import { pool } from './db.js';
 import { config } from './config.js';
@@ -547,12 +548,12 @@ export function weekCoverage(own,fbo,orders,days=7){
   const stock=own+fbo;
   return {own,fbo,stock,orders,days,low:stock===0||stock*days<7*orders};
 }
-export function weekDemand(native,archive){
+export function weekDemand(native,archive,orderDays=null){
   const totals=new Map();
   for(const row of combineOrders(native,archive)){
     if(/cancel|return|declin|defect|отмен|возврат|отказ/i.test([row.status,row.state,row.orderStatus].join(' ')))continue;
     const id=cleanText(row.nmId),qty=Number(row.qty);
-    if(id&&Number.isSafeInteger(qty)&&qty>0)totals.set(id,(totals.get(id)||0)+qty);
+    if(id&&Number.isSafeInteger(qty)&&qty>0){totals.set(id,(totals.get(id)||0)+qty);if(orderDays&&Number(row.creationDate)>0){if(!orderDays.has(id))orderDays.set(id,new Map());const day=Math.floor((Number(row.creationDate)+5*3600000)/86400000)*86400000-5*3600000,byDay=orderDays.get(id);byDay.set(day,(byDay.get(day)||0)+qty);}}
   }
   return totals;
 }
@@ -571,10 +572,8 @@ export async function syncWeekGuard(market,now,client){
   const settings=parseJson((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]?.payload).settings||{};
   const days=Math.max(25,Math.min(180,Number(settings.purchaseCoverDays)||25));
   const today=Math.floor((now+5*3600000)/86400000)*86400000-5*3600000;
-  const from=today-(days-1)*86400000;
-  const native=(await client.query('SELECT raw_json AS "rawJson",qty,status,state,creation_date AS "creationDate" FROM marketplace_order_lines WHERE market=$1 AND creation_date>=$2 AND creation_date<$3',[market,from,now])).rows;
-  const archive=config.storeProfile==='WB3'?(await client.query('SELECT payload FROM wb3_order_history WHERE creation_date>=$1 AND creation_date<$2',[from,now])).rows.map(r=>r.payload):[];
-  const demand=weekDemand(native,archive),inv=await warehouseAvailability(client),fbo=await protectionFbo(market,'both',client);
+  const start=today-(days-1)*86400000,earliest=today-364*86400000;
+  const inv=await warehouseAvailability(client),fbo=await protectionFbo(market,'both',client);
   const rows=new Map((await priceRows(market,client)).map(r=>[String(r.remoteId),r]));
   const variants=new Map();
   for(const [pid,p] of inv.byId){
@@ -583,6 +582,34 @@ export async function syncWeekGuard(market,now,client){
     if(!variants.has(key))variants.set(key,new Set());
     variants.get(key).add(pid);
   }
+  // Own-warehouse stock movements cannot establish the history of WB FBO.
+  const source=await readWbGuardSource(client,market,config.storeProfile);
+  const stockHistory=new Map();
+  if(source==='fbs'){
+    const wanted=[...new Set(prefs.flatMap(p=>[...(variants.get(String(p.id))||new Set([cleanText(rows.get(String(p.id))?.productId)]))]))].filter(id=>id&&inv.byId.has(id)&&!parts(inv.byId.get(id)).length);
+    if(wanted.length){
+      const movements=(await client.query(`SELECT m.product_id,m.payload FROM warehouse_movements m
+        WHERE m.product_id=ANY($1::text[]) AND m.movement_date>0 AND m.movement_date<=$3
+        AND COALESCE(m.payload->>'stockScope',m.payload->'stockBalance'->>'scope','sale')='sale'
+        AND (m.movement_date>=$2 OR m.movement_date=(SELECT max(o.movement_date) FROM warehouse_movements o
+          WHERE o.product_id=m.product_id AND o.movement_date<$2 AND COALESCE(o.payload->>'stockScope',o.payload->'stockBalance'->>'scope','sale')='sale'))`,[wanted,earliest,now])).rows;
+      const byProduct=new Map();
+      for(const m of movements){if(!byProduct.has(m.product_id))byProduct.set(m.product_id,[]);byProduct.get(m.product_id).push(m.payload)}
+      for(const id of wanted)stockHistory.set(id,zeroStockDays(inv.byId.get(id),byProduct.get(id)||[],earliest,today+86400000,now,true));
+    }
+  }
+  const zeroByArticle=new Map();
+  let from=start;
+  for(const p of prefs){
+    const id=String(p.id),ids=variants.get(id)||new Set([cleanText(rows.get(id)?.productId)]);
+    const histories=[...ids].map(pid=>stockHistory.get(pid));
+    const zeros=histories.length&&histories.every(Boolean)?new Set([...histories[0]].filter(day=>histories.every(set=>set.has(day)))):new Set();
+    zeroByArticle.set(id,zeros);
+    let count=0;for(let day=today;day>=earliest&&count<days;day-=86400000){from=Math.min(from,day);if(!zeros.has(day))count++}
+  }
+  const native=(await client.query('SELECT raw_json AS "rawJson",qty,status,state,creation_date AS "creationDate" FROM marketplace_order_lines WHERE market=$1 AND creation_date>=$2 AND creation_date<$3',[market,from,now])).rows;
+  const archive=config.storeProfile==='WB3'?(await client.query('SELECT payload FROM wb3_order_history WHERE creation_date>=$1 AND creation_date<$2',[from,now])).rows.map(r=>r.payload):[];
+  const orderDays=new Map();weekDemand(native,archive,orderDays);
   await client.query('BEGIN');
   try{
     for(const p of prefs){
@@ -591,7 +618,11 @@ export async function syncWeekGuard(market,now,client){
       const ids=variants.get(id)||new Set([cleanText(row.productId)]);
       const amounts=[...ids].map(pid=>inv.amount(pid));
       const own=amounts.includes(null)?null:amounts.reduce((a,b)=>a+b,0);
-      const check=weekCoverage(own,fbo(id,now),demand.get(id)||0,days);
+      let sampleDays=0,orders=0,calendarDays=0;
+      const zeros=zeroByArticle.get(id)||new Set(),ordered=orderDays.get(id)||new Map();
+      for(let day=today;day>=from&&sampleDays<days;day-=86400000){calendarDays++;const qty=ordered.get(day)||0;if(zeros.has(day)&&!qty)continue;sampleDays++;orders+=qty}
+      const check=weekCoverage(own,fbo(id,now),orders,Math.max(1,sampleDays));
+      if(check)check.calendarDays=calendarDays;
       if(check ? !p.week_check||!p.week_check.checkedAt||now-p.week_check.checkedAt>=300000||Object.keys(check).some(k=>check[k]!==p.week_check[k]) : p.week_check)
         await client.query('UPDATE wb_price_protection SET week_check=$3::jsonb WHERE market=$1 AND nm_id=$2',[market,id,check?JSON.stringify({...check,checkedAt:now}):null]);
       if(p.week_check?.low&&!check?.low)await releaseWeekDiscount(client,market,id);
