@@ -8,11 +8,15 @@ export function bounds(input){
 }
 // Percent bounds are stored separately so existing ruble rules never change
 // their meaning until explicitly saved as a discount range.
-export function discountBounds(input,p){
+function discountPercentBounds(input){
  const bps=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=99&&Math.abs(v*100-Math.round(v*100))<1e-5?Math.round(v*100):null;
  const discountLo=bps(input?.discountMin),discountHi=bps(input?.discountMax);
  if(discountLo===null||discountHi===null||discountLo>discountHi||input.enabled!==true)
    throw Object.assign(Error('Укажите диапазон скидки от 0 до 99%'),{status:400});
+ return {discountLo,discountHi};
+}
+export function discountBounds(input,p){
+ const {discountLo,discountHi}=discountPercentBounds(input);
  const base=Number(p?.price),baseMax=Number(p?.priceMax||base);
  if(!Number.isFinite(base)||base<=0||!Number.isFinite(baseMax)||baseMax<base||baseMax>1e7)
    throw Object.assign(Error('Нет базовой цены WB для диапазона'),{status:400});
@@ -219,6 +223,39 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
    const running=r=>Boolean(r.running)||Number(observed.get(Number(r.cid)))===9;
    for(const row of rows.sort((a,b)=>Number(running(b))-Number(running(a))))await apply(row,items.get(Number(row.nm)),at,undefined,observed.get(Number(row.cid)));
  });
+ // Bulk edits existing, enabled, bound rules only. No automatic creation,
+ // rebind, activation, or extra WB calls; the regular controller applies them.
+ async function handleBulk(req,res){
+   const m=req.params.market,body=req.body||{};
+   const invalid=message=>Object.assign(Error(message),{status:400});
+   if(!['WB','WB2'].includes(m)||profile==='WB3'&&m!=='WB')throw invalid('Проверьте магазин');
+   if(body.confirm!==true||!Array.isArray(body.remoteIds)||!body.remoteIds.length||body.remoteIds.length>5000)
+     throw invalid('Выберите товары и подтвердите изменение диапазона');
+   const ids=[...new Set(body.remoteIds.map(id=>(typeof id==='string'&&/^\d+$/.test(id)||typeof id==='number')?Number(id):NaN))];
+   if(ids.some(n=>!Number.isSafeInteger(n)||n<=0))throw invalid('Проверьте артикулы');
+   const input={enabled:true,discountMin:body.discountMin,discountMax:body.discountMax};
+   const {discountLo,discountHi}=discountPercentBounds(input);
+   return serial(m,async()=>{
+     const [{items},rows]=await Promise.all([prices(m),records(m)]);
+     const existing=new Map(rows.map(r=>[Number(r.nm),r]));
+     const candidates=[],skipped=[];
+     for(const n of ids){
+       const r=existing.get(n),p=items.get(n);
+       if(!r?.enabled||!(Number(r.cid)>0)||r.creating){skipped.push({remoteId:String(n),reason:'Нет настроенного диапазона рекламы'});continue;}
+       if(!p||p.currency!=='RUB'){skipped.push({remoteId:String(n),reason:'Нет цены WB в рублях'});continue;}
+       try{const {lo,hi}=discountBounds(input,p);candidates.push({n,lo,hi,cid:Number(r.cid)});}
+       catch(error){skipped.push({remoteId:String(n),reason:error.message});}
+     }
+     const changed=candidates.length?await query(`UPDATE wb_price_ads AS a
+       SET lo=v.lo,hi=v.hi,discount_lo=$2,discount_hi=$3,retry=0
+       FROM unnest($4::bigint[],$5::integer[],$6::integer[],$7::bigint[]) AS v(nm,lo,hi,cid)
+       WHERE a.market=$1 AND a.nm=v.nm AND a.cid=v.cid AND a.enabled AND NOT a.creating
+       RETURNING a.nm`,[m,discountLo,discountHi,candidates.map(v=>v.n),candidates.map(v=>v.lo),candidates.map(v=>v.hi),candidates.map(v=>v.cid)]):[];
+     const applied=changed.map(r=>String(r.nm)),done=new Set(applied);
+     for(const v of candidates)if(!done.has(String(v.n)))skipped.push({remoteId:String(v.n),reason:'Настройка изменилась. Проверьте карточку'});
+     return res.json({ok:true,applied,skipped});
+   });
+ }
  async function handle(req,res){
    const m=req.params.market,n=Number(req.params.nm);
    if(!['WB','WB2'].includes(m)||profile==='WB3'&&m!=='WB'||!Number.isSafeInteger(n)||n<=0)return res.status(400).json({error:'Проверьте магазин и артикул'});
@@ -298,5 +335,5 @@ export function priceAds({db,api,check,status,profile,choices=async()=>[],states
  async function paused(m,id){
    await query("UPDATE wb_price_ads SET running=false,note='Пауза',retry=0 WHERE market=$1 AND cid=$2 AND running",[m,id]);
  }
- return {handle,managed,records,run,paused,displayStatuses};
+ return {handle,handleBulk,managed,records,run,paused,displayStatuses};
 }
