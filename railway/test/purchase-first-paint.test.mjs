@@ -64,7 +64,7 @@ test('collapsed purchases show only the first product and expandable remaining c
     purchaseWorkflow:()=>[{id:'cart',name:'Корзина'},{id:'received',name:'В продаже'}],purchaseWorkflowStage:x=>x.workflowStageId,
     purchasePage:1,PURCHASE_PAGE_SIZE:20,window:{},purchaseShipmentTotals:g=>({qty:g.rows.reduce((n,x)=>n+x.qty,0)}),
     productNameById:id=>({a:'Модель А',b:'Модель Б',c:'Модель В'}[id]),
-    esc:String,purchaseSharedDeliveryButton:()=>'',purchaseCopyAmount:()=>'',expandedPurchaseCards:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
+    esc:String,purchaseSharedDeliveryButton:()=>'',purchaseCopyAmount:()=>'',expandedPurchaseCards:new Set(),expandedPurchaseProductLists:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
   list.querySelectorAll=()=>[];
   ctx.renderPurchases();
   assert.match(list.innerHTML,/Модель А<\/b><span class="purchase-collapsed-qty">7 шт\.<\/span>/);
@@ -73,6 +73,16 @@ test('collapsed purchases show only the first product and expandable remaining c
   assert.match(list.innerHTML,/aria-expanded="false"/);
   assert.match(list.innerHTML,/Модель В<\/b><span class="purchase-collapsed-qty">3 шт\.<\/span><i>продажа/);
   assert.match(list.innerHTML,/26 шт\./);
+  const toggle=html.split('\n').find(l=>l.startsWith('function togglePurchaseProductList('));
+  vm.runInContext(toggle,ctx);
+  assert.match(list.innerHTML,/onclick="event.stopPropagation\(\);togglePurchaseProductList\('cart'\)"/);
+  ctx.togglePurchaseProductList('cart');
+  assert.equal(ctx.expandedPurchaseCards.size,0);
+  assert.match(list.innerHTML,/Модель Б<\/b><span class="purchase-collapsed-qty">19 шт\.<\/span>/);
+  assert.match(list.innerHTML,/purchase-more-items[^>]*aria-expanded="true"[^>]*>Свернуть ⌃/);
+  assert.doesNotMatch(list.innerHTML,/Изменить поставку|class="purchase-quick-stage"/);
+  ctx.togglePurchaseProductList('cart');
+  assert.doesNotMatch(list.innerHTML,/Модель Б/);
   ctx.expandedPurchaseCards.add("cart");
   ctx.renderPurchases({listOnly:true});
   assert.match(list.innerHTML,/aria-expanded="true"/);
