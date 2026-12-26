@@ -2265,7 +2265,7 @@ function renderPurchases({listOnly=false}={}){
     line.textContent=label;
     card.querySelector('.purchase-compact-head')?.after(line);
   });
-  [...list.querySelectorAll('.purchase-card')].forEach((card,index)=>{if(typeof window.amanShipmentHtml==='function')card.insertAdjacentHTML('beforeend',window.amanShipmentHtml(pageGroups[index].key,pageGroups[index].rows));});
+  [...list.querySelectorAll('.purchase-card')].forEach((card,index)=>{if(typeof window.amanShipmentHtml==='function')card.insertAdjacentHTML('beforeend',window.amanShipmentHtml(pageGroups[index].key,pageGroups[index].rows,expandedPurchaseCards.has(String(pageGroups[index].key))));});
   [...list.querySelectorAll('.purchase-card')].forEach((card,index)=>{const days=purchaseGroupDelayDays(pageGroups[index]);if(!days)return;const warning=document.createElement('div');warning.className='purchase-delay-badge';warning.textContent='Задерживается на '+days+' дн.';card.querySelector('.purchase-compact-head')?.after(warning)});
   [...list.querySelectorAll('.purchase-card')].forEach((card,index)=>{const group=pageGroups[index];if(!group||card.dataset.purchaseExpanded!=='1')return;const workflow=purchaseWorkflow(),stageId=purchaseWorkflowStage(group.rows[0]),stageIndex=workflow.findIndex(x=>x.id===stageId),stage=workflow[stageIndex],next=workflow[stageIndex+1],meta=card.querySelector('.order-head .grow'),details=card.querySelector('.purchase-card-details')||card;if(group.status==='at_warehouse')details.insertAdjacentHTML('beforeend',purchaseReceiptUndoButton(group.rows,encodeURIComponent(group.key)));if(meta&&group.status!=='received'){const line=document.createElement('div');line.className='muted';line.style.cssText='margin-top:5px;color:#5b3aa8;font-weight:700';line.textContent=(stage?.name||'—')+' · осталось примерно '+purchaseWorkflowRemainingDays(group.rows[0])+' дн.';meta.appendChild(line)}if(group.status!=='received'&&stageIndex>0&&group.status!=='at_warehouse'){const back=document.createElement('button');back.type='button';back.className='btn';back.style.cssText='margin-top:9px;width:100%;font-size:11px';back.textContent='← Вернуть на этап: '+workflow[stageIndex-1].name;back.onclick=event=>{event.stopPropagation();returnPurchaseWorkflow(encodeURIComponent(group.key))};details.appendChild(back)}if(next&&group.status!=='received'){const button=document.createElement('button');button.type='button';button.className='btn dark';button.style.cssText='margin-top:7px;width:100%;font-size:11px';button.textContent='Следующий этап: '+next.name;button.onclick=event=>{event.stopPropagation();advancePurchaseWorkflow(encodeURIComponent(group.key))};details.appendChild(button)}});
 }
@@ -3774,7 +3774,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261224-compact-header"></script>
 <script src="./store-selection-v1.js?v=20261226-purchase-warehouse"></script>
-<script src="./amantrans-v1.js?v=20261227-track-clear"></script>
+<script src="./amantrans-v1.js?v=20261227-rebind-expanded"></script>
 <script src="./local-backups-v1.js?v=20261223"></script>
 <script>initOwnerAuth();</script>
 </body>

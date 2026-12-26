@@ -403,8 +403,15 @@ test('purchase card binds to the accepted long track and imports its status and 
   return fetch(url,options);
  };
  await f.ctx.openAmanTrans();
- const before=f.ctx.amanShipmentHtml('main',[row]);
+ const collapsed=f.ctx.amanShipmentHtml('main',[row],false);
+ assert.doesNotMatch(collapsed,/openAmanRebind|Сменить отправление/);
+ assert.match(collapsed,/data-aman-expanded="0"/);
+ const before=f.ctx.amanShipmentHtml('main',[row],true);
+ assert.match(before,/data-aman-expanded="1"/);
  assert.match(before,/openAmanRebind\('main'\)/);
+ const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+ assert.match(page,/window\.amanShipmentHtml\(pageGroups\[index\]\.key,pageGroups\[index\]\.rows,expandedPurchaseCards\.has\(String\(pageGroups\[index\]\.key\)\)\)/);
+ assert.match(source,/el\.outerHTML=amanShipmentHtml\(key,items,el\.dataset\.amanExpanded==='1'\)/);
  await f.ctx.openAmanRebind('main');
  assert.match(f.html,/На складе в Китае · 15 кг/);
  assert.equal(f.requests.filter(x=>x.options.method==='POST').length,0);
@@ -454,6 +461,6 @@ test('track field has one-tap draft clearing without updating a shipment or carr
  assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
  assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
  const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
- assert.match(page,/amantrans-v1\.js\?v=20261227-track-clear/);
+ assert.match(page,/amantrans-v1\.js\?v=20261227-rebind-expanded/);
  assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
 });
