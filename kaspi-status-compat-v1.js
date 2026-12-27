@@ -299,7 +299,7 @@ try{
     model.performanceAdsStale=Boolean(adPayload?.stale);
     model.performanceAdsUpdatedAt=Number(adPayload?.updatedAt)||0;
     if(adPayload?.configured&&!adPayload?.pending&&(!model.performanceAdsError||adPayload.stale)&&Array.isArray(adPayload.rows)){
-      const loose=applyPerformanceAds(model,buildOzonMaps(payload),adPayload.rows);
+      const loose=applyPerformanceAds(model,prepared?.maps||buildOzonMaps(payload),adPayload.rows);
       model.looseAds=loose;adSource='performance';
       if(!(model.performanceAdsTotal>0))model.performanceAdsTotal=adPayload.rows.reduce((sum,row)=>sum+Math.max(0,Number(row?.spent)||0),0);
     }
@@ -366,11 +366,15 @@ try{
     return ozonSummaryFrom(payload,days,ads,range);
   };
   function ozonYieldUi(){return typeof window.setTimeout==='function'?new Promise(resolve=>window.setTimeout(resolve,0)):Promise.resolve()}
-  window.loadOzonBusinessDaily=async function(range,work=null){
+  window.loadOzonBusinessDaily=async function(range,work=null,{includeProducts=false}={}){
     work?.assert();
     const payload=await loadOzonProfitData(),from=Date.parse(range.from+'T00:00:00+05:00'),to=Date.parse(range.to+'T00:00:00+05:00'),out=[];
+    const adsByDay=includeProducts&&typeof window.readPreparedOzonAds==='function'?await window.readPreparedOzonAds(range):null;
     await ozonYieldUi();const prepared={maps:buildOzonMaps(payload),costs:new Map()},accounts=(payload.accounts||[]).map(a=>{const days=new Map();for(const row of a.finance?.rows||[]){const t=Date.parse(row.operation_date||'');if(!Number.isFinite(t))continue;const day=new Date(t+18000000).toISOString().slice(0,10),rows=days.get(day)||[];rows.push(row);days.set(day,rows)}return{account:a,days}});
-    for(let t=from;t<=to;t+=86400000){await ozonYieldUi();work?.assert();const day=new Date(t+18000000).toISOString().slice(0,10),span={from:day,to:day},dailyPayload={...payload,accounts:accounts.map(({account,days})=>({...account,finance:{...account.finance,rows:days.get(day)||[]}}))},summary=ozonSummaryFrom(dailyPayload,0,null,span,prepared),covered=(payload.accounts||[]).every(a=>Date.parse(a.finance?.from||'')<=t&&Date.parse(a.finance?.to||'')>=Math.min(t+86400000,Date.now()));const {products,...totals}=summary;out.push({day,summary:totals,covered})}
+    for(let t=from;t<=to;t+=86400000){await ozonYieldUi();work?.assert();const day=new Date(t+18000000).toISOString().slice(0,10),span={from:day,to:day},dailyPayload={...payload,accounts:accounts.map(({account,days})=>({...account,finance:{...account.finance,rows:days.get(day)||[]}}))},summary=ozonSummaryFrom(dailyPayload,0,null,span,prepared),covered=(payload.accounts||[]).length>0&&(payload.accounts||[]).every(a=>Date.parse(a.finance?.from||'')<=t&&Date.parse(a.finance?.to||'')>=Math.min(t+86400000,Date.now()));const {products,...totals}=summary;
+      const ads=adsByDay?.[day],product=includeProducts?ozonSummaryFrom(dailyPayload,0,ads||null,span,prepared):null;
+      out.push({day,summary:totals,covered,...(product?{products:product.products,productSummary:{...product,products:undefined,financeIncomplete:!covered,adsPending:Boolean(ads?.pending)}}:{})});
+    }
     return out;
   };
   window.ozonStoreDetail=window.summarizeOzonReport;

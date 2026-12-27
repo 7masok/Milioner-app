@@ -4,6 +4,7 @@ import { financeHistoryStatus } from './wb-finance-history.js';
 import { configuredWbConnectionIds } from './connections.js';
 import { registerBusinessDashboardCache } from './business-dashboard-cache.js';
 import { registerProductOrderSeries } from './product-sales-series.js';
+import {registerProductReportCache} from './product-report-cache.js';
 import express from 'express';
 import { pool } from './db.js';
 import { asyncRoute,requireTrustedOrigin } from './http.js';
@@ -17,6 +18,7 @@ import { purchaseSaleResult } from './purchase-sale-results.js';
 
 export const reportsRouter = express.Router();
 registerProductOrderSeries(reportsRouter);
+registerProductReportCache(reportsRouter);
 registerBusinessDashboardCache(reportsRouter);
 const ALMATY_OFFSET = 5 * 60 * 60 * 1000;
 

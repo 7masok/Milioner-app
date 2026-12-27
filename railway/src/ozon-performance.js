@@ -506,6 +506,18 @@ const dailyReports=createPerformanceDaily({
  readDays:async(from,to)=>{await ensurePerformanceCache();const prefix=crypto.createHash('sha256').update(credentials()?.clientId||'unconfigured').digest('hex')+':',keys=[];for(let t=Date.parse(from+'T00:00:00Z');t<=Date.parse(to+'T00:00:00Z');t+=86400000){const day=new Date(t).toISOString().slice(0,10);keys.push(prefix+day+':'+day)}const rows=(await pool.query('SELECT cache_key,payload FROM ozon_performance_cache WHERE cache_key=ANY($1::text[])',[keys])).rows;return new Map(rows.map(r=>[r.cache_key.slice(prefix.length).split(':')[0],r.payload]))},
  loadDay:(day,options)=>reportCache.get(day,day,options),settled:()=>reportCache.settled()
 });
+export async function readPreparedOzonAdDays({from,to},client=pool){
+ const token=credentials(),out={};
+ if(!token)return out;
+ const prefix=crypto.createHash('sha256').update(token.clientId).digest('hex')+':',keys=[];
+ for(let t=Date.parse(from+'T00:00:00Z');t<=Date.parse(to+'T00:00:00Z');t+=86400000){const day=new Date(t).toISOString().slice(0,10);keys.push(prefix+day+':'+day);out[day]={configured:true,pending:true,rows:[]}}
+ // The business worker may start before the performance worker creates its table.
+ const exists=(await client.query("SELECT to_regclass('ozon_performance_cache') AS present")).rows[0]?.present;
+ if(!exists||!keys.length)return out;
+ const {rows}=await client.query('SELECT cache_key,payload FROM ozon_performance_cache WHERE cache_key=ANY($1::text[])',[keys]);
+ for(const row of rows){const day=row.cache_key.slice(prefix.length).split(':')[0],entry=row.payload;if(Array.isArray(entry?.data?.rows)&&!entry.data.error)out[day]={...entry.data,configured:true,pending:false,stale:Boolean(entry.error),updatedAt:Number(entry.at)||0}}
+ return out;
+}
 export async function ozonSkuSpend(from,to){return dailyReports.get(from,to)}
 export async function resumeOzonPerformanceRetries(){
   if(!credentials())return;

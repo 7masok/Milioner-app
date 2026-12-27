@@ -54,7 +54,7 @@ function businessPaintOpening(){const box=document.getElementById('businessStore
 const businessModelMeta=new Map(),businessBuildJobs=new Map();let businessCacheHydrated=false;
 let businessYearChain=Promise.resolve();
 let businessRenderSeq=0,businessSummaryCache=new Map(),businessLastModel=null;
-let businessCustomActive=false,businessCalendarRange='',businessReportMode='reports';
+let businessCustomActive=false,businessCalendarRange='',businessReportMode='reports',businessOtherReportDeferred=false;
 let businessPeriod='day',businessMetric='orders',businessModels=new Map(),businessDayDate='',businessWeekDate='',businessMonthDate='',businessYearDate='',businessWeekOrderCache=new Map();
 try{
  const saved=JSON.parse(localStorage.getItem(BUSINESS_UI_KEY)||'{}');businessCustomActive=saved.customActive===true;businessReportMode=['chart','products'].includes(saved.reportMode)?saved.reportMode:'reports';
@@ -299,7 +299,7 @@ function businessPaintReportMode(){
 }
 window.setBusinessReportMode=function(mode){
  if(!['reports','chart','products'].includes(mode))return;
- businessReportMode=mode;businessSaveUi();businessPaintReportMode();if(mode==='products'&&document.getElementById('reports')?.classList.contains('active'))window.ensureProductSalesReport?.(true);
+ businessReportMode=mode;businessSaveUi();businessPaintReportMode();if(mode==='products'&&document.getElementById('reports')?.classList.contains('active'))window.ensureProductSalesReport?.(true);else if(businessOtherReportDeferred){businessOtherReportDeferred=false;return window.renderReports()}
 };
 function businessInstallDaySwipe(){
  const totals=document.getElementById('reports')?.querySelector?.('.kpi');
@@ -1163,11 +1163,13 @@ window.openBusinessCustomPeriod=function(){
 };
 const baseRenderReports=window.renderReports;
 window.renderReports=function(){
- businessSyncMarket();businessSyncReportPeriod();businessPaintReportMode();if(businessReportMode==='products')window.ensureProductSalesReport?.(true);const result=businessRenderLowerReport();
+ businessSyncMarket();businessSyncReportPeriod();businessPaintReportMode();
+ if(businessReportMode==='products'){businessOtherReportDeferred=true;window.ensureProductSalesReport?.(true);return;}
+ businessOtherReportDeferred=false;const result=businessRenderLowerReport();
  businessRemoveLegacyStoreNote();
  businessSyncMarket();businessPollLoadProgress();Promise.resolve(window.renderBusinessDashboard(false)).finally(()=>businessStartAnnualWarm());return result;
 };
-const init=()=>{businessPaintReportPeriod();businessEnsureUi();businessInstallLegacyNoteCleanup();businessPaintTabs();if(document.getElementById('reports')?.classList.contains('active')){businessSyncMarket();businessPollLoadProgress();Promise.resolve(window.renderBusinessDashboard(false)).finally(()=>businessStartAnnualWarm())}};
+const init=()=>{businessPaintReportPeriod();businessEnsureUi();businessInstallLegacyNoteCleanup();businessPaintTabs();if(document.getElementById('reports')?.classList.contains('active')){businessSyncMarket();if(businessReportMode==='products'){businessOtherReportDeferred=true;window.ensureProductSalesReport?.(true);return;}businessPollLoadProgress();Promise.resolve(window.renderBusinessDashboard(false)).finally(()=>businessStartAnnualWarm())}};
 if(window.BUSINESS_PREPARED_OVERVIEW&&typeof window.addEventListener==='function'){
  let lastPreload=0,bootAttempts=0;
  const preload=()=>{

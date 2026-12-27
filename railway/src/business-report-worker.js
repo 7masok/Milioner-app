@@ -10,6 +10,9 @@ import {hydrateWarehouseProducts} from './warehouse-products.js';
 import {hydrateWarehousePurchases} from './warehouse-purchases.js';
 import {hydrateWarehouseSales} from './warehouse-sales.js';
 import {hydrateKaspiAdExpenses} from './warehouse-kaspi-ads.js';
+import {readPreparedOzonAdDays} from './ozon-performance.js';
+import {wb3ProductReportSeries} from './product-sales-series.js';
+import {ensureProductReportCache,PRODUCT_REPORT_VERSION,attachProductReportOrders,saveProductReportDays} from './product-report-cache.js';
 const MINUTE=60000;
 const ARCHIVE_RECHECK=7*REPORT_DAY;
 let forecastCache;
@@ -70,16 +73,16 @@ export async function loadBusinessReportState(client){
  state=await hydrateWarehouseProducts(client,state);state=await hydrateWarehousePurchases(client,state);state=await hydrateWarehouseSales(client,state);state=await hydrateKaspiAdExpenses(client,state);
  state.settings||={};state.kaspiOrderFeed=[];state.wbOrderFeed=[];return state;
 }
-export async function calculateBusinessReportJob(job,{client,readApi=readBusinessReportApi,now=Date.now(),revision=null}={}){
+export async function calculateBusinessReportJob(job,{client,readApi=readBusinessReportApi,now=Date.now(),revision=null,includeProducts=true}={}){
  const state=await loadBusinessReportState(client),from=Number(job.range_from),to=Number(job.range_to),market=job.market;
  const result=market==='Ozon'?{orders:[]}:await readApi('/api/orders?market='+market+'&after='+from+'&before='+to+'&history=1&limit=15000');
  if(!Array.isArray(result.orders)||result.orders.length>=15000)throw Error('Слишком большой диапазон заказов');
  const orders=result.orders.filter(r=>Number(r.creationDate)>=from&&Number(r.creationDate)<to).map(r=>config.storeProfile==='WB3'?{...r,market:'WB',status:['RETURN','RETURNDEFECTIVE'].includes(String(r.status).toUpperCase())?'CANCELLED':r.status}:r);
  state.kaspiOrderFeed=orders.filter(r=>r.market==='Kaspi');state.wbOrderFeed=orders.filter(r=>r.market==='WB'||r.market==='WB2');
  const ozon=market==='Ozon'?await readApi('/api/ozon-fbo?compact=1'):{accounts:[]},feed=businessOzonFeed(ozon,state.products);
- const runtime=createBusinessReportRuntime({state,market,readApi,now,forecastMarkets:config.storeProfile==='WB3'?['WB']:REPORT_MARKETS});
- const unitProfit=revision?await reportOrderForecast(runtime,now):await runtime.forecast();
- const days=await runtime.calculate({from,to,orders:[...orders,...feed],ozonFeed:feed,unitProfit});
+ const runtime=createBusinessReportRuntime({state,market,readApi,now,forecastMarkets:config.storeProfile==='WB3'?['WB']:REPORT_MARKETS,...(includeProducts&&market==='Ozon'?{readOzonAds:range=>readPreparedOzonAdDays(range,client)}:{})});
+ const unitProfit=revision?await reportOrderForecast(runtime,now):await runtime.forecast(),productSink=includeProducts?[]:null;
+ const days=await runtime.calculate({from,to,orders:[...orders,...feed],ozonFeed:feed,unitProfit,productSink});
  const isWb=market==='WB'||market==='WB2';
  const wbCoverage=isWb?(await readBusinessProgress(client,market,now,{from,to})).sources.find(s=>s.kind==='finance')?.coverage||[]:[];
  const liveHistory=config.storeProfile==='WB3'?result.sync?.find(s=>s.source==='statistics'&&Number(s.lastSuccessAt)>0&&!s.more):null;
@@ -91,6 +94,25 @@ export async function calculateBusinessReportJob(job,{client,readApi=readBusines
   if(missing)day.ordersPartialMarkets=[market];
   if(isWb&&!wbCoverage.some(range=>range.from<=Math.max(start,opened)&&range.to>=end)&&!day.summary.missingMarkets?.includes(market)){day.summary.missingMarkets=[...(day.summary.missingMarkets||[]),market];day.summary.estimated=true;}
   if(!validBusinessDay(day))throw Error('Серверный расчёт вернул некорректную дневную основу');
+ }
+ if(productSink){
+  let orderSeries=null;
+  try{
+   orderSeries=market==='Ozon'?await runtime.productOzonOrders({from:new Date(from+18000000).toISOString().slice(0,10),to:new Date(to-1+18000000).toISOString().slice(0,10)}):config.storeProfile==='WB3'?wb3ProductReportSeries(result):await readApi('/api/product-order-series?report=1&market='+market+'&from='+from+'&to='+to);
+  }catch(error){console.warn('PRODUCT_REPORT_ORDER_PARTIAL',market,String(error.message||error).slice(0,140))}
+  const dayMap=new Map(days.map(d=>[d.bounds.start,d]));
+  const productDays=productSink.map(p=>{
+   const d=dayMap.get(p.day),beforeOpening=Boolean(d?.beforeOpening);
+   let status=p.coverage;
+   if(beforeOpening)status='ready';
+   else if(isWb){
+    const complete=wbCoverage.some(range=>range.from<=Math.max(p.day,opened)&&range.to>=p.day+REPORT_DAY);
+    if(!complete)status=p.rows.length?'partial':'missing';
+    else if(status==='missing'&&!p.rows.length)status='ready';
+   }
+   return {...p,coverage:status,opening:opened||0,beforeOpening};
+  });
+  days.productDays=attachProductReportOrders(productDays,orderSeries,market,now);
  }
  return days;
 }
@@ -116,19 +138,31 @@ export async function logWbBuyerTransitAudit(){
 }
 
 let lastLiveSeed=0,lastHistorySeed=0,lastRepairScan=0;
-export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob}={}){
- await ensureCache();await ensureBusinessReportJobs();
+export async function wakeMissingProductReports(client,now){
+ await ensureProductReportCache();
+ return client.query(`UPDATE business_report_jobs j SET next_at=LEAST(j.next_at,$1),priority=GREATEST(priority,1)
+ WHERE j.last_error='' AND j.completed_at>0 AND EXISTS (
+ SELECT 1 FROM generate_series(j.range_from,j.range_to-86400000,86400000) d(day)
+ WHERE NOT EXISTS (SELECT 1 FROM product_report_days p WHERE p.market=j.market AND p.day=d.day AND p.version=$2))`,[now,PRODUCT_REPORT_VERSION]);
+}
+export async function productReportJobMissing(client,job){
+ const result=await client.query('SELECT count(*)::int AS count FROM product_report_days WHERE market=$1 AND day >= $2 AND day < $3 AND version=$4',[job.market,job.range_from,job.range_to,PRODUCT_REPORT_VERSION]);
+ return Number(result.rows[0]?.count)<(Number(job.range_to)-Number(job.range_from))/REPORT_DAY;
+}
+export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob,includeProducts=calculate===calculateBusinessReportJob}={}){
+ await ensureCache();await ensureBusinessReportJobs();if(includeProducts)await ensureProductReportCache();
  const client=await clientPool.connect();let locked=false,job;
  try{
   locked=Boolean((await client.query('SELECT pg_try_advisory_lock(730150,1) AS locked')).rows[0]?.locked);if(!locked)return;
-  job=(await client.query('SELECT * FROM business_report_jobs WHERE next_at<=$1 ORDER BY priority DESC,(started_at=0) DESC,started_at,range_to DESC LIMIT 1',[now])).rows[0];if(!job)return;
-  if(regularReportNotDue(job,now)){
+  job=(await client.query('SELECT * FROM business_report_jobs WHERE next_at<=$1 ORDER BY priority DESC,'+(includeProducts?'range_to DESC,':'')+'(started_at=0) DESC,started_at,range_to DESC LIMIT 1',[now])).rows[0];if(!job)return;
+  const productMissing=includeProducts&&await productReportJobMissing(client,job);
+  if(!productMissing&&regularReportNotDue(job,now)){
    await client.query("UPDATE business_report_jobs SET next_at=$2 WHERE job_key=$1 AND range_to=$3 AND priority<3 AND last_error=''",
     [job.job_key,nextReportSlot(now),job.range_to]);
    return;
   }
-  if(await deferPreparedArchive(client,job,now))return;
-  if(await unchangedReportDays(client,job,now)){
+  if(!productMissing&&await deferPreparedArchive(client,job,now))return;
+  if(!productMissing&&await unchangedReportDays(client,job,now)){
    const updated=await client.query(`UPDATE business_report_jobs SET next_at=$2
     WHERE job_key=$1 AND range_to=$3 AND priority<3 AND last_error=''`,
     [job.job_key,nextReportSlot(now),job.range_to]);
@@ -139,7 +173,7 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
   let days,revision;
   // Read the inputs under the same database snapshot used for the calculation.
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-  try{await client.query("SET LOCAL statement_timeout='25s'");await withDatabaseReadClient(client,async()=>{revision=await sourceRevision();days=await calculate(job,{client,now,revision})});await client.query('COMMIT')}
+  try{await client.query("SET LOCAL statement_timeout='25s'");await withDatabaseReadClient(client,async()=>{revision=await sourceRevision();days=await calculate(job,{client,now,revision,includeProducts})});await client.query('COMMIT')}
   catch(error){await client.query('ROLLBACK');throw error}
   if(!Array.isArray(days)||days.length!==(Number(job.range_to)-Number(job.range_from))/REPORT_DAY||!days.every(validBusinessDay))throw Error('Неполный результат серверного расчёта');
   for(const day of days)day.serverPrepared=true;
@@ -156,6 +190,7 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
       OR $5::boolean
       OR (business_dashboard_cache.generated_at < (excluded.payload->'bounds'->>'end')::bigint+172800000
         AND excluded.generated_at >= (excluded.payload->'bounds'->>'end')::bigint+172800000))`,[JSON.stringify(rows),BUSINESS_CACHE_VERSION,revision,at,Number(job.priority)>=3]);
+   if(includeProducts&&(!Array.isArray(days.productDays)||days.productDays.length!==days.length||!await saveProductReportDays(client,job.market,days.productDays,at)))throw Error('Некорректная дневная основа товаров');
    const rangeEnd=Number(job.range_to);
    const partial=days.some(d=>d.ordersPartialMarkets?.length||d.summary?.missingMarkets?.length||d.summary?.partialOzonHistory||d.pending);
    await client.query(`UPDATE business_report_jobs SET completed_at=$2,
@@ -169,7 +204,7 @@ export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),ca
  }catch(error){if(job)await client.query('UPDATE business_report_jobs SET last_error=$2,next_at=$3 WHERE job_key=$1',[job.job_key,String(error.message||'Расчёт временно недоступен').slice(0,200),Date.now()+5*MINUTE]);console.warn('BUSINESS_REPORT_RETRY',JSON.stringify({market:job?.market,error:String(error.message).slice(0,200)}));return{error:String(error.message)}}
  finally{if(locked)await client.query('SELECT pg_advisory_unlock(730150,1)').catch(()=>{});client.release()}
 }
-let timer,running=false,warmed=false,coverageRefreshQueued=false;
+let timer,running=false,warmed=false,coverageRefreshQueued=false,productBackfillQueued=false;
 export function startBusinessReportLoop(){
  if(timer)return;
  const run=async()=>{if(running)return;running=true;try{
@@ -192,6 +227,7 @@ export function startBusinessReportLoop(){
    for(const market of markets)await queueBusinessReports(market,REPORT_HISTORY_FROM,today+REPORT_DAY,{priority:0,now});
    lastHistorySeed=today;
   }
+  if(!productBackfillQueued){await wakeMissingProductReports(pool,now);productBackfillQueued=true;}
   if(config.storeProfile!=='WB3'&&now-lastRepairScan>=5*MINUTE){
    lastRepairScan=now;
    await wakeBusinessReportRepairs(pool,now).catch(error=>console.warn('BUSINESS_REPORT_REPAIR_SCAN',String(error.message).slice(0,200)));

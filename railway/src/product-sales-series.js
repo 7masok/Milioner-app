@@ -69,26 +69,26 @@ export function registerProductOrderSeries(router) {
   router.get('/product-order-series',asyncRoute(async(req,res)=>{
     const from=Number(req.query.from),to=Number(req.query.to);
     if(!Number.isFinite(from)||!Number.isFinite(to)||from<=0||to<=from||to-from>731*DAY)return res.status(400).json({ok:false,error:'Некорректный период сравнения'});
-    const report=req.query.report==='1';
+    const report=req.query.report==='1',selected=report&&markets.includes(String(req.query.market))?String(req.query.market):null,queryMarkets=selected?[selected]:markets;
     if(report&&config.storeProfile==='WB3'){
       const data=await readWb3Orders({after:from,before:to,limit:50001});
       if(data.nextCursor||data.orders.length>50000)return res.status(422).json({ok:false,error:'Слишком много заказов. Сократите период.'});
       return res.json({ok:true,...wb3ProductReportSeries(data)});
     }
     const [orders,links,products,history]=await Promise.all([
-      pool.query('SELECT market,order_id,entry_id,creation_date,sku,qty,raw_json FROM marketplace_order_lines WHERE market=ANY($1::text[]) AND creation_date >= $2 AND creation_date < $3 ORDER BY market,creation_date,order_id,entry_id LIMIT 50001',[markets,from,to]),
-      pool.query('SELECT market,sku,product_id AS "productId" FROM product_links WHERE market=ANY($1::text[]) LIMIT 50001',[markets]),
+      pool.query('SELECT market,order_id,entry_id,creation_date,sku,qty,raw_json FROM marketplace_order_lines WHERE market=ANY($1::text[]) AND creation_date >= $2 AND creation_date < $3 ORDER BY market,creation_date,order_id,entry_id LIMIT 50001',[queryMarkets,from,to]),
+      pool.query('SELECT market,sku,product_id AS "productId" FROM product_links WHERE market=ANY($1::text[]) LIMIT 50001',[queryMarkets]),
       pool.query('SELECT id,name,payload FROM warehouse_products LIMIT 50001'),
       pool.query(`SELECT o.market,MIN(o.creation_date) AS "firstDate",s."lastDate" FROM marketplace_order_lines o
         LEFT JOIN (SELECT market,MAX(finished_at) AS "lastDate" FROM sync_runs WHERE ok=1 AND finished_at>0 GROUP BY market) s ON s.market=o.market
-        WHERE o.market=ANY($1::text[]) AND o.creation_date>0 GROUP BY o.market,s."lastDate"`,[markets])
+        WHERE o.market=ANY($1::text[]) AND o.creation_date>0 GROUP BY o.market,s."lastDate"`,[queryMarkets])
     ]);
     if([orders,links,products].some(x=>x.rows.length>50000))return res.status(422).json({ok:false,error:'Слишком много заказов для сравнения. Сократите период.'});
     if(report){
-      const [wb,kaspi]=await Promise.all([readWbOrderHistory(pool,from,to,null,50001),readKaspiHistory(pool,from,to,null,50001)]);
+      const [wb,kaspi]=await Promise.all([selected==='Kaspi'?{rows:[],states:[]}:readWbOrderHistory(pool,from,to,selected,50001),selected&&selected!=='Kaspi'?{rows:[],state:null}:readKaspiHistory(pool,from,to,selected,50001)]);
       const merged=mergeProductReportOrders(orders.rows,[...wb.rows,...kaspi.rows]);
       if(merged.length>50000||wb.rows.length>50000||kaspi.rows.length>50000)return res.status(422).json({ok:false,error:'Слишком много заказов. Сократите период.'});
-      const coverage=markets.map(market=>({market,ranges:reportHistoryRanges(market==='Kaspi'?kaspi.state:wb.states.find(x=>x.market===market))}));
+      const coverage=queryMarkets.map(market=>({market,ranges:reportHistoryRanges(market==='Kaspi'?kaspi.state:wb.states.find(x=>x.market===market))}));
       return res.json({ok:true,...buildProductOrderSeries({orders:merged,links:links.rows,products:products.rows,history:coverage})});
     }
     res.json({ok:true,...buildProductOrderSeries({orders:orders.rows,links:links.rows,products:products.rows,history:history.rows})});
