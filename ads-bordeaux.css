@@ -440,7 +440,6 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 #reports.active .product-report-card summary .muted{font-size:11px}
 #reports.active .product-report-card summary>span:nth-child(2){max-width:51%;overflow-wrap:anywhere}
 
-#reports.active .product-report-quantity{min-height:34px;padding:4px 7px;font-size:11px;white-space:nowrap;background:var(--ad-gradient);color:#fff;border-color:transparent}
 #reports.active .product-report-filters .market-tab{padding:4px 2px}
 
 @media(max-width:380px){#reports.active .product-report-filters{flex-wrap:wrap}#reports.active .product-report-filters select{max-width:100%}}
