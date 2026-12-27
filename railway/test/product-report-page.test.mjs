@@ -15,7 +15,7 @@ function fixture(prepared=false){
  products.push({id:'new',name:'Новый заказ',wb:'new'});
  const ctx={window,MILLIONER_API:'',apiJson:async url=>{orderRequests++;if(prepared){assert.match(url,/product-report-prepared/);return {ok:true,market:'WB',coverage:'ready',orderCoverage:'ready',totalDays:30,days:30,orderDays:12,rows:[...products.filter(p=>p.id!=='new').map((p,i)=>({productId:p.id,orderedQty:i===74?11:5,buyouts:metrics.get(p.id).sources.WB})),{productId:'new',orderedQty:8}]}}return{ok:true,rows:[{market:'WB',productId:'74',qty:11},{market:'WB',productId:'new',qty:8}],history:[{market:'WB',ranges:[]}]}},state:{products},reportPeriod:30,periodBounds:()=>({start:Date.parse('2026-12-01T00:00:00+05:00'),end:Date.parse('2026-12-28T00:00:00+05:00')}),periodCacheKey:String,storeTitle:String,esc:String,wbReportAmount:n=>n+' ₸',normalizeName:s=>s,productSearchHaystack:p=>p.name,console,closeModal:()=>closes++,showSheet(){throw Error('Product report must not open a modal')},document:{getElementById:id=>id==='productReportPage'?root:id==='reports'?reports:null}};
  vm.createContext(ctx);vm.runInContext(source,ctx);
- return {root,reports,results,listeners,window,requests:()=>requests,orderRequests:()=>orderRequests,closes:()=>closes,audit:()=>audit};
+ return {root,reports,results,listeners,window,requests:()=>requests,orderRequests:()=>orderRequests,closes:()=>closes,audit:()=>audit,metrics};
 }
 test('product report mounts in the full page, shows all 75 profit rows, retains search and returns from audit',async()=>{
  const f=fixture();f.window.ensureProductSalesReport();await new Promise(resolve=>setImmediate(resolve));
@@ -41,7 +41,7 @@ test('legacy report displays only realized sales and does not load ordered-only 
  const f=fixture();f.window.ensureProductSalesReport();await new Promise(r=>setImmediate(r));
  assert.equal(f.orderRequests(),0);
  assert.doesNotMatch(f.root.innerHTML,/data-product-report-quantity|Переключить количество|Выкупы|Заказы/);
- assert.match(f.root.innerHTML,/Продано ↓/);
+ assert.match(f.root.innerHTML,/<option value="qty">Продано<\/option>/);
  assert.match(f.results.innerHTML,/75 ₸.*?5 шт\./);
  assert.doesNotMatch(f.results.innerHTML,/Новый заказ|Заказы:|Выкупы:/);
  f.listeners.get('change')({target:{matches:()=>true,value:'qty'}});
@@ -59,4 +59,29 @@ test('prepared report ignores ordered quantities and counts saved buyout days on
  f.listeners.get('change')({target:{matches:()=>true,value:'qty'}});
  assert.doesNotMatch(f.results.innerHTML,/Новый заказ|11 шт\./);
  assert.equal(f.orderRequests(),1);assert.equal(f.requests(),0);
+});
+
+test('compact sign and sort controls keep both directions and all sign filters without reloading',async()=>{
+ const f=fixture();
+ f.metrics.get('0').sources.WB.profit=-1;
+ f.metrics.get('1').sources.WB.qty=22;
+ f.metrics.get('2').sources.WB.qty=1;
+ f.window.ensureProductSalesReport();await new Promise(r=>setImmediate(r));
+ assert.equal((f.root.innerHTML.match(/data-product-report-sign/g)||[]).length,1);
+ assert.equal((f.root.innerHTML.match(/<option value="profit">Прибыль<\/option>/g)||[]).length,1);
+ assert.doesNotMatch(f.root.innerHTML,/Прибыль [↑↓]|Продано [↑↓]/);
+ const click=(attr)=>{const b={dataset:{},hasAttribute:key=>key===attr,setAttribute(){}};f.listeners.get('click')({target:{closest:()=>b}});return b.textContent;};
+ const ids=()=>[...f.results.innerHTML.matchAll(/data-product-report-item="([^"]+)"/g)].map(m=>m[1]);
+ assert.equal(ids()[0],'74');
+ assert.equal(click('data-product-report-direction'),'↑');
+ assert.equal(ids()[0],'0');
+ f.listeners.get('change')({target:{matches:()=>true,value:'qty'}});
+ assert.equal(ids()[0],'2');
+ assert.equal(click('data-product-report-direction'),'↓');
+ assert.equal(ids()[0],'1');
+ assert.equal(click('data-product-report-sign'),'В плюс');
+ assert.equal(ids().length,74);assert.ok(!ids().includes('0'));
+ assert.equal(click('data-product-report-sign'),'В минус');assert.deepEqual(ids(),['0']);
+ assert.equal(click('data-product-report-sign'),'Все');assert.equal(ids().length,75);
+ assert.equal(f.requests(),1);assert.equal(f.orderRequests(),0);
 });
