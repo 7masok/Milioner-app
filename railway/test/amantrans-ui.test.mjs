@@ -33,7 +33,7 @@ test('carrier statuses and costs are displayed only for the connected account',a
  const f=fixture();await f.ctx.openAmanTrans('main');const row=f.ctx.state.purchases[0];row.amantransOrderId='11';row.amantransAccountId='7';assert.match(f.ctx.amanShipmentHtml('main',[row],true),/201,2/);
  row.amantransAccountId='other';const html=f.ctx.amanShipmentHtml('main',[row],true);assert.match(html,/Связь требует проверки/);assert.doesNotMatch(html,/201,2/);
 });
-test('collapsed shipment keeps every carrier state behind one independently openable closed disclosure',async()=>{
+test('collapsed shipment omits all carrier information including pending, unlinked and mismatched-account states',async()=>{
  const f=fixture();await f.ctx.openAmanTrans('main');
  const row=f.ctx.state.purchases[0];
  for(const [fields,label] of [
@@ -43,13 +43,8 @@ test('collapsed shipment keeps every carrier state behind one independently open
  ]){
   Object.assign(row,fields);
   const calls=f.requests.length,saved=f.calls.saved,before=JSON.stringify(row);
-  const html=f.ctx.amanShipmentHtml('main',[row],false);
-  assert.equal(f.ctx.amanShipmentHtml('main',[row]),html);
-  assert.match(html,/<details class="aman-carrier-disclosure" ontoggle="amanRememberCarrierMenu\(this\)"><summary onclick="event.stopPropagation\(\)">Aman Trans<\/summary><div class="aman-carrier-disclosure-body">/);
-  assert.equal((html.match(/<details/g)||[]).length,1);
-  assert.doesNotMatch(html.split('</summary>')[0],label);
-  const dataLabel=fields.amantransAccountId==='7'?/Стоимость товара 3 \$/ : label;
-  assert.match(html.split('</summary>')[1],dataLabel);
+  assert.equal(f.ctx.amanShipmentHtml('main',[row]),'');
+  assert.equal(f.ctx.amanShipmentHtml('main',[row],false),'');
   assert.match(f.ctx.amanShipmentHtml('main',[row],true),label);
   assert.equal(f.requests.length,calls);assert.equal(f.calls.saved,saved);assert.equal(JSON.stringify(row),before);
  }
@@ -426,10 +421,7 @@ test('purchase card binds to the accepted long track and imports its status and 
  await f.ctx.openAmanTrans();
  const collapsed=f.ctx.amanShipmentHtml('main',[row],false);
  assert.doesNotMatch(collapsed,/openAmanRebind|Сменить отправление/);
- assert.match(collapsed,/<details class="aman-carrier-disclosure" ontoggle=/);
- assert.match(collapsed,/<summary onclick="event.stopPropagation\(\)">Aman Trans<\/summary>/);
- assert.match(collapsed,/<div class="aman-carrier-disclosure-body">/);
- assert.doesNotMatch(collapsed,/Данные Aman Trans<\/summary>/);
+ assert.equal(collapsed,'');
  const before=f.ctx.amanShipmentHtml('main',[row],true);
  assert.match(before,/data-aman-expanded="1"/);
  assert.match(before,/Aman Trans ·/);assert.match(before,/Данные Aman Trans/);
@@ -448,19 +440,7 @@ test('purchase card binds to the accepted long track and imports its status and 
  carrierPanel.dataset.amanExpanded='0';
  await f.ctx.openAmanRebind("main");
  assert.equal(slot.innerHTML,'');
- assert.match(carrierPanel.outerHTML,/<details class="aman-carrier-disclosure" ontoggle=/);
- const menu={isConnected:true,open:true,closest:()=>carrierPanel};
- f.ctx.amanRememberCarrierMenu(menu);
- assert.match(f.ctx.amanShipmentHtml('main',[row],false),/<details class="aman-carrier-disclosure" open ontoggle=/);
- assert.doesNotMatch(f.ctx.amanShipmentHtml('another',[row],false),/<details class="aman-carrier-disclosure" open/);
- assert.doesNotMatch(f.ctx.amanShipmentHtml('main',[row],true),/aman-carrier-disclosure/);
- carrierPanel.querySelector=()=>menu;
- await f.ctx.openAmanRebind('main');
- assert.match(carrierPanel.outerHTML,/<details class="aman-carrier-disclosure" open ontoggle=/);
- assert.equal(slot.innerHTML,'');
- menu.open=false;
- f.ctx.amanRememberCarrierMenu(menu);
- assert.match(f.ctx.amanShipmentHtml('main',[row],false),/<details class="aman-carrier-disclosure" ontoggle=/);
+ assert.equal(carrierPanel.outerHTML,'');
  f.ctx.document.querySelectorAll=()=>[];
 
  await f.ctx.openAmanRebind('main');
@@ -512,7 +492,7 @@ test('track field has one-tap draft clearing without updating a shipment or carr
  assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
  assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
  const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
- assert.match(page,/amantrans-v1\.js\?v=20261227-carrier-disclosure/);
+ assert.match(page,/amantrans-v1\.js\?v=20261227-aman-main-arrow/);
  assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
 });
 
