@@ -412,11 +412,10 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 
 
 /* Separate report and chart views. Shared store selection stays available. */
-#reports.active .report-mode-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:0 0 7px}
+#reports.active .report-mode-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0 0 7px}
 #reports.active .report-mode-tabs button{min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--ad-soft);color:var(--ad-accent);font:inherit;font-size:13px;font-weight:700;padding:5px 8px}
 #reports.active .report-mode-tabs button[aria-pressed="true"]{background:var(--ad-gradient);color:#fff;border-color:transparent}
 #reports.active #businessDashboard[hidden],#reports.active #reportDetails[hidden],#reports.active #reportCalendarNav[hidden]{display:none!important}
-#reports.active[data-report-mode="chart"]>.btn.full{display:none!important}
 #reports.active #reportPeriod{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;margin:0 0 6px;overflow:visible}
 #reports.active #reportPeriod .chip{font-size:11px;line-height:1.15;min-height:34px;min-width:0;padding:4px 1px;white-space:nowrap}
 #reports.active #reportCalendarNav{margin:0 0 7px}

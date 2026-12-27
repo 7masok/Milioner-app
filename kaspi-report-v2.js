@@ -530,12 +530,7 @@ window.activeProductSalesReport=activeProductReport;
 window.refreshProductSalesReport=(days,range)=>{
  if(activeProductReport(days,range))loadProductReport(true);
 };
-const productReportTitle=document.getElementById('reports')?.querySelector('h2');
-if(productReportTitle){
- const button=document.createElement('button');button.type='button';button.className='btn full';
- button.textContent='Продажи по товарам';button.addEventListener('click',openProductSalesReport);
- productReportTitle.before(button);
-}
+document.getElementById('productSalesReportButton')?.addEventListener('click',openProductSalesReport);
 
 const selectedReportViews=new Map();
 async function renderSelectedReports(){
