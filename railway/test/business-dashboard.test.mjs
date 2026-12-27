@@ -88,8 +88,8 @@ test('money formatting removes negative zero and unknown WB fields render as das
 });
 
 test('business dashboard assets are cache-busted and served', () => {
-  assert.match(html, /kaspi-report-v2\.js\?v=20261227-report-products/);
-  assert.match(html, /business-dashboard-v1\.js\?v=20261227-report-tabs/);
+  assert.match(html, /kaspi-report-v2\.js\?v=20261227-product-page/);
+  assert.match(html, /business-dashboard-v1\.js\?v=20261227-product-page/);
   assert.match(html, /ozon-fbo-v1\.js\?v=20261224-cached-revision/);
   assert.match(server, /'business-dashboard-v1\.js'/);
 });
@@ -159,7 +159,7 @@ test('report market selection is local UI state and does not restore stale WB2 f
   assert.match(report, /localStorage\.setItem\(REPORT_MARKET_UI_KEY,market\)/);
   assert.doesNotMatch(report, /reportMarket=\['all','Kaspi','WB','WB2'\]\.includes\(state\.settings\.reportMarket\)/);
   assert.doesNotMatch(report, /state\.settings\.reportMarket=market;try\{save\(\)\}/);
-  assert.match(html, /kaspi-report-v2\.js\?v=20261227-report-products/);
+  assert.match(html, /kaspi-report-v2\.js\?v=20261227-product-page/);
 });
 
 test('Reports use the scoped shared Bordeaux theme and compact controls without dropping actions', () => {
@@ -180,7 +180,7 @@ test('Reports use the scoped shared Bordeaux theme and compact controls without 
 });
 
 
-test('Reports retain two modes and open product sales from the third top-row button',()=>{
+test('Reports have three mutually exclusive full-page modes',()=>{
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  const overlay=readFileSync(new URL('../src/ozon-protection/page.js',import.meta.url),'utf8');
  assert.match(html,/<button[^>]*data-report-mode-tab="reports"[^>]*aria-controls="reportDetails"[^>]*>Отчёты<\/button>/);
@@ -189,8 +189,11 @@ test('Reports retain two modes and open product sales from the third top-row but
  assert.match(ui,/<div id="businessChart" class="business-chart"><\/div>/);
  assert.doesNotMatch(ui,/businessChartToggle|toggleBusinessChart/);
  assert.match(css,/#reports\.active #businessDashboard\[hidden\],#reports\.active #reportDetails\[hidden\]/);
- assert.match(html,/<div class="report-mode-tabs"[^>]*><button[^>]*>Отчёты<\/button><button[^>]*>График<\/button><button[^>]*id="productSalesReportButton"[^>]*>По товарам<\/button><\/div>/);
- assert.match(report,/document\.getElementById\('productSalesReportButton'\)\?\.addEventListener\('click',openProductSalesReport\)/);
+ assert.match(html,/<div class="report-mode-tabs"[^>]*><button[^>]*>Отчёты<\/button><button[^>]*>График<\/button><button[^>]*data-report-mode-tab="products"[^>]*>По товарам<\/button><\/div>/);
+ assert.match(html,/<div id="productReportPage" hidden><\/div><\/section>/);
+ assert.match(report,/window\.ensureProductSalesReport=openProductSalesReport/);
+ assert.doesNotMatch(report,/productReportSheet|productReportReturn|data-product-report-more/);
+ assert.match(ui,/if\(products\)products.hidden=!productMode/);
  assert.doesNotMatch(report,/productReportTitle\.before\(button\)/);
  assert.match(css,/#reports\.active \.report-mode-tabs\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
  assert.doesNotMatch(overlay,/business-dashboard-v1/,'page overlay must not defeat the chart script cache version');
