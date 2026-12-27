@@ -408,3 +408,11 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 #reports.active .kpi .num{overflow-wrap:anywhere;font-size:clamp(16px,4.4vw,23px)}
 #reports.active #reportMarketTitle{font-size:15px;margin:10px 0 6px}
 #reports.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
+
+/* Optional report chart, without changing the saved report or date navigation. */
+#reports.active .business-value-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px}
+#reports.active .business-value-heading .business-value-title{margin:0}
+#reports.active .business-chart-toggle{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:11px;white-space:nowrap;background:var(--ad-soft);color:var(--ad-accent)}
+#reports.active .business-chart-toggle[aria-expanded="true"]{background:var(--ad-gradient);border-color:transparent;color:#fff}
+#reports.active .business-chart[hidden]{display:none!important}
+#reports.active #businessValueCard{touch-action:pan-y pinch-zoom}

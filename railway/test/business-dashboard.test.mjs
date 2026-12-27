@@ -89,7 +89,7 @@ test('money formatting removes negative zero and unknown WB fields render as das
 
 test('business dashboard assets are cache-busted and served', () => {
   assert.match(html, /kaspi-report-v2\.js\?v=20261202-order-outcomes/);
-  assert.match(html, /business-dashboard-v1\.js\?v=20261227-reports-bordeaux/);
+  assert.match(html, /business-dashboard-v1\.js\?v=20261227-chart-toggle/);
   assert.match(html, /ozon-fbo-v1\.js\?v=20261224-cached-revision/);
   assert.match(server, /'business-dashboard-v1\.js'/);
 });
@@ -177,4 +177,14 @@ test('Reports use the scoped shared Bordeaux theme and compact controls without 
   assert.ok(markup.indexOf('class="business-periods"')<markup.indexOf('class="btn business-reconciliation"'));
   assert.match(markup,/Прибыль заказов.*Прибыль выкупов/);
   assert.match(html,/data-kaspi-purchase-report/);
+});
+
+
+test('optional chart has a visible accessible toggle and a genuinely hidden initial container',()=>{
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ const overlay=readFileSync(new URL('../src/ozon-protection/page.js',import.meta.url),'utf8');
+ assert.match(ui,/<button id="businessChartToggle"[^>]*aria-controls="businessChart" aria-expanded="false" onclick="toggleBusinessChart\(\)"/);
+ assert.match(ui,/<div id="businessChart" class="business-chart" hidden>/);
+ assert.match(css,/#reports\.active \.business-chart\[hidden\]\{display:none!important\}/);
+ assert.doesNotMatch(overlay,/business-dashboard-v1/,'page overlay must not defeat the chart script cache version');
 });
