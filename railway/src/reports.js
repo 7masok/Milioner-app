@@ -534,14 +534,20 @@ function scopedWbAudit(audit, productId, incompleteAdvertising) {
 reportsRouter.get('/wb-operation-audit', asyncRoute(async (req, res) => {
   const selected = market(req.query.market);
   if (!['WB', 'WB2'].includes(selected)) return res.status(400).json({ ok: false, error: 'market must be WB or WB2' });
-  if (Number(req.query.days) === 0 && !(Number(req.query.from) > 0 && Number(req.query.to) > Number(req.query.from))) {
-    return res.status(400).json({ ok: false, error: 'Проверьте даты периода' });
+  const productId = String(req.query.productId || '').trim(),allTime=req.query.allTime==='1';
+  if (productId.length > 150 || allTime&&!productId) return res.status(400).json({ok:false,error:'Проверьте товар'});
+  if (!allTime&&Number(req.query.days) === 0 && (!(Number(req.query.from) > 0 && Number(req.query.to) > Number(req.query.from))||Number(req.query.to)-Number(req.query.from)>366*86_400_000)) {
+    return res.status(400).json({ ok: false, error: 'Проверьте даты периода: не более года' });
   }
-  const { since, until } = requestPeriodBounds(req), daysList = [];
-  if (until - since > 366 * 86_400_000) return res.status(400).json({ ok: false, error: 'Выберите период не более года' });
+  let { since, until } = requestPeriodBounds(req);const daysList = [];
+  if(allTime){
+    const first=await pool.query('SELECT MIN(NULLIF(('+wbFinancePeriodSql()+'),0)) AS "firstDate" FROM wb_finance_rows WHERE market=$1',[selected]);
+    until=periodBounds(1).until;
+    const stamp=Number(first.rows[0]?.firstDate);
+    since=stamp>0&&stamp<until?Math.floor((stamp+ALMATY_OFFSET)/86_400_000)*86_400_000-ALMATY_OFFSET:until-86_400_000;
+  }
+  if (!allTime&&until - since > 366 * 86_400_000) return res.status(400).json({ ok: false, error: 'Выберите период не более года' });
   for (let time = since; time < until; time += 86_400_000) daysList.push(dateKey(time));
-  const productId = String(req.query.productId || '').trim();
-  if (productId.length > 150) return res.status(400).json({ok:false,error:'Проверьте товар'});
   const storeFinance = productId ? null : pool.query(`SELECT * FROM wb_finance_rows WHERE market=$1 AND (${wbFinancePeriodSql()}) >= $2 AND (${wbFinancePeriodSql()}) < $3 ORDER BY rr_date,rrd_id LIMIT 50001`, [selected, since, until]);
   const linksJob = pool.query('SELECT market,sku,product_id AS "productId" FROM product_links WHERE market=$1', [selected]);
   const productsJob = pool.query('SELECT id,name,payload FROM warehouse_products');
