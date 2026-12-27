@@ -65,8 +65,12 @@ test('collapsed purchases show only the first product and expandable remaining c
     purchasePage:1,PURCHASE_PAGE_SIZE:20,window:{},purchaseShipmentTotals:g=>({qty:g.rows.reduce((n,x)=>n+x.qty,0)}),
     productNameById:id=>({a:'Модель А',b:'Модель Б',c:'Модель В'}[id]),
     esc:String,purchaseSharedDeliveryButton:()=>'',purchaseCopyAmount:()=>'',expandedPurchaseCards:new Set(),expandedPurchaseProductLists:new Set(),purchaseRowsCartFigures:g=>({qty:g.reduce((n,x)=>n+x.qty,0),value:g.reduce((n,x)=>n+x.buyTotal,0)})});
-  list.querySelectorAll=()=>[];
+  const carrierCalls=[];
+  const cards=groups.map(()=>({dataset:{},querySelector:()=>null,insertAdjacentHTML(){}}));
+  list.querySelectorAll=()=>cards;
+  ctx.window.amanShipmentHtml=(key,items,expanded)=>{carrierCalls.push({key,expanded});return '';};
   ctx.renderPurchases();
+  assert.deepEqual(carrierCalls.splice(0),[{key:'cart',expanded:false},{key:'received',expanded:false}]);
   assert.match(list.innerHTML,/Модель А<\/b><span class="purchase-collapsed-qty">7 шт\.<\/span>/);
   assert.doesNotMatch(list.innerHTML,/Модель Б/);
   assert.match(list.innerHTML,/purchase-more-items[^>]*>ещё 1 поз. ⌄/);
@@ -78,13 +82,17 @@ test('collapsed purchases show only the first product and expandable remaining c
   assert.match(list.innerHTML,/onclick="event.stopPropagation\(\);togglePurchaseProductList\('cart'\)"/);
   ctx.togglePurchaseProductList('cart');
   assert.equal(ctx.expandedPurchaseCards.size,0);
+  assert.deepEqual(carrierCalls.splice(0),[{key:'cart',expanded:false},{key:'received',expanded:false}]);
   assert.match(list.innerHTML,/Модель Б<\/b><span class="purchase-collapsed-qty">19 шт\.<\/span>/);
   assert.match(list.innerHTML,/purchase-more-items[^>]*aria-expanded="true"[^>]*>Свернуть ⌃/);
   assert.doesNotMatch(list.innerHTML,/Изменить поставку|class="purchase-quick-stage"/);
   ctx.togglePurchaseProductList('cart');
   assert.doesNotMatch(list.innerHTML,/Модель Б/);
+  assert.deepEqual(carrierCalls.splice(0),[{key:'cart',expanded:false},{key:'received',expanded:false}]);
   ctx.expandedPurchaseCards.add("cart");
   ctx.renderPurchases({listOnly:true});
+  assert.deepEqual(carrierCalls.splice(0),[{key:'cart',expanded:true},{key:'received',expanded:false}]);
+  list.querySelectorAll=()=>[];
   assert.match(list.innerHTML,/aria-expanded="true"/);
   assert.match(list.innerHTML,/Модель А<\/div>/);
   assert.match(list.innerHTML,/Модель Б<\/div>/);

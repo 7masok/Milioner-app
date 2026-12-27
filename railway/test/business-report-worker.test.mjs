@@ -14,7 +14,8 @@ const order={market:'Kaspi',orderId:'a',entryId:'e',creationDate:FROM,status:'CO
 test('server calculation needs no DOM, browser, timers or network; Kaspi daily ads are not repeated across days',async()=>{
  const s=state();s.kaspiAdExpenses=[{id:'ads',campaignName:'one',fromDate:'2026-07-01',toDate:'2026-07-02',importedAt:1,lines:[{date:'2026-07-01',amount:20,productId:'p'}]}];
  const paths=[],r=createBusinessReportRuntime({state:s,market:'Kaspi',now:FROM+DAY,readApi:async path=>{paths.push(path);return{ok:true,orders:[completed],returns:[]}}});
- const unitProfit=await r.forecast(),days=await r.calculate({from:FROM,to:FROM+2*DAY,orders:[order,{...order,orderId:'cancel',status:'CANCELLED'}],unitProfit});
+ const productSink=[],unitProfit=await r.forecast(),days=await r.calculate({from:FROM,to:FROM+2*DAY,orders:[order,{...order,orderId:'cancel',status:'CANCELLED'}],unitProfit,productSink});
+ assert.equal(productSink.length,2);assert.equal(productSink[0].rows[0].productId,'p');assert.equal(productSink[0].rows[0].buyouts.qty,2);assert.ok(Math.abs(productSink[0].rows[0].buyouts.profit-510.114)<.0001);
  assert.equal(days.length,2);assert.equal(days[0].orders.amount,1000);assert.equal(days[0].orders.orderCount,1);assert.equal(days[0].orders.qty,2);assert.equal(days[0].summary.cost,200);
  assert.equal(days[0].summary.ads,20);assert.equal(days[1].summary.ads,0);assert.ok(Math.abs(days[0].summary.profit-510.114)<.0001);assert.ok(Math.abs(days[0].orders.profit-510.114)<.0001);
  assert.ok(paths.every(p=>p.startsWith('/api/kaspi-report-orders?')));
@@ -23,7 +24,8 @@ test('WB1 and WB2 keep seller-price finances, realized cost and unknown profit u
  for(const market of ['WB','WB2']){
   const summary={retailAmount:1000,forPay:800,acquiring:20,delivery:50,advertising:30,financeAvailable:true,financeRowCount:1},product={productId:'p',qty:2,saleQty:2,netBeforeCost:700,realizedCostKzt:200,realizedCostEstimated:false};
   const r=createBusinessReportRuntime({state:state(),market,now:FROM+DAY,readApi:async path=>path.includes('summary')?summary:{ok:true,products:[product],daily:[{day:'2026-07-01',summary,products:[product]}]}});
-  const u=await r.forecast(),days=await r.calculate({from:FROM,to:FROM+DAY,orders:[{...order,market}],unitProfit:u});
+  const productSink=[],u=await r.forecast(),days=await r.calculate({from:FROM,to:FROM+DAY,orders:[{...order,market}],unitProfit:u,productSink});
+  assert.equal(productSink[0].rows[0].buyouts.qty,2);assert.equal(productSink[0].rows[0].buyouts.profit,500);
   assert.equal(days[0].summary.revenue,1000);assert.equal(days[0].summary.profit,520);assert.equal(days[0].orders.profit,500);assert.equal(days[0].summary.cost,200);
   const unknown=createBusinessReportRuntime({state:state(),market,now:FROM+DAY,readApi:async()=>({ok:true,daily:[{day:'2026-07-01',summary:{},products:[]}]})});
   assert.equal((await unknown.calculate({from:FROM,to:FROM+DAY,orders:[]}))[0].summary.profit,null);
@@ -32,7 +34,8 @@ test('WB1 and WB2 keep seller-price finances, realized cost and unknown profit u
 test('Ozon uses finance operation date for sales and real posting creation/delivery dates for orders',async()=>{
  const payload={configured:true,accounts:[{account:'oz',postings:{from:'2025-01-01T00:00:00Z',to:'2026-08-01T00:00:00Z',rows:[{posting_number:'n',created_at:new Date(FROM).toISOString(),delivered_date:new Date(FROM+DAY).toISOString(),status:'delivered',products:[{sku:'s',quantity:2,price:500}]}]},finance:{from:'2025-01-01T00:00:00Z',to:'2026-08-01T00:00:00Z',rows:[{operation_date:new Date(FROM+DAY).toISOString(),operation_type_name:'Продажа',amount:1000,accruals_for_sale:1000,items:[{sku:'s'}],posting:{posting_number:'n'},currency_code:'KZT'}]}}]};
  const s=state(),feed=businessOzonFeed(payload,s.products),r=createBusinessReportRuntime({state:s,market:'Ozon',now:FROM+2*DAY,readApi:async()=>payload});
- const days=await r.calculate({from:FROM,to:FROM+2*DAY,orders:feed,ozonFeed:feed});
+ const productSink=[],days=await r.calculate({from:FROM,to:FROM+2*DAY,orders:feed,ozonFeed:feed,productSink});
+ assert.equal(productSink[1].rows[0].buyouts.qty,2);assert.equal(productSink[1].rows[0].buyouts.profit,800);
  assert.equal(days[0].orders.amount,1000);assert.equal(days[1].orders.amount,0);assert.equal(days[0].summary.revenue,0);assert.equal(days[1].summary.revenue,1000);assert.equal(days[1].summary.profit,800);
 });
 test('prepared custom-store combinations keep known sums and explicitly flag missing stores',()=>{

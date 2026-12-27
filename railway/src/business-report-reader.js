@@ -1,6 +1,6 @@
 // Internal calls deliberately bypass HTTP, auth tokens and external transports.
 // The allowlist contains only existing PostgreSQL-backed reporting GET handlers.
-const ALLOWED=new Set(['/orders','/kaspi-report-orders','/wb-finance-products','/wb-finance-summary','/wb-dashboard-buyouts','/wb-realized-status','/wb-sales-live','/ozon-fbo']);
+const ALLOWED=new Set(['/orders','/kaspi-report-orders','/wb-finance-products','/wb-finance-summary','/wb-dashboard-buyouts','/wb-realized-status','/wb-sales-live','/ozon-fbo','/product-order-series']);
 export async function readBusinessReportApi(path){
  const url=new URL(path,'https://report.internal'),routePath=url.pathname.replace(/^\/api/,'');
  if(!ALLOWED.has(routePath))throw Error('Unsupported report source: '+routePath);

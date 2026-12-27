@@ -139,7 +139,7 @@ test('unified Product-period profit includes Ozon and supports an explicit custo
   assert.match(compat,/window\.summarizeOzonReport=async function\(days,range=null\)/);
   assert.match(compat,/ozonProfitModel\(payload,days,range,prepared\)/);
   assert.match(html,/Не удалось загрузить расчёт за '\+esc\(spec\.label\)/);
-  assert.match(report,/kaspi=kaspiSnapshot\?buildModel\(kaspiSnapshot,days,range\)/);
+  assert.match(report,/kaspi=preparedKaspi\?\?\(kaspiSnapshot\?buildModel\(kaspiSnapshot,days,range\)/);
   assert.match(report,/kaspiAdsBreakdown\(days,range\)/);
   assert.match(kaspiAds,/function breakdown\(days = reportPeriod, range = null\)/);
   assert.match(kaspiAds,/effectiveRows\(days, '', range\)/);

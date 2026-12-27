@@ -30,8 +30,29 @@ test('an Inferno purchase keeps its virtual warehouse ID and cannot link its nei
  const f=fixture();await f.ctx.openAmanTrans('inferno%3Achild');f.ctx.amanLink('11');assert.equal(f.ctx.state.purchases[1].amantransOrderId,'11');assert.equal(f.ctx.state.purchases[1].id,'inferno:p2');assert.equal(f.ctx.state.purchases[0].amantransOrderId,undefined);
 });
 test('carrier statuses and costs are displayed only for the connected account',async()=>{
- const f=fixture();await f.ctx.openAmanTrans('main');const row=f.ctx.state.purchases[0];row.amantransOrderId='11';row.amantransAccountId='7';assert.match(f.ctx.amanShipmentHtml('main',[row]),/201,2/);
- row.amantransAccountId='other';const html=f.ctx.amanShipmentHtml('main',[row]);assert.match(html,/Связь требует проверки/);assert.doesNotMatch(html,/201,2/);
+ const f=fixture();await f.ctx.openAmanTrans('main');const row=f.ctx.state.purchases[0];row.amantransOrderId='11';row.amantransAccountId='7';assert.match(f.ctx.amanShipmentHtml('main',[row],true),/201,2/);
+ row.amantransAccountId='other';const html=f.ctx.amanShipmentHtml('main',[row],true);assert.match(html,/Связь требует проверки/);assert.doesNotMatch(html,/201,2/);
+});
+test('collapsed shipment keeps every carrier state behind one independently openable closed disclosure',async()=>{
+ const f=fixture();await f.ctx.openAmanTrans('main');
+ const row=f.ctx.state.purchases[0];
+ for(const [fields,label] of [
+  [{amantransAutoRequestedAt:1},/Ожидает отправки/],
+  [{amantransOrderId:'11',amantransAccountId:'other'},/Связь требует проверки/],
+  [{amantransAccountId:'7'},/Данные Aman Trans/]
+ ]){
+  Object.assign(row,fields);
+  const calls=f.requests.length,saved=f.calls.saved,before=JSON.stringify(row);
+  const html=f.ctx.amanShipmentHtml('main',[row],false);
+  assert.equal(f.ctx.amanShipmentHtml('main',[row]),html);
+  assert.match(html,/<details class="aman-carrier-disclosure" ontoggle="amanRememberCarrierMenu\(this\)"><summary onclick="event.stopPropagation\(\)">Aman Trans<\/summary><div class="aman-carrier-disclosure-body">/);
+  assert.equal((html.match(/<details/g)||[]).length,1);
+  assert.doesNotMatch(html.split('</summary>')[0],label);
+  const dataLabel=fields.amantransAccountId==='7'?/Стоимость товара 3 \$/ : label;
+  assert.match(html.split('</summary>')[1],dataLabel);
+  assert.match(f.ctx.amanShipmentHtml('main',[row],true),label);
+  assert.equal(f.requests.length,calls);assert.equal(f.calls.saved,saved);assert.equal(JSON.stringify(row),before);
+ }
 });
 test('new registration never treats a tenge purchase total as a dollar declaration',async()=>{
  const f=fixture();await f.ctx.openAmanTrans('main');f.ctx.amanEditOrder();assert.match(f.html,/id="amanPrice"[^>]*value=""/);assert.match(f.html,/Отправить в Aman Trans/);assert.equal(f.requests.length,1);
@@ -53,7 +74,7 @@ test('only an explicit paid transition registers the first visible name, total q
  const body=JSON.parse(sent[0].options.body);assert.equal(body.purchaseKey,'main');assert.equal(body.fields.name,'А первый товар');assert.equal(body.fields.amount,5);assert.equal(body.fields.priceUsd,17500);assert.equal(body.fields.track,'NEW-TRACK');
  assert.equal(row.amantransOrderId,'11');assert.equal(other.amantransOrderId,'11');assert.equal(f.ctx.state.purchases[1].amantransOrderId,undefined);assert.equal(row.buyTotal,10000);assert.equal(row.delivery,500);
  await f.ctx.amanSubmitPurchase('main');assert.equal(f.requests.filter(x=>x.options.method==='POST').length,1);
- assert.match(f.ctx.amanShipmentHtml('main',[row,other]),/В филиале/);
+ assert.match(f.ctx.amanShipmentHtml('main',[row,other],true),/В филиале/);
 });
 test('old purchases are not sent by opening; a new payment without a track gets its own temporary warehouse code',async()=>{
  const f=fixture(),row=f.ctx.state.purchases[0];f.ctx.purchaseWorkflowStage=x=>x.workflowStageId;row.workflowStageId='paid';
@@ -127,7 +148,7 @@ test('editing the separate purchase track updates the linked record without chan
  f.ctx.purchaseEditStagePlan=()=>null;f.ctx.applyPurchaseEditStage=()=>{};f.ctx.closeModal=()=>{};f.field('amanPurchaseTrackInput').value='REAL-TRACK';
  vm.runInContext(html.split('\n').find(line=>line.startsWith('function saveQuickPurchaseBatch(')),f.ctx);f.ctx.saveQuickPurchaseBatch('main');await new Promise(setImmediate);
  assert.equal(f.requests.filter(x=>x.url.endsWith('/purchases/register')).length,2);const body=JSON.parse(f.requests.at(-1).options.body);assert.equal(body.orderId,'11');assert.equal(body.accountId,'7');assert.equal(body.previousTrack,'TEMP-ORDER');assert.equal(body.fields.track,'REAL-TRACK');assert.equal(row.amantransOrderId,'11');assert.equal(row.amantransSyncedTrack,'REAL-TRACK');assert.equal(row.buyTotal,10000);assert.equal(row.qty,2);
- assert.equal(row.batch,'TEMP-ORDER');assert.match(f.ctx.amanPurchaseTrackField([row]),/value="REAL-TRACK"/);assert.match(f.ctx.amanShipmentHtml('main',[row]),/В филиале/);assert.doesNotMatch(f.ctx.amanShipmentHtml('main',[row]),/<button|Привязать отправление/);
+ assert.equal(row.batch,'TEMP-ORDER');assert.match(f.ctx.amanPurchaseTrackField([row]),/value="REAL-TRACK"/);assert.match(f.ctx.amanShipmentHtml('main',[row],true),/В филиале/);assert.doesNotMatch(f.ctx.amanShipmentHtml('main',[row],true),/<button|Привязать отправление/);
  f.ctx.saveQuickPurchaseBatch('main');await new Promise(setImmediate);assert.equal(f.requests.filter(x=>x.url.endsWith('/purchases/register')).length,2);
 });
 test('server purchase identity restores a lost local link without track guessing or manual actions',async()=>{
@@ -283,7 +304,7 @@ test('a zero declaration shows carrier details and can be updated after reviewin
  Object.assign(purchase,{amantransOrderId:'11',amantransAccountId:'7',amantransTrack:'MATCH-TRACK'});
  Object.assign(remote,{track:'MATCH-TRACK',amount:purchase.qty,status:'ON_ROAD',statusLabel:'В пути',priceUsd:0,totalKzt:0});
  await f.ctx.openAmanTrans('main');
- const card=f.ctx.amanShipmentHtml('main',[purchase]);
+ const card=f.ctx.amanShipmentHtml('main',[purchase],true);
  assert.match(card,/Правильный/);
  assert.match(card,/Стоимость товара 0 \$/);
  assert.match(card,/доставка 0 ₸/);
@@ -309,7 +330,7 @@ test('a zero declaration shows carrier details and can be updated after reviewin
  await f.ctx.openAmanTrans('main');
  // Reopening is cacheable, so explicitly reload the provider snapshot.
  await f.ctx.amanRefresh({disabled:false});
- const mismatched=f.ctx.amanShipmentHtml('main',[purchase]);
+ const mismatched=f.ctx.amanShipmentHtml('main',[purchase],true);
  assert.match(mismatched,/Количество отличается/);
  assert.doesNotMatch(mismatched,/Сверить название и сумму/);
 });
@@ -322,7 +343,7 @@ test('a pending registration adopts an existing exact track and imports the carr
  await f.ctx.openAmanTrans('main');
  assert.equal(row.amantransOrderId,'11');assert.equal(row.delivery,263.86);
  assert.equal(row.workflowStageId,'delivery_warehouse');
- assert.match(f.ctx.amanShipmentHtml('main',[row]),/263,86/);
+ assert.match(f.ctx.amanShipmentHtml('main',[row],true),/263,86/);
  assert.equal(f.requests.filter(r=>r.options.method!=='GET').length,0);
 });
 
@@ -405,9 +426,13 @@ test('purchase card binds to the accepted long track and imports its status and 
  await f.ctx.openAmanTrans();
  const collapsed=f.ctx.amanShipmentHtml('main',[row],false);
  assert.doesNotMatch(collapsed,/openAmanRebind|Сменить отправление/);
- assert.match(collapsed,/data-aman-expanded="0"/);
+ assert.match(collapsed,/<details class="aman-carrier-disclosure" ontoggle=/);
+ assert.match(collapsed,/<summary onclick="event.stopPropagation\(\)">Aman Trans<\/summary>/);
+ assert.match(collapsed,/<div class="aman-carrier-disclosure-body">/);
+ assert.doesNotMatch(collapsed,/Данные Aman Trans<\/summary>/);
  const before=f.ctx.amanShipmentHtml('main',[row],true);
  assert.match(before,/data-aman-expanded="1"/);
+ assert.match(before,/Aman Trans ·/);assert.match(before,/Данные Aman Trans/);
  assert.doesNotMatch(before,/openAmanRebind|Сменить отправление/);
  assert.match(f.ctx.amanRebindButtonHtml('main',[row]),/openAmanRebind\('main'\)/);
  assert.match(f.ctx.amanRebindButtonHtml('main',[row]),/>Aman Trans<\/button>/);
@@ -423,6 +448,19 @@ test('purchase card binds to the accepted long track and imports its status and 
  carrierPanel.dataset.amanExpanded='0';
  await f.ctx.openAmanRebind("main");
  assert.equal(slot.innerHTML,'');
+ assert.match(carrierPanel.outerHTML,/<details class="aman-carrier-disclosure" ontoggle=/);
+ const menu={isConnected:true,open:true,closest:()=>carrierPanel};
+ f.ctx.amanRememberCarrierMenu(menu);
+ assert.match(f.ctx.amanShipmentHtml('main',[row],false),/<details class="aman-carrier-disclosure" open ontoggle=/);
+ assert.doesNotMatch(f.ctx.amanShipmentHtml('another',[row],false),/<details class="aman-carrier-disclosure" open/);
+ assert.doesNotMatch(f.ctx.amanShipmentHtml('main',[row],true),/aman-carrier-disclosure/);
+ carrierPanel.querySelector=()=>menu;
+ await f.ctx.openAmanRebind('main');
+ assert.match(carrierPanel.outerHTML,/<details class="aman-carrier-disclosure" open ontoggle=/);
+ assert.equal(slot.innerHTML,'');
+ menu.open=false;
+ f.ctx.amanRememberCarrierMenu(menu);
+ assert.match(f.ctx.amanShipmentHtml('main',[row],false),/<details class="aman-carrier-disclosure" ontoggle=/);
  f.ctx.document.querySelectorAll=()=>[];
 
  await f.ctx.openAmanRebind('main');
@@ -474,7 +512,7 @@ test('track field has one-tap draft clearing without updating a shipment or carr
  assert.equal(input.value,'');assert.equal(warning.innerHTML,'');
  assert.equal(JSON.stringify(f.ctx.state),before);assert.equal(f.calls.saved,0);assert.equal(f.requests.length,0);
  const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
- assert.match(page,/amantrans-v1\.js\?v=20261227-rebind-toolbar/);
+ assert.match(page,/amantrans-v1\.js\?v=20261227-carrier-disclosure/);
  assert.match(page,/input:placeholder-shown \+ \.aman-track-clear\{visibility:hidden/);
 });
 

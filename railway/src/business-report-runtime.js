@@ -14,7 +14,7 @@ function calculationDefinitions(){
   if(n.type==='FunctionDeclaration'&&n.id)out.set(n.id.name,{code:source.slice(n.start,n.end),function:true});
   else if(n.type==='VariableDeclaration'){for(const d of n.declarations)if(d.id.type==='Identifier'&&d.init)out.set(d.id.name,{code:source.slice(d.init.start,d.init.end)});}
   else if(n.type==='ExpressionStatement'&&n.expression.type==='AssignmentExpression'){
-   const a=n.expression;if(a.left.type==='MemberExpression'&&a.left.object.name==='window'&&['loadBusinessMarketplaceDaily','loadOzonBusinessDaily','kaspiAdsBreakdown'].includes(a.left.property.name))out.set(a.left.property.name,{code:source.slice(a.right.start,a.right.end)});
+   const a=n.expression;if(a.left.type==='MemberExpression'&&a.left.object.name==='window'&&['loadBusinessMarketplaceDaily','loadOzonBusinessDaily','loadOzonProductOrderSeries','kaspiAdsBreakdown'].includes(a.left.property.name))out.set(a.left.property.name,{code:source.slice(a.right.start,a.right.end)});
   }
   if(n.type==='TryStatement')collect(n.block.body,source);
   if(n.type==='ExpressionStatement'&&n.expression.type==='CallExpression'&&['FunctionExpression','ArrowFunctionExpression'].includes(n.expression.callee.type)&&n.expression.callee.body.type==='BlockStatement')collect(n.expression.callee.body.body,source);
@@ -25,7 +25,7 @@ function calculationDefinitions(){
  }
  return definitions=out;
 }
-export function createBusinessReportRuntime({state,market,readApi,now=Date.now(),forecastMarkets=[market]}){
+export function createBusinessReportRuntime({state,market,readApi,now=Date.now(),forecastMarkets=[market],readOzonAds=null}){
  const storage=new Map(),offset=18000000,Clock=class extends Date{
   constructor(...args){super(args.length>1?Date.UTC(...args)-offset:args.length?args[0]:now)}static now(){return now}
   getTimezoneOffset(){return -300}
@@ -37,7 +37,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
   sessionStorage:{getItem:()=>null,setItem(){}},document:{readyState:'loading',getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}},
   setTimeout:fn=>setImmediate(fn),clearTimeout:clearImmediate,location:{origin:'https://report.internal',hostname:'report.internal',protocol:'https:',pathname:'/'},
   apiJson:async url=>readApi(new URL(url).pathname+new URL(url).search),getReportMarket:()=>market,
-  financialSales:()=>state.sales||[],reportPeriod:0,reportCustomFrom:'',reportCustomTo:'',
+  financialSales:()=>state.sales||[],readPreparedOzonAds:readOzonAds,reportPeriod:0,reportCustomFrom:'',reportCustomTo:'',
  };
  ctx.window=ctx;vm.createContext(ctx,{codeGeneration:{strings:false,wasm:false}});
  const defs=new Map(calculationDefinitions());
@@ -194,14 +194,18 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     positive:Math.round(forecast.positive),negative:Math.round(forecast.negative),net:forecast.total===null?null:Math.round(forecast.total),
     financeReady:!stats.incompleteSources.length};
   },
-  async calculate({from,to,orders,ozonFeed=[],unitProfit=new Map(),partialMarkets=[]}){
+  async productOzonOrders(range){return ctx.loadOzonProductOrderSeries(range)},
+  async calculate({from,to,orders,ozonFeed=[],unitProfit=new Map(),partialMarkets=[],productSink=null}){
    state.settings||={};state.settings.reportMarket=market;state.ozonOrderFeed=ozonFeed;
    ctx.reportCustomFrom=new Date(from+18000000).toISOString().slice(0,10);ctx.reportCustomTo=new Date(to-1+18000000).toISOString().slice(0,10);
    ctx.allMarketUnitProfit30=unitProfit;ctx.businessSyncMarket();
    const range={from:new Date(from+18000000).toISOString().slice(0,10),to:new Date(to-1+18000000).toISOString().slice(0,10)};
-   const summaries=await ctx.loadBusinessMarketplaceDaily(range,{market}),groups=ctx.businessOrderGroups({start:from,end:to},orders),days=[];
-   for(let start=from;start<to;start+=86400000){const day=new Date(start+18000000).toISOString().slice(0,10),summary=summaries.find(r=>r.day===day)?.summary;if(!summary)throw Error('Нет дневной основы '+day);
+   const summaries=await ctx.loadBusinessMarketplaceDaily(range,{market,includeProducts:Boolean(productSink)}),groups=ctx.businessOrderGroups({start:from,end:to},orders),days=[];
+   for(let start=from;start<to;start+=86400000){const day=new Date(start+18000000).toISOString().slice(0,10),entry=summaries.find(r=>r.day===day),summary=entry?.summary;if(!summary)throw Error('Нет дневной основы '+day);
     const result=ctx.businessMakeDay(start,groups,summary);result.ordersPartialMarkets=partialMarkets;days.push(JSON.parse(JSON.stringify(result)));
+    if(productSink){const rows=(entry.productRows||[]).filter(([,sources])=>sources[market]).map(([productId,sources])=>({productId,buyouts:sources[market]}));
+     productSink.push(JSON.parse(JSON.stringify({day:start,coverage:entry.productCoverage?.[market]||'missing',rows})));
+    }
    }
    return days;
   }

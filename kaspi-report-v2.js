@@ -198,7 +198,7 @@ function businessDailyTotal(sources){
  return {...total,sources,partial,estimated:total.estimated||Object.values(partial).some(Boolean)};
 }
 function businessUnknownSource(){return{qty:null,revenue:null,cost:null,fees:null,ads:null,profit:null,complete:false,financeAvailable:false,estimated:true}}
-window.loadBusinessMarketplaceDaily=async function(range,{force=false,work=null,market='all'}={}){
+window.loadBusinessMarketplaceDaily=async function(range,{force=false,work=null,market='all',includeProducts=false}={}){
  work?.assert();
  const bounds=explicitRangeBounds(range);if(!bounds||bounds.end-bounds.start>64*86400000)throw Error('Некорректный дневной диапазон');
  const days=[];for(let t=bounds.start;t<bounds.end;t+=86400000)days.push(new Date(t+18000000).toISOString().slice(0,10));
@@ -211,7 +211,7 @@ window.loadBusinessMarketplaceDaily=async function(range,{force=false,work=null,
   read('Kaspi',()=>loadKaspiOrders(0,{force,range:active('Kaspi')}),{orders:[],returns:[]}),
   read('WB',()=>apiJson(MILLIONER_API+'/api/wb-finance-products'+reportQuery('WB',0,active('WB'))+query),{daily:[]}),
   read('WB2',()=>apiJson(MILLIONER_API+'/api/wb-finance-products'+reportQuery('WB2',0,active('WB2'))+query),{daily:[]}),
-  read('Ozon',()=>window.loadOzonBusinessDaily(active('Ozon'),work),[]),Promise.all(liveTasks),
+  read('Ozon',()=>window.loadOzonBusinessDaily(active('Ozon'),work,{includeProducts}),[]),Promise.all(liveTasks),
   window.unifiedWarehouseEnabled?read('WB3',()=>apiJson(MILLIONER_API+'/api/wb-finance-products'+reportQuery('WB3',0,active('WB3'))+query),{daily:[]}):Promise.resolve({daily:[]})
  ]),live=new Map(livePairs),wb=[wb1,wb2,wb3];
  work?.assert();
@@ -219,39 +219,32 @@ window.loadBusinessMarketplaceDaily=async function(range,{force=false,work=null,
  await reportYieldUi();const prepared={groups:localOrderGroups(),saved:savedSalesMap()},completed=new Map(),returned=new Map(),out=[];
  for(const [rows,key,target]of [[kaspi.orders,'completionDate',completed],[kaspi.returns||[],'returnDate',returned]])for(const row of rows){if(!Number.isFinite(Number(row[key])))continue;const day=new Date(Number(row[key])+18000000).toISOString().slice(0,10),list=target.get(day)||[];list.push(row);target.set(day,list)}
  for(const day of days){await reportYieldUi();work?.assert();const dayMissing=missingMarkets.filter(m=>!opening(m)||Date.parse(day+'T00:00:00+05:00')>=opening(m));if(included('Kaspi')&&kaspiIncompleteDays.has(day)&&!dayMissing.includes('Kaspi'))dayMissing.push('Kaspi');const start=Date.parse(day+'T00:00:00+05:00'),span={from:day,to:day},snapshot={...kaspi,orders:completed.get(day)||[],returns:returned.get(day)||[]},model=buildModel(snapshot,0,span,prepared),view=reportProfitView(model),ks={qty:Math.max(0,Number(model.qty)||0),revenue:Number(model.revenue)||0,cost:Number(model.cost)||0,fees:Number(model.fees)||0,ads:Number(model.ads)||0,profit:Number(view.value)||0,complete:!(Number(model.unknownRevenue)>0),financeAvailable:true,estimated:Boolean(view.estimated)};
-  const sources={};
+  const sources={},productWb={},productLive=[];
   if(included('Kaspi')){
    sources.Kaspi=ks;
    if(dayMissing.includes('Kaspi'))sources.Kaspi=snapshot.orders.length||snapshot.returns.length
     ? {...ks,complete:false,estimated:true} : businessUnknownSource();
   }
-  for(let i=0;i<(window.unifiedWarehouseEnabled?3:2);i++){const market=['WB','WB2','WB3'][i];if(!included(market))continue;const entry=wb[i].daily?.find(x=>x.day===day);if(!entry){sources[market]=businessUnknownSource();if(!dayMissing.includes(market))dayMissing.push(market);continue;}const m={market,...wbExpenseModel(entry.summary,entry.products,market,0,span),products:entry.products};sources[market]=resolvedWbReportStats(m,live.get(market+':'+day),market,start===today?1:start===today-86400000?-1:0)}
+  for(let i=0;i<(window.unifiedWarehouseEnabled?3:2);i++){const market=['WB','WB2','WB3'][i];if(!included(market))continue;const entry=wb[i].daily?.find(x=>x.day===day);if(!entry){sources[market]=businessUnknownSource();if(!dayMissing.includes(market))dayMissing.push(market);continue;}const m={market,...wbExpenseModel(entry.summary,entry.products,market,0,span),products:entry.products};sources[market]=resolvedWbReportStats(m,live.get(market+':'+day),market,start===today?1:start===today-86400000?-1:0);if(includeProducts){productWb[market]=m;const item=live.get(market+':'+day);if(item)productLive.push([market,item])}}
   let o=null;if(included('Ozon')){o=ozon.find(x=>x.day===day);if(o){const x=o.summary,known=o.covered&&!x?.missing;sources.Ozon={qty:Math.max(0,Number(x?.qty)||0),revenue:Number(x?.sales)||0,cost:known?Number(x?.cost)||0:null,fees:known?Number(x?.fees)||0:null,ads:Number(x?.ads)||0,profit:known?Number(x?.profit)||0:null,complete:known,financeAvailable:known,estimated:!known};}else{sources.Ozon=businessUnknownSource();if(!dayMissing.includes('Ozon'))dayMissing.push('Ozon')}}
   for(const m of ['Kaspi','WB','WB2','WB3','Ozon'].filter(included))if(opening(m)&&start<opening(m)){sources[m]=zero();const at=dayMissing.indexOf(m);if(at>=0)dayMissing.splice(at,1)}
-  out.push({day,summary:{...businessDailyTotal(sources),missingMarkets:[...new Set(dayMissing)],partialOzonHistory:included('Ozon')&&!(opening('Ozon')&&start<opening('Ozon'))&&!o?.covered,generatedAt:Date.now()}});
+  const item={day,summary:{...businessDailyTotal(sources),missingMarkets:[...new Set(dayMissing)],partialOzonHistory:included('Ozon')&&!(opening('Ozon')&&start<opening('Ozon'))&&!o?.covered,generatedAt:Date.now()}};
+  if(includeProducts){
+   const activeDay=m=>included(m)&&!(opening(m)&&start<opening(m));
+   const ks=activeDay('Kaspi')?{...snapshot,historyIncomplete:dayMissing.includes('Kaspi')}:null;
+   const stats=buildProductStatsFromModels({days:0,range:span,report:true,kaspiSnapshot:ks,preparedKaspi:ks?model:null,wb1:activeDay('WB')?productWb.WB:null,wb2:activeDay('WB2')?productWb.WB2:null,wb3:activeDay('WB3')?productWb.WB3:null,ozon:activeDay('Ozon')&&o?{...(o.productSummary||o.summary),products:o.products||[],financeIncomplete:!o.covered||o.summary.financeIncomplete}:null,livePairs:productLive.filter(([m])=>activeDay(m)),sparse:true});
+   item.productRows=[...stats].map(([productId,x])=>[productId,x.sources]);item.productCoverage=stats.coverage;
+   for(const m of ['Kaspi','WB','WB2','WB3','Ozon'].filter(included))if(!activeDay(m))item.productCoverage[m]='ready';
+  }
+  out.push(item);
  }return out;
 };
 const productPeriodStatsCache=new Map(),productPeriodStatsJobs=new Map();
-window.refreshProductPeriodStats=function(spec={days:30,key:'30'},{force=false}={}){
- const days=Number(spec?.days)===-1?-1:Math.max(0,Number(spec?.days)||0),range=spec?.range||null;
- const report=Boolean(spec?.report),key=(report?'report:':'')+String(spec?.key||periodCacheKey(days,range));
- if(!force){const cached=productPeriodStatsCache.get(key);if(cached?.data&&Date.now()-cached.at<60000)return Promise.resolve(cached.data);if(productPeriodStatsJobs.has(key))return productPeriodStatsJobs.get(key)}
- const job=(async()=>{
-  try{
-   const wbStores=window.WB3_ONLY?['WB']:window.unifiedWarehouseEnabled?['WB','WB2','WB3']:['WB','WB2'];
-   const liveRequest=report&&!range&&[-1,1].includes(days)
-    ? Promise.all(wbStores.map(async market=>[market,await ensureWbLiveOverview(market,days).catch(()=>null)]))
-    : Promise.resolve([]);
-   const requests=[window.WB3_ONLY?Promise.resolve({orders:[],returns:[]}):loadKaspiOrders(days,{force:force&&!report,range}),loadWbModel('WB',days,{range}),window.WB3_ONLY?Promise.resolve({market:'WB2',products:[]}):loadWbModel('WB2',days,{range}),window.WB3_ONLY?Promise.resolve({products:[]}):loadOzonSummary(days,{range}),window.unifiedWarehouseEnabled?loadWbModel('WB3',days,{range}):Promise.resolve(null)];
-   const [kaspiSnapshot,wb1,wb2,ozon,wb3]=report
-    ? (await Promise.allSettled(requests)).map(r=>r.status==='fulfilled'?r.value:null)
-    : await Promise.all(requests);
-   if(!report&&ozon?.missing)throw new Error('Ozon finance is not ready for the selected product period');
-   if(!report&&window.WB3_ONLY&&!wb1?.financeAvailable)return null; // Missing WB finance is unknown, not zero sales/profit.
-   const totals=new Map((state.products||[]).map(p=>[String(p.id),{qty:0,profit:0,ads:0,sources:{}}])),
+function buildProductStatsFromModels({days,range,report,kaspiSnapshot,preparedKaspi=null,wb1,wb2,wb3,ozon,livePairs=[],sparse=false}){
+   const totals=new Map(sparse?[]:(state.products||[]).map(p=>[String(p.id),{qty:0,profit:0,ads:0,sources:{}}])),
      add=(pid,qty,profit,source,ads=0)=>{pid=String(pid||'');qty=Math.max(0,Number(qty)||0);if(!pid)return;const row=totals.get(pid)||{qty:0,profit:0,ads:0,sources:{}};const profitValue=Number(profit)||0,adValue=Math.max(0,Number(ads)||0);row.qty+=qty;row.profit+=profitValue;row.ads+=adValue;if(source){const part=row.sources[source]||{qty:0,profit:0,ads:0};part.qty+=qty;part.profit+=profitValue;part.ads+=adValue;row.sources[source]=part}totals.set(pid,row)},
      addWbEconomics=(pid,source,metrics)=>{pid=String(pid||'');const row=totals.get(pid),part=row?.sources?.[source];if(!row||!part)return;part.deliveryTotal=Math.max(0,Number(part.deliveryTotal)||0)+Math.max(0,Number(metrics?.deliveryTotal)||0);part.commissionPctWeighted=(Number(part.commissionPctWeighted)||0)+(Number(metrics?.commissionPctWeighted)||0);part.commissionPctWeight=Math.max(0,Number(part.commissionPctWeight)||0)+Math.max(0,Number(metrics?.commissionPctWeight)||0)},
-     kaspi=kaspiSnapshot?buildModel(kaspiSnapshot,days,range):null;
+     kaspi=preparedKaspi??(kaspiSnapshot?buildModel(kaspiSnapshot,days,range):null);
    const record=(pid,market,amounts)=>{
     if(!report)return;
     const part=totals.get(String(pid))?.sources[market];if(!part)return;
@@ -288,7 +281,7 @@ window.refreshProductPeriodStats=function(spec={days:30,key:'30'},{force=false}=
       profitKnown:costKnown,adsKnown:x.adsKnown!==false,estimated:costKnown&&x.adsKnown===false||!!cost});
    }
    const awaitingFinance=new Set();
-   for(const [market,live] of await liveRequest){
+   for(const [market,live] of livePairs){
     const byProduct=new Map();
     for(const x of live?.products||[]){
      const pid=wbLiveProductId(market,x),qty=Number(x.qty)||0;
@@ -309,6 +302,26 @@ window.refreshProductPeriodStats=function(spec={days:30,key:'30'},{force=false}=
     WB3:awaitingFinance.has('WB3')?'partial':wb3?.financeAvailable?'ready':'missing',
     Ozon:!ozon||ozon.missing||ozon.mixedCurrency?'missing':ozon.financeIncomplete||ozon.adsPending||ozon.unallocatedAds||ozon.unallocatedFbo?'partial':'ready',
    };
+ return result;
+}
+
+window.refreshProductPeriodStats=function(spec={days:30,key:'30'},{force=false}={}){
+ const days=Number(spec?.days)===-1?-1:Math.max(0,Number(spec?.days)||0),range=spec?.range||null;
+ const report=Boolean(spec?.report),key=(report?'report:':'')+String(spec?.key||periodCacheKey(days,range));
+ if(!force){const cached=productPeriodStatsCache.get(key);if(cached?.data&&Date.now()-cached.at<60000)return Promise.resolve(cached.data);if(productPeriodStatsJobs.has(key))return productPeriodStatsJobs.get(key)}
+ const job=(async()=>{
+  try{
+   const wbStores=window.WB3_ONLY?['WB']:window.unifiedWarehouseEnabled?['WB','WB2','WB3']:['WB','WB2'];
+   const liveRequest=report&&!range&&[-1,1].includes(days)
+    ? Promise.all(wbStores.map(async market=>[market,await ensureWbLiveOverview(market,days).catch(()=>null)]))
+    : Promise.resolve([]);
+   const requests=[window.WB3_ONLY?Promise.resolve({orders:[],returns:[]}):loadKaspiOrders(days,{force:force&&!report,range}),loadWbModel('WB',days,{range}),window.WB3_ONLY?Promise.resolve({market:'WB2',products:[]}):loadWbModel('WB2',days,{range}),window.WB3_ONLY?Promise.resolve({products:[]}):loadOzonSummary(days,{range}),window.unifiedWarehouseEnabled?loadWbModel('WB3',days,{range}):Promise.resolve(null)];
+   const [kaspiSnapshot,wb1,wb2,ozon,wb3]=report
+    ? (await Promise.allSettled(requests)).map(r=>r.status==='fulfilled'?r.value:null)
+    : await Promise.all(requests);
+   if(!report&&ozon?.missing)throw new Error('Ozon finance is not ready for the selected product period');
+   if(!report&&window.WB3_ONLY&&!wb1?.financeAvailable)return null; // Missing WB finance is unknown, not zero sales/profit.
+   const result=buildProductStatsFromModels({days,range,report,kaspiSnapshot,wb1,wb2,wb3,ozon,livePairs:await liveRequest});
    productPeriodStatsCache.set(key,{at:Date.now(),data:result});
    if(productPeriodStatsCache.size>24)productPeriodStatsCache.delete(productPeriodStatsCache.keys().next().value);
    if(!report&&!range&&days===30)window.allMarketUnitProfit30=result;
@@ -447,6 +460,50 @@ async function loadProductReportOrderData(days,range){
  productReportOrdersCache.set(key,{at:Date.now(),promise});if(productReportOrdersCache.size>8)productReportOrdersCache.delete(productReportOrdersCache.keys().next().value);
  return promise;
 }
+// Prepared product days are already summed by Railway. The last exact selection
+// is kept in this browser session, so a reload can show it before refreshing.
+const preparedProductReportCache=new Map(),PREPARED_PRODUCT_REPORT_KEY='milioner_prepared_product_report_v1';
+function preparedProductReportKey(s){const b=productReportOrderBounds(s.days,s.range);return JSON.stringify([b.start,b.end,productReportStoreList().map(x=>x[0])])}
+function readPreparedProductReportLocal(key){
+ if(preparedProductReportCache.has(key))return preparedProductReportCache.get(key);
+ try{const saved=JSON.parse(sessionStorage.getItem(PREPARED_PRODUCT_REPORT_KEY)||'null');return saved?.key===key&&Array.isArray(saved.stores)?saved.stores:null}catch{return null}
+}
+function storePreparedProductReportLocal(key,stores){
+ // A failed store request must not erase previously displayed saved figures.
+ preparedProductReportCache.set(key,stores);while(preparedProductReportCache.size>5)preparedProductReportCache.delete(preparedProductReportCache.keys().next().value);
+ try{sessionStorage.setItem(PREPARED_PRODUCT_REPORT_KEY,JSON.stringify({key,stores}))}catch{}
+}
+function hydratePreparedProductReport(stores){
+ const metrics=new Map(),coverage={},orders=new Map(),ready=new Set();
+ for(const store of stores){
+  const market=store.market;coverage[market]=store.coverage;if(store.orderCoverage==='ready')ready.add(market);
+  for(const row of store.rows||[]){
+   const id=String(row.productId),part=metrics.get(id)||{sources:{}};if(row.buyouts){part.sources[market]=row.buyouts;metrics.set(id,part)}
+   if(row.orderedQty!=null||row.orderPartial)orders.set(market+'\0'+id,{qty:row.orderedQty,partial:Boolean(row.orderPartial)||store.orderCoverage!=='ready'});
+  }
+ }
+ metrics.coverage=coverage;
+ return {metrics,orderData:{ready,part(market,id,isLinked){const saved=orders.get(market+'\0'+id),linked=Boolean(saved)||isLinked;return{linked,qty:saved?.qty??(linked&&ready.has(market)&&!saved?.partial?0:null),partial:linked&&(!ready.has(market)||Boolean(saved?.partial))}}}};
+}
+function applyPreparedProductReport(s,stores){
+ const model=hydratePreparedProductReport(stores);s.metrics=model.metrics;s.orderData=model.orderData;s.preparedStores=stores;s.orderLoading=false;
+}
+async function loadPreparedProductReport(s,force=false){
+ const serial=++s.serial,key=preparedProductReportKey(s),{start,end}=productReportOrderBounds(s.days,s.range);
+ const old=readPreparedProductReportLocal(key);
+ s.loading=true;s.preparedStores=null;s.orderData=null;s.metrics=null;
+ if(old)applyPreparedProductReport(s,old);paintProductReport();
+ const query='?from='+start+'&to='+end+'&market=',url=MILLIONER_API+'/api/product-report-prepared'+query;
+ const requests=[apiJson(url+(window.WB3_ONLY?'WB':'all'))];if(window.unifiedWarehouseEnabled)requests.push(apiJson(url+'WB3'));
+ const settled=await Promise.allSettled(requests);
+ if(productReportSession!==s||s.serial!==serial||preparedProductReportKey(s)!==key)return;
+ const incoming=settled.filter(r=>r.status==='fulfilled'&&r.value?.ok!==false&&r.value).flatMap(r=>Array.isArray(r.value.stores)?r.value.stores:[r.value]);
+ const byMarket=new Map((old||[]).map(store=>[store.market,store]));for(const store of incoming)if(store.market&&Array.isArray(store.rows))byMarket.set(store.market,store);
+ const stores=[...byMarket.values()];
+ s.loading=false;s.loadedAt=Date.now();
+ if(stores.length){applyPreparedProductReport(s,stores);storePreparedProductReportLocal(key,stores)}
+ paintProductReport();
+}
 function productReportQtyText(qty,partial=false){return qty==null?'—':(partial?'≈ ':'')+qty+' шт.'}
 function productReportProduct(item,metric,coverage,stores,orderData=null,quantityMode='buyouts'){
  const parts=stores.map(([market,field])=>{
@@ -497,12 +554,15 @@ function paintProductReport(){
   return (s.sort==='ascending'?1:-1)*(a.profit-b.profit)||a.item.name.localeCompare(b.item.name,'ru');
  });
  const incomplete=stores.filter(([market])=>coverage[market]!=='ready').map(([market])=>productReportStoreName(market));
- const unavailable=stores.every(([market])=>coverage[market]==='missing');
+ const unavailable=stores.every(([market])=>!coverage[market]||coverage[market]==='missing');
+ const bounds=productReportOrderBounds(s.days,s.range),total=stores.length*(bounds.end-bounds.start)/86400000,saved=s.preparedStores?.reduce((n,x)=>n+(Number(s.quantityMode==='orders'?x.orderDays:x.days)||0),0)||0;
+ const preparedNote=window.PRODUCT_REPORT_PREPARED&&s.preparedStores?'<div class="muted" style="margin:6px 0">Дневные отчёты: '+saved+' / '+total+(saved<total?' · история готовится на сервере':' · сохранено')+'</div>':'';
  const orderNote=s.quantityMode==='orders'?(s.orderLoading?'<div class="link-note">Загружаю заказы…</div>':stores.some(([market])=>!s.orderData?.ready.has(market))?'<div class="link-note">Заказы: неполная история · ≈ по доступным записям. Прибыль с выкупов.</div>':'<div class="muted">Прибыль с выкупов</div>'):'';
- node.innerHTML=orderNote+(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
-  +(unavailable&&!rows.length?'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>':rows.length?'<div class="list" style="margin-top:8px">'+rows.map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
+ node.innerHTML=preparedNote+orderNote+(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
+  +(unavailable&&!rows.length?(window.PRODUCT_REPORT_PREPARED?'<div class="empty">Склад готовит дневные отчёты. <button class="btn" type="button" data-product-report-retry>Обновить</button></div>':'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>'):rows.length?'<div class="list" style="margin-top:8px">'+rows.map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
 }
 async function ensureProductReportOrders(s,force=false){
+ if(window.PRODUCT_REPORT_PREPARED){if(!s.metrics&&!s.loading)await loadPreparedProductReport(s,force);return;}
  const key=periodCacheKey(s.days,s.range),serial=(s.orderSerial||0)+1;
  if(s.orderKey===key&&(s.orderLoading||s.orderData&&!force))return;
  s.orderSerial=serial;s.orderKey=key;s.orderData=null;s.orderLoading=true;paintProductReport();
@@ -512,6 +572,7 @@ async function ensureProductReportOrders(s,force=false){
 }
 async function loadProductReport(force=false){
  const s=productReportSession;if(!s)return;
+ if(window.PRODUCT_REPORT_PREPARED)return loadPreparedProductReport(s,force);
  const serial=++s.serial,days=s.days,range=s.range;
  s.loading=true;if(!force)s.metrics=null;paintProductReport();if(s.quantityMode==='orders')void ensureProductReportOrders(s,force);
  let metrics=null;try{metrics=await window.refreshProductPeriodStats({days,range,report:true},{force})}catch(error){console.warn('Product report',error)}
@@ -590,7 +651,7 @@ function openProductSalesReport(refresh=false){
 }
 window.activeProductSalesReport=activeProductReport;
 window.refreshProductSalesReport=(days,range)=>{
- if(activeProductReport(days,range))loadProductReport(true);
+ if(!window.PRODUCT_REPORT_PREPARED&&activeProductReport(days,range))loadProductReport(true);
 };
 window.ensureProductSalesReport=openProductSalesReport;
 
