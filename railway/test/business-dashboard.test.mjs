@@ -198,3 +198,10 @@ test('Reports have three mutually exclusive full-page modes',()=>{
  assert.match(css,/#reports\.active \.report-mode-tabs\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
  assert.doesNotMatch(overlay,/business-dashboard-v1/,'page overlay must not defeat the chart script cache version');
 });
+
+
+test('Reports navigation uses a monochrome three-bar icon without changing its label or target',()=>{
+ const button=html.match(/<button data-view="reports">[\s\S]*?<\/button>/)?.[0];
+ assert.ok(button);assert.match(button,/<svg[^>]*aria-hidden="true"[^>]*stroke="currentColor"/);
+ assert.equal((button.match(/<rect /g)||[]).length,3);assert.match(button,/<\/svg><\/span>Отчёты<\/button>/);assert.doesNotMatch(button,/◒/);
+});
