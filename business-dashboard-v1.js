@@ -54,10 +54,10 @@ function businessPaintOpening(){const box=document.getElementById('businessStore
 const businessModelMeta=new Map(),businessBuildJobs=new Map();let businessCacheHydrated=false;
 let businessYearChain=Promise.resolve();
 let businessRenderSeq=0,businessSummaryCache=new Map(),businessLastModel=null;
-let businessCustomActive=false,businessCalendarRange='',businessChartVisible=false;
+let businessCustomActive=false,businessCalendarRange='',businessReportMode='reports';
 let businessPeriod='day',businessMetric='orders',businessModels=new Map(),businessDayDate='',businessWeekDate='',businessMonthDate='',businessYearDate='',businessWeekOrderCache=new Map();
 try{
- const saved=JSON.parse(localStorage.getItem(BUSINESS_UI_KEY)||'{}');businessCustomActive=saved.customActive===true;businessChartVisible=saved.chartVisible===true;
+ const saved=JSON.parse(localStorage.getItem(BUSINESS_UI_KEY)||'{}');businessCustomActive=saved.customActive===true;businessReportMode=saved.reportMode==='chart'?'chart':'reports';
  businessPeriod=saved.period==='week'||saved.period==='month'||saved.period==='year'?saved.period:'day';
  if(saved.metric==='netProfit')businessMetric='buyoutProfit';
  else if(BUSINESS_METRICS.has(saved.metric))businessMetric=saved.metric;
@@ -68,7 +68,7 @@ try{
 }catch(_){}
 
 function businessSaveUi(){
- try{localStorage.setItem(BUSINESS_UI_KEY,JSON.stringify({customActive:businessCustomActive,chartVisible:businessChartVisible,period:businessPeriod,metric:businessMetric,dayDate:businessDayDate,weekDate:businessWeekDate,monthDate:businessMonthDate,yearDate:businessYearDate}))}catch(_){}
+ try{localStorage.setItem(BUSINESS_UI_KEY,JSON.stringify({customActive:businessCustomActive,reportMode:businessReportMode,period:businessPeriod,metric:businessMetric,dayDate:businessDayDate,weekDate:businessWeekDate,monthDate:businessMonthDate,yearDate:businessYearDate}))}catch(_){}
 }
 function businessRemoveLegacyStoreNote(){
  const root=document.getElementById('reports');if(!root)return;
@@ -277,23 +277,27 @@ function businessEnsureStyle(){
 }
 function businessEnsureUi(){
  const reports=document.getElementById('reports');if(!reports)return null;let root=document.getElementById('businessDashboard');
- if(root){const tabs=document.getElementById('reportMarketTabs');if(tabs&&tabs.nextElementSibling!==root)root.before(tabs);businessInstallDaySwipe();businessPaintChartVisibility();return root}businessEnsureStyle();root=document.createElement('div');root.id='businessDashboard';root.className='business-dashboard';
+ if(root){const tabs=document.getElementById('reportMarketTabs');if(tabs&&tabs.nextElementSibling!==root)root.before(tabs);businessInstallDaySwipe();businessPaintReportMode();return root}businessEnsureStyle();root=document.createElement('div');root.id='businessDashboard';root.className='business-dashboard';
  root.innerHTML=`<div class="business-top"><div class="business-periods"><button type="button" data-business-period="day" onclick="setBusinessDashboardPeriod('day')">Сегодня</button><button type="button" data-business-yesterday onclick="setBusinessDashboardYesterday()">Вчера</button><button type="button" data-business-period="week" onclick="setBusinessDashboardPeriod('week')">Неделя</button><button type="button" data-business-period="month" onclick="setBusinessDashboardPeriod('month')">Месяц</button><button type="button" data-business-period="year" onclick="setBusinessDashboardPeriod('year')">Год</button><button class="business-detail-btn" type="button" aria-label="Обновить отчёт" title="Обновить отчёт" onclick="renderBusinessDashboard(true)">↻</button></div><div><h3 id="businessPeriodTitle">Сегодня</h3><div id="businessPeriodSub" class="business-sub">Kaspi + WB1 + WB2 + Ozon · по часам</div></div><button type="button" class="btn business-reconciliation" onclick="openBusinessReconciliation()">Сверка сумм</button></div>
  <div id="businessStoreOpening" class="business-sub" hidden></div>
  <div class="business-metrics">${[['orders','Заказы'],['buyouts','Выкупы'],['orderProfit','Прибыль заказов'],['buyoutProfit','Прибыль выкупов']].map(([k,v])=>`<button type="button" data-business-metric="${k}" onclick="setBusinessDashboardMetric('${k}')">${v}</button>`).join('')}</div>
  <div id="businessDayNav" class="business-day-nav"><button id="businessDayPrevious" type="button" aria-label="Предыдущий день" onclick="shiftBusinessDashboardSelection(-1)">‹</button><span id="businessDayDate"></span><button id="businessDayNext" type="button" aria-label="Следующий день" onclick="shiftBusinessDashboardSelection(1)">›</button></div>
- <div id="businessValueCard" class="business-value-card"><div class="business-value-heading"><div id="businessValueMetric" class="business-value-title">Загрузка…</div><button id="businessChartToggle" class="business-chart-toggle" type="button" aria-controls="businessChart" aria-expanded="false" onclick="toggleBusinessChart()">График ⌄</button></div><div class="business-value-grid"><div class="business-value-side"><div id="businessValueLabel" class="business-value-label">Сегодня</div><div id="businessValue" class="business-value">—</div><div id="businessValueMeta" class="business-value-meta"></div></div><div class="business-value-side business-yesterday-side"><div id="businessYesterdayLabel" class="business-value-label">Вчера</div><div id="businessYesterdayValue" class="business-value">—</div><div id="businessYesterdayMeta" class="business-value-meta"></div></div></div><div id="businessYesterdayCompare" class="business-compare"></div></div>
- <div id="businessChart" class="business-chart" hidden></div><div id="businessLoadProgress" class="business-load-progress" role="status" aria-live="polite" hidden></div><div id="businessCacheStatus" class="business-sub" aria-live="polite"></div>`;
- const title=reports.querySelector('h2');if(title)title.insertAdjacentElement('afterend',root);else reports.prepend(root);const tabs=document.getElementById('reportMarketTabs');if(tabs)root.before(tabs);businessInstallDaySwipe();businessPaintChartVisibility();return root;
+ <div id="businessValueCard" class="business-value-card"><div id="businessValueMetric" class="business-value-title">Загрузка…</div><div class="business-value-grid"><div class="business-value-side"><div id="businessValueLabel" class="business-value-label">Сегодня</div><div id="businessValue" class="business-value">—</div><div id="businessValueMeta" class="business-value-meta"></div></div><div class="business-value-side business-yesterday-side"><div id="businessYesterdayLabel" class="business-value-label">Вчера</div><div id="businessYesterdayValue" class="business-value">—</div><div id="businessYesterdayMeta" class="business-value-meta"></div></div></div><div id="businessYesterdayCompare" class="business-compare"></div></div>
+ <div id="businessChart" class="business-chart"></div><div id="businessLoadProgress" class="business-load-progress" role="status" aria-live="polite" hidden></div><div id="businessCacheStatus" class="business-sub" aria-live="polite"></div>`;
+ const title=reports.querySelector('h2');if(title)title.insertAdjacentElement('afterend',root);else reports.prepend(root);const tabs=document.getElementById('reportMarketTabs');if(tabs)root.before(tabs);businessInstallDaySwipe();businessPaintReportMode();return root;
 }
-function businessChartSwipeHint(){return businessChartVisible?'Свайп по графику или суммам ← →':'Свайп по суммам ← →'}
-function businessPaintChartVisibility(){
- const chart=document.getElementById('businessChart'),button=document.getElementById('businessChartToggle'),hint=document.getElementById('businessDayDate')?.querySelector?.('small');
- if(chart)chart.hidden=!businessChartVisible;
- if(button){button.setAttribute('aria-expanded',String(businessChartVisible));button.textContent=businessChartVisible?'График ⌃':'График ⌄'}
- if(hint)hint.textContent=businessChartSwipeHint();
+function businessPaintReportMode(){
+ const reports=document.getElementById('reports'),dashboard=document.getElementById('businessDashboard'),details=document.getElementById('reportDetails');
+ const chart=businessReportMode==='chart';
+ if(reports?.dataset)reports.dataset.reportMode=businessReportMode;
+ if(dashboard)dashboard.hidden=!chart;
+ if(details)details.hidden=chart;
+ document.querySelectorAll('[data-report-mode-tab]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reportModeTab===businessReportMode)));
 }
-window.toggleBusinessChart=function(){businessChartVisible=!businessChartVisible;businessSaveUi();businessPaintChartVisibility()};
+window.setBusinessReportMode=function(mode){
+ if(mode!=='reports'&&mode!=='chart')return;
+ businessReportMode=mode;businessSaveUi();businessPaintReportMode();
+};
 function businessInstallDaySwipe(){
  const totals=document.getElementById('reports')?.querySelector?.('.kpi');
  for(const chart of [document.getElementById('businessChart'),document.getElementById('businessValueCard'),totals]){
@@ -314,10 +318,10 @@ function businessPaintTabs(){
  const title=document.getElementById('businessPeriodTitle'),sub=document.getElementById('businessPeriodSub');
  const year=businessPeriod==='year',week=businessPeriod==='week',month=businessPeriod==='month',offset=businessSelectedOffset(),bounds=businessPeriodBounds(),nav=document.getElementById('businessDayNav'),dayDate=document.getElementById('businessDayDate'),previous=document.getElementById('businessDayPrevious'),next=document.getElementById('businessDayNext');
  if(nav)nav.hidden=false;if(previous){previous.disabled=false;previous.setAttribute('aria-label',year?'Предыдущий год':month?'Предыдущий месяц':week?'Предыдущая неделя':'Предыдущий день')}if(next){next.disabled=offset>=0;next.setAttribute('aria-label',year?'Следующий год':month?'Следующий месяц':week?'Следующая неделя':'Следующий день')}
- if(dayDate)dayDate.innerHTML=(year?new Date(bounds.start+18000000).getUTCFullYear()+' год':month?new Date(bounds.start).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty',month:'long',year:'numeric'}):week?businessShortDate(bounds.start)+' – '+businessShortDate(bounds.end-86400000)+' · '+(offset===0?'эта неделя':'вся неделя'):businessShortDate(bounds.start)+' · '+(offset===0?'сегодня':offset===-1?'вчера':'весь день'))+'<small>'+businessChartSwipeHint()+'</small>';
+ if(dayDate)dayDate.innerHTML=(year?new Date(bounds.start+18000000).getUTCFullYear()+' год':month?new Date(bounds.start).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty',month:'long',year:'numeric'}):week?businessShortDate(bounds.start)+' – '+businessShortDate(bounds.end-86400000)+' · '+(offset===0?'эта неделя':'вся неделя'):businessShortDate(bounds.start)+' · '+(offset===0?'сегодня':offset===-1?'вчера':'весь день'))+'<small>Свайп по графику или суммам ← →</small>';
  if(title)title.textContent=year?'Год':month?'Месяц':week?'Неделя':offset===0?'Сегодня':bounds.label;
  if(sub)sub.textContent=businessMarketLabel()+' · '+(year?'по месяцам':businessPeriod==='day'?'по часам':'по дням');
- businessPaintChartVisibility();
+ businessPaintReportMode();
 }
 function businessNiceStep(raw){
  const n=Math.max(1e-9,Math.abs(Number(raw)||0)),pow=Math.pow(10,Math.floor(Math.log10(n))),f=n/pow;
@@ -1138,8 +1142,17 @@ function businessSyncReportPeriod(force=false){
  if(changed&&typeof state!=='undefined'){state.settings||={};Object.assign(state.settings,{reportPeriodPreset:preset,reportPeriod:preset,reportCustomFrom:from,reportCustomTo:to,reportPeriodUpdatedAt:Date.now()});if(typeof rememberReportPeriodUiPreference==='function')rememberReportPeriodUiPreference()}
 }
 function businessPaintReportPeriod(){
- const bar=document.getElementById('reportPeriod');if(bar)bar.innerHTML='<button type="button" class="chip '+(businessCustomActive?'active':'')+'" onclick="openBusinessCustomPeriod()">Свой период</button>';
+ const bar=document.getElementById('reportPeriod'),offset=businessSelectedOffset(),bounds=businessPeriodBounds();
+ if(bar)bar.innerHTML=[['day','Сегодня'],['yesterday','Вчера'],['week','Неделя'],['month','Месяц'],['year','Год'],['custom','Период']].map(([key,label])=>{
+  const active=businessCustomActive?key==='custom':key==='yesterday'?businessPeriod==='day'&&offset===-1:key===businessPeriod&&(key!=='day'||offset===0);
+  const action=key==='custom'?'openBusinessCustomPeriod()':key==='yesterday'?'setBusinessDashboardYesterday()':"setBusinessDashboardPeriod('"+key+"')";
+  return '<button type="button" class="chip '+(active?'active':'')+'" '+(key==='custom'?'title="Свой период" aria-label="Свой период"':'')+' onclick="'+action+'">'+label+'</button>';
+ }).join('');
  const box=document.getElementById('reportCustomRange');if(box?.style)box.style.display=businessCustomActive?'grid':'none';
+ const nav=document.getElementById('reportCalendarNav'),date=document.getElementById('reportCalendarDate'),next=document.getElementById('reportCalendarNext');
+ if(nav)nav.hidden=businessCustomActive;
+ if(date)date.textContent=businessPeriod==='year'?new Date(bounds.start+18000000).getUTCFullYear()+' год':businessPeriod==='month'?new Date(bounds.start).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty',month:'long',year:'numeric'}):businessPeriod==='week'?businessShortDate(bounds.start)+' – '+businessShortDate(bounds.end-86400000):businessShortDate(bounds.start);
+ if(next)next.disabled=offset>=0;
 }
 function businessRenderLowerReport(){const result=typeof baseRenderReports==='function'?baseRenderReports():undefined;businessPaintReportPeriod();return result}
 window.openBusinessCustomPeriod=function(){

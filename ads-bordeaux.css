@@ -409,10 +409,15 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 #reports.active #reportMarketTitle{font-size:15px;margin:10px 0 6px}
 #reports.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
 
-/* Optional report chart, without changing the saved report or date navigation. */
-#reports.active .business-value-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px}
-#reports.active .business-value-heading .business-value-title{margin:0}
-#reports.active .business-chart-toggle{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:11px;white-space:nowrap;background:var(--ad-soft);color:var(--ad-accent)}
-#reports.active .business-chart-toggle[aria-expanded="true"]{background:var(--ad-gradient);border-color:transparent;color:#fff}
-#reports.active .business-chart[hidden]{display:none!important}
+
+/* Separate report and chart views. Shared store selection stays available. */
+#reports.active .report-mode-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:0 0 7px}
+#reports.active .report-mode-tabs button{min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--ad-soft);color:var(--ad-accent);font:inherit;font-size:13px;font-weight:700;padding:5px 8px}
+#reports.active .report-mode-tabs button[aria-pressed="true"]{background:var(--ad-gradient);color:#fff;border-color:transparent}
+#reports.active #businessDashboard[hidden],#reports.active #reportDetails[hidden],#reports.active #reportCalendarNav[hidden]{display:none!important}
+#reports.active[data-report-mode="chart"]>.btn.full{display:none!important}
+#reports.active #reportPeriod{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;margin:0 0 6px;overflow:visible}
+#reports.active #reportPeriod .chip{font-size:11px;line-height:1.15;min-height:34px;min-width:0;padding:4px 1px;white-space:nowrap}
+#reports.active #reportCalendarNav{margin:0 0 7px}
+#reports.active #reportDetails>.btn.full{font-size:13px;min-height:35px;padding:6px 8px;margin:6px 0}
 #reports.active #businessValueCard{touch-action:pan-y pinch-zoom}

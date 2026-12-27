@@ -16,7 +16,7 @@ test('upper calendar buttons drive exact lower report ranges and retain live tod
  await f.window.setBusinessDashboardPeriod('month');assert.equal(f.calls.at(-1).from,'2026-10-01');await f.window.shiftBusinessDashboardSelection(-1);assert.equal(f.calls.at(-1).from,'2026-09-01');assert.equal(f.calls.at(-1).to,'2026-09-30');
  await f.window.setBusinessDashboardPeriod('year');assert.equal(f.calls.at(-1).from,'2026-01-01');await f.window.shiftBusinessDashboardSelection(-1);assert.equal(f.calls.at(-1).from,'2025-01-01');assert.equal(f.calls.at(-1).to,'2025-12-31');
  await f.window.setBusinessDashboardYesterday();assert.equal(f.calls.at(-1).preset,-1);assert.equal(f.calls.at(-1).from,'2026-10-28');await f.window.shiftBusinessDashboardSelection(-1);assert.equal(f.calls.at(-1).preset,0);assert.equal(f.calls.at(-1).from,'2026-10-27');
- await f.window.setBusinessDashboardPeriod('day');assert.equal(f.calls.at(-1).preset,1);assert.equal(f.calls.at(-1).from,'2026-10-29');assert.match(f.el('reportPeriod').innerHTML,/Свой период/);assert.doesNotMatch(f.el('reportPeriod').innerHTML,/7 дней|30 дней|Сегодня/);assert.equal(f.el('reportCustomRange').style.display,'none');
+ await f.window.setBusinessDashboardPeriod('day');assert.equal(f.calls.at(-1).preset,1);assert.equal(f.calls.at(-1).from,'2026-10-29');assert.match(f.el('reportPeriod').innerHTML,/Свой период/);assert.doesNotMatch(f.el('reportPeriod').innerHTML,/7 дней|30 дней/);assert.match(f.el('reportPeriod').innerHTML,/class="chip active"[^>]*>Сегодня/);assert.equal(f.el('reportCustomRange').style.display,'none');
 });
 test('manual custom dates remain editable across renders and shop changes; upper selection returns to common calendar',async()=>{
  const f=fixture();await f.window.setBusinessDashboardPeriod('week');f.window.openBusinessCustomPeriod();f.c.reportCustomFrom='2026-09-05';f.c.reportCustomTo='2026-09-12';f.window.renderReports();assert.equal(f.calls.at(-1).from,'2026-09-05');assert.equal(f.el('reportCustomRange').style.display,'grid');assert.equal(JSON.parse(f.storage.get('milioner_business_dashboard_v1')).customActive,true);
@@ -44,4 +44,18 @@ test('lower cards swipe the shared calendar without treating scrolling, taps or 
  await f.window.setBusinessDashboardPeriod('day');swipe(80);assert.equal(f.calls.at(-1).preset,-1);
  f.window.openBusinessCustomPeriod();swipe(80);assert.equal(f.calls.at(-1).from,'2026-10-27');assert.equal(f.el('reportCustomRange').style.display,'none');
  const before=listeners.get('touchstart');f.window.installSwipe();assert.equal(listeners.get('touchstart'),before);
+});
+
+
+test('ordinary reports retain all calendar presets, navigation, and custom dates independently of chart visibility',async()=>{
+ const f=fixture();f.window.setBusinessReportMode('reports');
+ await f.window.setBusinessDashboardPeriod('month');
+ assert.match(f.el('reportPeriod').innerHTML,/Сегодня.*Вчера.*Неделя.*Месяц.*Год.*Свой период/);
+ assert.equal(f.el('reportCalendarNav').hidden,false);
+ assert.match(f.el('reportCalendarDate').textContent,/2026/);
+ assert.equal(f.el('reportCalendarNext').disabled,true);
+ await f.window.shiftBusinessDashboardSelection(-1);assert.equal(f.el('reportCalendarNext').disabled,false);
+ f.window.openBusinessCustomPeriod();assert.equal(f.el('reportCalendarNav').hidden,true);assert.equal(f.el('reportCustomRange').style.display,'grid');
+ f.window.setBusinessReportMode('chart');assert.equal(f.el('reportDetails').hidden,true);assert.equal(f.el('businessDashboard').hidden,false);
+ f.window.setBusinessReportMode('reports');assert.equal(f.el('reportDetails').hidden,false);assert.equal(f.el('reportCustomRange').style.display,'grid');
 });

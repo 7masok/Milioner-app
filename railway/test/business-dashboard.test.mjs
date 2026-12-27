@@ -89,7 +89,7 @@ test('money formatting removes negative zero and unknown WB fields render as das
 
 test('business dashboard assets are cache-busted and served', () => {
   assert.match(html, /kaspi-report-v2\.js\?v=20261202-order-outcomes/);
-  assert.match(html, /business-dashboard-v1\.js\?v=20261227-chart-toggle/);
+  assert.match(html, /business-dashboard-v1\.js\?v=20261227-report-tabs/);
   assert.match(html, /ozon-fbo-v1\.js\?v=20261224-cached-revision/);
   assert.match(server, /'business-dashboard-v1\.js'/);
 });
@@ -180,11 +180,15 @@ test('Reports use the scoped shared Bordeaux theme and compact controls without 
 });
 
 
-test('optional chart has a visible accessible toggle and a genuinely hidden initial container',()=>{
+test('Reports have two top-level modes and retain the ordinary report period controls',()=>{
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  const overlay=readFileSync(new URL('../src/ozon-protection/page.js',import.meta.url),'utf8');
- assert.match(ui,/<button id="businessChartToggle"[^>]*aria-controls="businessChart" aria-expanded="false" onclick="toggleBusinessChart\(\)"/);
- assert.match(ui,/<div id="businessChart" class="business-chart" hidden>/);
- assert.match(css,/#reports\.active \.business-chart\[hidden\]\{display:none!important\}/);
+ assert.match(html,/<button[^>]*data-report-mode-tab="reports"[^>]*aria-controls="reportDetails"[^>]*>Отчёты<\/button>/);
+ assert.match(html,/<button[^>]*data-report-mode-tab="chart"[^>]*aria-controls="businessDashboard"[^>]*>График<\/button>/);
+ assert.match(html,/<div id="reportDetails">[\s\S]*?id="reportPeriod"[\s\S]*?id="reportCalendarNav"[\s\S]*?id="mpReport"[\s\S]*?data-kaspi-purchase-report/);
+ assert.match(ui,/<div id="businessChart" class="business-chart"><\/div>/);
+ assert.doesNotMatch(ui,/businessChartToggle|toggleBusinessChart/);
+ assert.match(css,/#reports\.active #businessDashboard\[hidden\],#reports\.active #reportDetails\[hidden\]/);
+ assert.match(css,/#reports\.active\[data-report-mode="chart"\]>\.btn.full\{display:none!important\}/);
  assert.doesNotMatch(overlay,/business-dashboard-v1/,'page overlay must not defeat the chart script cache version');
 });
