@@ -7,8 +7,8 @@ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const render=html.slice(html.indexOf('let purchaseWarehouseBootstrapSettled='),html.indexOf('function openCustomPurchaseStatus('));
 
 function fixture(){
-  const content={hidden:true},status={textContent:'Загружаем закупки…'},list={};
-  const elements={purchaseWarehouseContent:content,purchaseWarehouseStatus:status,purchaseList:list};
+  const plan={hidden:false},content={hidden:true},status={textContent:'Загружаем закупки…'},list={};
+  const elements={purchaseWarehouseContent:content,purchaseWarehouseStatus:status,purchaseList:list,purchasePlan:plan};
   const calls=[];
   const ctx=vm.createContext({
     warehouseRemoteReady:false,hasCache:true,revision:'cached',state:{purchases:[]},
@@ -19,7 +19,7 @@ function fixture(){
     renderPurchaseWorkflowBar(){calls.push('stages')},renderPurchasePlan(){calls.push('plan')},
   });
   vm.runInContext(render,ctx);
-  return {ctx,content,status,list,calls};
+  return {ctx,content,status,list,plan,calls};
 }
 
 test('opening purchases waits for the warehouse instead of rendering cached stages',()=>{
@@ -53,7 +53,7 @@ test('failed confirmation labels saved purchases or displays retry if there is n
 });
 
 test('collapsed purchases show only the first product and expandable remaining count, including cart and received rows',()=>{
-  const {ctx,list}=fixture();
+  const {ctx,list,plan}=fixture();
   const rows=[{productId:'a',qty:7,status:'to_forwarder',workflowStageId:'cart',buyTotal:700},
     {productId:'b',qty:19,status:'to_forwarder',workflowStageId:'cart',buyTotal:1900},
     {productId:'c',qty:3,status:'received',remainingQty:1,workflowStageId:'received',buyTotal:300,delivery:60}];
@@ -138,5 +138,16 @@ test('collapsed purchases show only the first product and expandable remaining c
   ctx.expandedPurchaseCards.add('cart');
   ctx.renderPurchases({listOnly:true});
   assert.match(list.innerHTML,/purchase-price-line hit[^>]*><div class="top"><div class="name">Модель Б/);
+  assert.equal(plan.hidden,true);
+  // Match an actual saved WB size barcode, including on a non-first item.
+  vm.runInContext(html.split('\n').find(line=>line.startsWith('function productSearchHaystack(')),ctx);
+  ctx.state.products=[{id:'a',name:'Модель А'},{id:'b',name:'Модель Б',wbVariant:{barcode:'2001234567890'}},{id:'c',name:'Модель В',wb2Aliases:['2034567890123']}];
+  const input={value:'2001234567890'};ctx.document.getElementById=id=>id==='purchaseSearch'?input:get(id);
+  ctx.renderPurchases({listOnly:true});assert.match(list.innerHTML,/purchase-price-line hit[^>]*><div class="top"><div class="name">Модель Б/);
+  assert.doesNotMatch(list.innerHTML,/Модель В/);assert.equal(plan.hidden,true);
+  input.value='2034567890123';ctx.renderPurchases({listOnly:true});assert.match(list.innerHTML,/Модель В/);assert.doesNotMatch(list.innerHTML,/Модель А/);
+  ctx.amanPurchaseTrack=items=>items[0].productId==='a'?'YT7664553369119':'';
+  input.value='YT7664553369119';ctx.renderPurchases({listOnly:true});assert.match(list.innerHTML,/Модель А/);assert.doesNotMatch(list.innerHTML,/Модель В/);
+  input.value='';ctx.renderPurchases({listOnly:true});assert.equal(plan.hidden,false);assert.match(list.innerHTML,/Модель В/);
   assert.equal(JSON.stringify(rows),before);
 });
