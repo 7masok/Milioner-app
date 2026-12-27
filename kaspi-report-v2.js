@@ -421,49 +421,15 @@ function activeProductReport(days,range){
 function productReportMoney(value,estimated=false){
  return value==null||!Number.isFinite(Number(value))?'—':(estimated?'≈ ':'')+wbReportAmount(value);
 }
-const productReportOrdersCache=new Map();
-function productReportOrderBounds(days,range){
+function productReportBounds(days,range){
  if(range)return explicitRangeBounds(range);
  const day=86400000,today=Math.floor((Date.now()+18000000)/day)*day-18000000;
  return Number(days)===-1?{start:today-day,end:today}:{start:today-(Math.max(1,Number(days)||1)-1)*day,end:today+day};
 }
-function productReportOrderIndex(payloads,start,end){
- const quantities=new Map(),linked=new Set(),uncertain=new Set(),history=new Map(),key=(market,id)=>market+'\0'+String(id);
- for(const payload of payloads){
-  for(const row of payload.rows||[]){const k=key(row.market,row.productId),qty=Number(row.qty);if(qty>0&&Number.isFinite(qty))quantities.set(k,(quantities.get(k)||0)+qty);linked.add(k);}
-  for(const row of payload.linked||[])linked.add(key(row.market,row.productId));
-  for(const row of payload.uncertain||[])uncertain.add(key(row.market,row.productId));
-  for(const h of payload.history||[]){const ranges=history.get(h.market)||[];ranges.push(...(Array.isArray(h.ranges)?h.ranges:Number(h.firstDate)>0&&Number(h.lastDate)>Number(h.firstDate)?[{from:Number(h.firstDate),to:Number(h.lastDate)}]:[]));history.set(h.market,ranges)}
- }
- const ready=new Set();
- for(const [market,ranges]of history){let until=start;for(const r of ranges.sort((a,b)=>Number(a.from)-Number(b.from))){if(Number(r.from)>until)break;until=Math.max(until,Number(r.to)||0)}if(until>=Math.min(end,Date.now()))ready.add(market);}
- return {ready,part(market,id,isLinked){const k=key(market,id),exists=linked.has(k)||isLinked,qty=quantities.get(k),complete=ready.has(market)&&!uncertain.has(k);return {linked:exists,qty:qty??(exists&&complete?0:null),partial:exists&&!complete}}};
-}
-async function loadProductReportOrderData(days,range){
- const {start,end}=productReportOrderBounds(days,range),key=start+':'+end,old=productReportOrdersCache.get(key);
- if(old&&Date.now()-old.at<120000)return old.promise;
- const promise=(async()=>{
-  const iso=t=>new Date(t+18000000).toISOString().slice(0,10),chunks=[];
-  // Use the existing saved-order endpoint, splitting long calendar ranges.
-  for(let from=start;from<end;from+=366*86400000)chunks.push([from,Math.min(end,from+366*86400000)]);
-  const all=[];
-  for(const [from,to]of chunks){
-   const url=MILLIONER_API+'/api/product-order-series?report=1&from='+from+'&to='+to;
-   const requests=[apiJson(url)];
-   if(window.unifiedWarehouseEnabled)requests.push(apiJson(url+'&market=WB3'));
-   if(!window.WB3_ONLY&&typeof window.loadOzonProductOrderSeries==='function')requests.push(window.loadOzonProductOrderSeries({from:iso(from),to:iso(to-1)}));
-   const settled=await Promise.allSettled(requests);
-   for(const r of settled){if(r.status!=='fulfilled'||!r.value||r.value.ok===false)continue;const data=r.value;all.push({...data,history:(data.history||[]).map(h=>({...h,ranges:(Array.isArray(h.ranges)?h.ranges:(Number(h.firstDate)>0&&Number(h.lastDate)>Number(h.firstDate)?[{from:h.firstDate,to:h.lastDate}]:[])).map(x=>({from:Math.max(from,Number(x.from)||0),to:Math.min(to,Number(x.to)||0)})).filter(x=>x.to>x.from)}))})}
-  }
-  return productReportOrderIndex(all,start,end);
- })();
- productReportOrdersCache.set(key,{at:Date.now(),promise});if(productReportOrdersCache.size>8)productReportOrdersCache.delete(productReportOrdersCache.keys().next().value);
- return promise;
-}
 // Prepared product days are already summed by Railway. The last exact selection
 // is kept in this browser session, so a reload can show it before refreshing.
 const preparedProductReportCache=new Map(),PREPARED_PRODUCT_REPORT_KEY='milioner_prepared_product_report_v1';
-function preparedProductReportKey(s){const b=productReportOrderBounds(s.days,s.range);return JSON.stringify([b.start,b.end,productReportStoreList().map(x=>x[0])])}
+function preparedProductReportKey(s){const b=productReportBounds(s.days,s.range);return JSON.stringify([b.start,b.end,productReportStoreList().map(x=>x[0])])}
 function readPreparedProductReportLocal(key){
  if(preparedProductReportCache.has(key))return preparedProductReportCache.get(key);
  try{const saved=JSON.parse(sessionStorage.getItem(PREPARED_PRODUCT_REPORT_KEY)||'null');return saved?.key===key&&Array.isArray(saved.stores)?saved.stores:null}catch{return null}
@@ -474,24 +440,25 @@ function storePreparedProductReportLocal(key,stores){
  try{sessionStorage.setItem(PREPARED_PRODUCT_REPORT_KEY,JSON.stringify({key,stores}))}catch{}
 }
 function hydratePreparedProductReport(stores){
- const metrics=new Map(),coverage={},orders=new Map(),ready=new Set();
+ const metrics=new Map(),coverage={};
  for(const store of stores){
-  const market=store.market;coverage[market]=store.coverage;if(store.orderCoverage==='ready')ready.add(market);
+  const market=store.market;coverage[market]=store.coverage;
   for(const row of store.rows||[]){
-   const id=String(row.productId),part=metrics.get(id)||{sources:{}};if(row.buyouts){part.sources[market]=row.buyouts;metrics.set(id,part)}
-   if(row.orderedQty!=null||row.orderPartial)orders.set(market+'\0'+id,{qty:row.orderedQty,partial:Boolean(row.orderPartial)||store.orderCoverage!=='ready'});
+   if(!row.buyouts)continue;
+   const id=String(row.productId),part=metrics.get(id)||{sources:{}};
+   part.sources[market]=row.buyouts;metrics.set(id,part);
   }
  }
  metrics.coverage=coverage;
- return {metrics,orderData:{ready,part(market,id,isLinked){const saved=orders.get(market+'\0'+id),linked=Boolean(saved)||isLinked;return{linked,qty:saved?.qty??(linked&&ready.has(market)&&!saved?.partial?0:null),partial:linked&&(!ready.has(market)||Boolean(saved?.partial))}}}};
+ return metrics;
 }
 function applyPreparedProductReport(s,stores){
- const model=hydratePreparedProductReport(stores);s.metrics=model.metrics;s.orderData=model.orderData;s.preparedStores=stores;s.orderLoading=false;
+ s.metrics=hydratePreparedProductReport(stores);s.preparedStores=stores;
 }
 async function loadPreparedProductReport(s,force=false){
- const serial=++s.serial,key=preparedProductReportKey(s),{start,end}=productReportOrderBounds(s.days,s.range);
+ const serial=++s.serial,key=preparedProductReportKey(s),{start,end}=productReportBounds(s.days,s.range);
  const old=readPreparedProductReportLocal(key);
- s.loading=true;s.preparedStores=null;s.orderData=null;s.metrics=null;
+ s.loading=true;s.preparedStores=null;s.metrics=null;
  if(old)applyPreparedProductReport(s,old);paintProductReport();
  const query='?from='+start+'&to='+end+'&market=',url=MILLIONER_API+'/api/product-report-prepared'+query;
  const requests=[apiJson(url+(window.WB3_ONLY?'WB':'all'))];if(window.unifiedWarehouseEnabled)requests.push(apiJson(url+'WB3'));
@@ -504,22 +471,19 @@ async function loadPreparedProductReport(s,force=false){
  if(stores.length){applyPreparedProductReport(s,stores);storePreparedProductReportLocal(key,stores)}
  paintProductReport();
 }
-function productReportQtyText(qty,partial=false){return qty==null?'—':(partial?'≈ ':'')+qty+' шт.'}
-function productReportProduct(item,metric,coverage,stores,orderData=null,quantityMode='buyouts'){
+function productReportQtyText(qty){return qty==null?'—':qty+' шт.'}
+function productReportProduct(item,metric,coverage,stores){
  const parts=stores.map(([market,field])=>{
   const values=metric?.sources?.[market],linked=!!values||Boolean(item[field])||Boolean(item[field+'Aliases']?.length);
-  const order=orderData?.part(market,item.id,linked);
-  return {market,values,linked,orderLinked:Boolean(order?.linked),coverage:coverage[market]||'missing',order};
+  return {market,values,linked,coverage:coverage[market]||'missing'};
  });
  const available=parts.filter(part=>part.values?.detail?.profitKnown);
  const partial=parts.some(part=>part.linked&&(part.coverage!=='ready'||part.values&&!part.values.detail?.profitKnown||part.values?.detail?.estimated));
  const hasActivity=parts.some(({values})=>values&&(values.qty||values.ads||values.profit||values.detail?.revenue||values.detail?.fees||values.detail?.fbo));
  const knownQty=parts.filter(part=>part.values?.qty>0||part.coverage==='ready'&&part.linked);
- const buyoutQty=knownQty.length?knownQty.reduce((n,part)=>n+(part.values?.qty||0),0):null;
- const orderParts=parts.filter(part=>part.order?.qty!=null),ordersMode=quantityMode==='orders';
- const qty=ordersMode?(orderParts.length?orderParts.reduce((n,part)=>n+part.order.qty,0):null):buyoutQty;
+ const qty=knownQty.length?knownQty.reduce((n,part)=>n+(part.values?.qty||0),0):null;
  const profit=available.length?available.reduce((n,part)=>n+part.values.profit,0):metric&&knownQty.length&&!hasActivity&&!partial?0:null;
- return {item,parts:ordersMode?parts.map(part=>({...part,linked:part.linked||part.orderLinked})):parts,qty,profit,partial,hasActivity:hasActivity||ordersMode&&orderParts.some(part=>part.order.qty>0),quantityMode,qtyPartial:ordersMode?parts.some(part=>(part.linked||part.orderLinked)&&(!part.order||part.order.partial)):false};
+ return {item,parts,qty,profit,partial,hasActivity};
 }
 function productReportCard(row,opened){
  const {item,parts}=row,marketNames=parts.filter(part=>part.linked).map(part=>productReportStoreName(part.market)).join(' · ');
@@ -528,12 +492,12 @@ function productReportCard(row,opened){
  return '<details class="item product-report-card" data-product-report-item="'+esc(item.id)+'"'+(opened.has(String(item.id))?' open':'')+'>'
   +'<summary class="row" style="cursor:pointer;list-style:none"><span class="grow" style="min-width:0;overflow-wrap:anywhere"><b>'+esc(item.name)+'</b>'
   +(marketNames?'<span class="muted" style="display:block">'+esc(marketNames)+'</span>':'')+'</span>'
-  +'<span style="flex:none;text-align:right"><b style="'+tone+'">'+productReportMoney(row.profit,row.partial)+'</b><span class="muted" style="display:block">'+(row.quantityMode==='orders'?'Заказы: ':'Выкупы: ')+productReportQtyText(row.qty,row.qtyPartial)+'</span></span><span aria-hidden="true">⌄</span></summary>'
-  +parts.map(({market,values,linked,coverage,order})=>{
+  +'<span style="flex:none;text-align:right"><b style="'+tone+'">'+productReportMoney(row.profit,row.partial)+'</b><span class="muted" style="display:block">'+productReportQtyText(row.qty)+'</span></span><span aria-hidden="true">⌄</span></summary>'
+  +parts.map(({market,values,linked,coverage})=>{
    const d=values?.detail,profit=d?.profitKnown?values.profit:null;
    const status=!linked?'Нет привязки':coverage==='missing'?'Данные за период недоступны':!values?(coverage==='partial'?'Данные за период неполные':'Без операций'):!d?.profitKnown?(d?.cost==null&&d?.revenue!=null?'Нет себестоимости':'Прибыль пока неизвестна'):!d.adsKnown?'Прибыль до неучтённой рекламы':'';
    return '<div style="border-top:1px solid #eee;margin-top:8px;padding-top:6px"><div class="row"><b class="grow">'+esc(productReportStoreName(market))+'</b>'
-    +'<span>'+(row.quantityMode==='orders'?productReportQtyText(order?.qty,order?.partial):(values&&coverage!=='missing'?values.qty+' шт.':linked&&coverage==='ready'?'0 шт.':'—'))+'</span><b>'+productReportMoney(profit,d?.estimated||coverage==='partial')+'</b></div>'
+    +'<span>'+(values&&coverage!=='missing'?values.qty+' шт.':linked&&coverage==='ready'?'0 шт.':'—')+'</span><b>'+productReportMoney(profit,d?.estimated||coverage==='partial')+'</b></div>'
     +(d?'<div class="muted" style="line-height:1.5">'+labels.filter(([,key])=>key!=='fbo'||d.fbo).map(([label,key])=>label+' '+productReportMoney(d[key])).concat('Реклама '+productReportMoney(d.adsKnown?values.ads:null)).join(' · ')+'</div>':'')
     +(status?'<div class="muted">'+status+'</div>':'')
     +(linked&&['WB','WB2'].includes(market)?'<button type="button" class="btn" style="margin-top:6px" data-product-report-audit="'+market+'" data-product-id="'+esc(item.id)+'">Детализация операций</button>':'')+'</div>';
@@ -543,10 +507,10 @@ function paintProductReport(){
  const s=productReportSession;
  if(!s)return;
  const node=s.root.querySelector('[data-product-report-results]');
- if(!s.metrics&&!(s.quantityMode==='orders'&&s.orderData)){node.innerHTML=s.loading?'<div class="empty" role="status">Загружаю продажи и прибыль…</div>':'<div class="empty">Отчёт недоступен. <button type="button" class="btn" data-product-report-retry>Повторить</button></div>';return;}
+ if(!s.metrics){node.innerHTML=s.loading?'<div class="empty" role="status">Загружаю продажи и прибыль…</div>':'<div class="empty">Отчёт недоступен. <button type="button" class="btn" data-product-report-retry>Повторить</button></div>';return;}
  const coverage=s.metrics?.coverage||{},stores=productReportStoreList(),needle=normalizeName(s.query);
  const rows=(state.products||[]).filter(item=>!needle||productSearchHaystack(item).includes(needle))
-  .map(item=>productReportProduct(item,s.metrics?.get(String(item.id)),coverage,stores,s.quantityMode==='orders'?s.orderData:null,s.quantityMode))
+  .map(item=>productReportProduct(item,s.metrics?.get(String(item.id)),coverage,stores))
   .filter(row=>(needle||row.hasActivity)&&(s.sign==='all'||(s.sign==='plus'?row.profit>0:row.profit<0)));
  rows.sort((a,b)=>{
   if(s.sort==='qty')return (b.qty??-1)-(a.qty??-1)||a.item.name.localeCompare(b.item.name,'ru');
@@ -555,26 +519,16 @@ function paintProductReport(){
  });
  const incomplete=stores.filter(([market])=>coverage[market]!=='ready').map(([market])=>productReportStoreName(market));
  const unavailable=stores.every(([market])=>!coverage[market]||coverage[market]==='missing');
- const bounds=productReportOrderBounds(s.days,s.range),total=stores.length*(bounds.end-bounds.start)/86400000,saved=s.preparedStores?.reduce((n,x)=>n+(Number(s.quantityMode==='orders'?x.orderDays:x.days)||0),0)||0;
+ const bounds=productReportBounds(s.days,s.range),total=stores.length*(bounds.end-bounds.start)/86400000,saved=s.preparedStores?.reduce((n,x)=>n+(Number(x.days)||0),0)||0;
  const preparedNote=window.PRODUCT_REPORT_PREPARED&&s.preparedStores?'<div class="muted" style="margin:6px 0">Дневные отчёты: '+saved+' / '+total+(saved<total?' · история готовится на сервере':' · сохранено')+'</div>':'';
- const orderNote=s.quantityMode==='orders'?(s.orderLoading?'<div class="link-note">Загружаю заказы…</div>':stores.some(([market])=>!s.orderData?.ready.has(market))?'<div class="link-note">Заказы: неполная история · ≈ по доступным записям. Прибыль с выкупов.</div>':'<div class="muted">Прибыль с выкупов</div>'):'';
- node.innerHTML=preparedNote+orderNote+(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
+ node.innerHTML=preparedNote+(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
   +(unavailable&&!rows.length?(window.PRODUCT_REPORT_PREPARED?'<div class="empty">Склад готовит дневные отчёты. <button class="btn" type="button" data-product-report-retry>Обновить</button></div>':'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>'):rows.length?'<div class="list" style="margin-top:8px">'+rows.map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
-}
-async function ensureProductReportOrders(s,force=false){
- if(window.PRODUCT_REPORT_PREPARED){if(!s.metrics&&!s.loading)await loadPreparedProductReport(s,force);return;}
- const key=periodCacheKey(s.days,s.range),serial=(s.orderSerial||0)+1;
- if(s.orderKey===key&&(s.orderLoading||s.orderData&&!force))return;
- s.orderSerial=serial;s.orderKey=key;s.orderData=null;s.orderLoading=true;paintProductReport();
- let data=null;try{data=await loadProductReportOrderData(s.days,s.range)}catch(error){console.warn('Product report orders',error)}
- if(productReportSession!==s||s.orderSerial!==serial||periodCacheKey(s.days,s.range)!==key)return;
- s.orderLoading=false;s.orderData=data;paintProductReport();
 }
 async function loadProductReport(force=false){
  const s=productReportSession;if(!s)return;
  if(window.PRODUCT_REPORT_PREPARED)return loadPreparedProductReport(s,force);
  const serial=++s.serial,days=s.days,range=s.range;
- s.loading=true;if(!force)s.metrics=null;paintProductReport();if(s.quantityMode==='orders')void ensureProductReportOrders(s,force);
+ s.loading=true;if(!force)s.metrics=null;paintProductReport();
  let metrics=null;try{metrics=await window.refreshProductPeriodStats({days,range,report:true},{force})}catch(error){console.warn('Product report',error)}
  if(productReportSession!==s||serial!==s.serial)return;
  s.loading=false;s.metrics=metrics;s.loadedAt=Date.now();paintProductReport();
@@ -596,14 +550,14 @@ function openProductSalesReport(refresh=false){
   +'<form data-product-report-range'+(selected===0?'':' hidden')+'><div class="product-report-dates">'
   +'<label class="field">С <input name="from" type="date" required value="'+initial.from+'"></label><label class="field">По <input name="to" type="date" required value="'+initial.to+'"></label><button class="btn" type="submit">Показать</button></div></form>'
   +'<div class="field"><input type="search" data-product-report-search aria-label="Поиск товара" placeholder="Название или артикул"></div>'
-  +'<div class="product-report-filters"><button type="button" class="btn product-report-quantity" data-product-report-quantity title="Переключить количество: выкупы или заказы">Выкупы</button><div class="market-tabs">'+productReportSigns.map(([id,label])=>'<button type="button" class="market-tab'+(id==='all'?' active':'')+'" data-product-report-sign="'+id+'">'+label+'</button>').join('')+'</div>'
-  +'<select data-product-report-sort aria-label="Сортировка"><option value="descending">Прибыль ↓</option><option value="ascending">Прибыль ↑</option><option value="qty">Выкупы ↓</option></select></div>'
+  +'<div class="product-report-filters"><div class="market-tabs">'+productReportSigns.map(([id,label])=>'<button type="button" class="market-tab'+(id==='all'?' active':'')+'" data-product-report-sign="'+id+'">'+label+'</button>').join('')+'</div>'
+  +'<select data-product-report-sort aria-label="Сортировка"><option value="descending">Прибыль ↓</option><option value="ascending">Прибыль ↑</option><option value="qty">Продано ↓</option></select></div>'
   +'<div data-product-report-results></div>';
  const form=root.querySelector('[data-product-report-range]');
- const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'descending',quantityMode:'buyouts',opened:new Set(),serial:0};
+ const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'descending',opened:new Set(),serial:0};
  productReportSession=s;
  function changePeriod(days,range){
-  s.days=days;s.range=range;s.orderSerial=(s.orderSerial||0)+1;s.orderKey=null;s.orderData=null;s.orderLoading=false;
+  s.days=days;s.range=range;
   for(const button of root.querySelectorAll('[data-product-report-days]'))button.classList.toggle('active',Number(button.dataset.productReportDays)===days);
   loadProductReport();
  }
@@ -620,11 +574,6 @@ function openProductSalesReport(refresh=false){
     root.querySelectorAll('[data-product-report-item]').forEach(card=>{if(card.dataset.productReportItem===String(item.id))card.scrollIntoView?.({block:'nearest'});});
    }});
    return;
-  }
-  if(b.hasAttribute('data-product-report-quantity')){
-   s.quantityMode=s.quantityMode==='buyouts'?'orders':'buyouts';b.textContent=s.quantityMode==='orders'?'Заказы':'Выкупы';
-   const option=root.querySelector('[data-product-report-sort] option[value="qty"]');if(option)option.textContent=b.textContent+' ↓';
-   if(s.quantityMode==='orders')void ensureProductReportOrders(s);paintProductReport();return;
   }
   const {productReportDays:period,productReportSign:sign}=b.dataset;
   if(period!==undefined){form.hidden=Number(period)!==0;if(form.hidden)changePeriod(Number(period),null);else form.elements.from.focus();}
