@@ -89,7 +89,7 @@ test('money formatting removes negative zero and unknown WB fields render as das
 
 test('business dashboard assets are cache-busted and served', () => {
   assert.match(html, /kaspi-report-v2\.js\?v=20261202-order-outcomes/);
-  assert.match(html, /business-dashboard-v1\.js\?v=20261224-ozon-scope/);
+  assert.match(html, /business-dashboard-v1\.js\?v=20261227-reports-bordeaux/);
   assert.match(html, /ozon-fbo-v1\.js\?v=20261224-cached-revision/);
   assert.match(server, /'business-dashboard-v1\.js'/);
 });
@@ -160,4 +160,21 @@ test('report market selection is local UI state and does not restore stale WB2 f
   assert.doesNotMatch(report, /reportMarket=\['all','Kaspi','WB','WB2'\]\.includes\(state\.settings\.reportMarket\)/);
   assert.doesNotMatch(report, /state\.settings\.reportMarket=market;try\{save\(\)\}/);
   assert.match(html, /kaspi-report-v2\.js\?v=20261202-order-outcomes/);
+});
+
+test('Reports use the scoped shared Bordeaux theme and compact controls without dropping actions', () => {
+  const css = readFileSync(new URL('../../ads-bordeaux.css', import.meta.url), 'utf8');
+  const markup = ui.slice(ui.indexOf('root.innerHTML=`<div class="business-top"'),ui.indexOf('const title=reports.querySelector'));
+  assert.match(css,/body:has\(#reports\.active\),body:has\(#purchases\.active\),body:has\(#prices\.active\),body:has\(#ads\.active\)\{/);
+  assert.match(css,/body:has\(#reports\.active\) :is\(button,input,select,textarea\),body:has\(#purchases\.active\)/);
+  assert.match(css,/body:has\(#reports\.active\) :is\(header,nav\),body:has\(#purchases\.active\)/);
+  assert.match(css,/#reports\.active \.business-periods\{[^}]*grid-template-columns:repeat\(5,minmax\(0,1fr\)\) 32px/);
+  assert.match(css,/#reports\.active #reportMarketTabs\{[^}]*flex-wrap:nowrap/);
+  assert.match(css,/#reports\.active \.business-value\{[^}]*white-space:normal;overflow-wrap:anywhere/);
+  assert.match(css,/#reports\.active \.business-bar:not\(\.negative\)/);
+  assert.equal((markup.match(/data-business-period=/g)||[]).length,4);
+  for(const action of ["setBusinessDashboardYesterday()", "renderBusinessDashboard(true)", "openBusinessReconciliation()", "shiftBusinessDashboardSelection(-1)", "shiftBusinessDashboardSelection(1)"])assert.ok(markup.includes(action),action);
+  assert.ok(markup.indexOf('class="business-periods"')<markup.indexOf('class="btn business-reconciliation"'));
+  assert.match(markup,/Прибыль заказов.*Прибыль выкупов/);
+  assert.match(html,/data-kaspi-purchase-report/);
 });
