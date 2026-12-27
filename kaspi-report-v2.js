@@ -513,9 +513,9 @@ function paintProductReport(){
   .map(item=>productReportProduct(item,s.metrics?.get(String(item.id)),coverage,stores))
   .filter(row=>(needle||row.hasActivity)&&(s.sign==='all'||(s.sign==='plus'?row.profit>0:row.profit<0)));
  rows.sort((a,b)=>{
-  if(s.sort==='qty')return (b.qty??-1)-(a.qty??-1)||a.item.name.localeCompare(b.item.name,'ru');
-  if(a.profit==null||b.profit==null){if(a.profit!==b.profit)return a.profit==null?1:-1;}
-  return (s.sort==='ascending'?1:-1)*(a.profit-b.profit)||a.item.name.localeCompare(b.item.name,'ru');
+  const av=s.sort==='qty'?a.qty:a.profit,bv=s.sort==='qty'?b.qty:b.profit;
+  if(av==null||bv==null){if(av!==bv)return av==null?1:-1;}
+  return (s.direction==='ascending'?1:-1)*(av-bv)||a.item.name.localeCompare(b.item.name,'ru');
  });
  const incomplete=stores.filter(([market])=>coverage[market]!=='ready').map(([market])=>productReportStoreName(market));
  const unavailable=stores.every(([market])=>!coverage[market]||coverage[market]==='missing');
@@ -550,11 +550,12 @@ function openProductSalesReport(refresh=false){
   +'<form data-product-report-range'+(selected===0?'':' hidden')+'><div class="product-report-dates">'
   +'<label class="field">С <input name="from" type="date" required value="'+initial.from+'"></label><label class="field">По <input name="to" type="date" required value="'+initial.to+'"></label><button class="btn" type="submit">Показать</button></div></form>'
   +'<div class="field"><input type="search" data-product-report-search aria-label="Поиск товара" placeholder="Название или артикул"></div>'
-  +'<div class="product-report-filters"><div class="market-tabs">'+productReportSigns.map(([id,label])=>'<button type="button" class="market-tab'+(id==='all'?' active':'')+'" data-product-report-sign="'+id+'">'+label+'</button>').join('')+'</div>'
-  +'<select data-product-report-sort aria-label="Сортировка"><option value="descending">Прибыль ↓</option><option value="ascending">Прибыль ↑</option><option value="qty">Продано ↓</option></select></div>'
+  +'<div class="product-report-filters"><button type="button" class="market-tab active" data-product-report-sign aria-label="Фильтр прибыли: Все. Нажмите для переключения">Все</button>'
+  +'<select data-product-report-sort aria-label="Сортировка"><option value="profit">Прибыль</option><option value="qty">Продано</option></select>'
+  +'<button type="button" class="btn product-report-direction" data-product-report-direction aria-label="От большего к меньшему. Нажмите для переключения">↓</button></div>'
   +'<div data-product-report-results></div>';
  const form=root.querySelector('[data-product-report-range]');
- const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'descending',opened:new Set(),serial:0};
+ const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'profit',direction:'descending',opened:new Set(),serial:0};
  productReportSession=s;
  function changePeriod(days,range){
   s.days=days;s.range=range;
@@ -575,9 +576,16 @@ function openProductSalesReport(refresh=false){
    }});
    return;
   }
-  const {productReportDays:period,productReportSign:sign}=b.dataset;
+  const {productReportDays:period}=b.dataset;
   if(period!==undefined){form.hidden=Number(period)!==0;if(form.hidden)changePeriod(Number(period),null);else form.elements.from.focus();}
-  if(sign){s.sign=sign;for(const chip of root.querySelectorAll('[data-product-report-sign]'))chip.classList.toggle('active',chip===b);paintProductReport();}
+  if(b.hasAttribute('data-product-report-sign')){
+   const [sign,label]=productReportSigns[(productReportSigns.findIndex(([id])=>id===s.sign)+1)%productReportSigns.length];
+   s.sign=sign;b.textContent=label;b.setAttribute('aria-label','Фильтр прибыли: '+label+'. Нажмите для переключения');paintProductReport();
+  }
+  if(b.hasAttribute('data-product-report-direction')){
+   s.direction=s.direction==='ascending'?'descending':'ascending';b.textContent=s.direction==='ascending'?'↑':'↓';
+   b.setAttribute('aria-label',(s.direction==='ascending'?'От меньшего к большему':'От большего к меньшему')+'. Нажмите для переключения');paintProductReport();
+  }
   if(b.hasAttribute('data-product-report-retry'))loadProductReport(true);
  });
  root.addEventListener('submit',event=>{
