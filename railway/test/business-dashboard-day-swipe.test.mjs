@@ -10,7 +10,7 @@ function fixture(saved={},loader=null){
  class Clock extends Date{constructor(...args){super(...(args.length?args:[now]))}static now(){return now}}
  const elements=new Map(),storage=new Map([['milioner_business_dashboard_v1',JSON.stringify(saved)]]),requests=[];
  function element(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',dataset:{},classList:{contains:()=>true,toggle(){}},listeners:new Map(),setAttribute(name,value){this[name]=value},addEventListener(type,handler){this.listeners.set(type,handler)}});return elements.get(id)}
- for(const id of ['reports','businessDashboard','businessChart','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])element(id);
+ for(const id of ['reports','businessDashboard','businessChart','businessChartToggle','businessValueCard','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])element(id);
  const state={kaspiOrderFeed:[],wbOrderFeed:[],ozonOrderFeed:[]},sales=[];
  for(let offset=-50;offset<=0;offset++){
   const amount=offset<-8?500-offset*10:1000+offset*100,creationDate=offset===0?stamp(0,0)+5*60000:stamp(offset);
@@ -434,4 +434,21 @@ test('monthly comparison distinguishes a partial amount from a verified percent'
  assert.doesNotMatch(partial,/%/);
  assert.match(api.businessComparison(4811309,4218369).html,/\+14%/);
  assert.equal(api.businessComparison(null,4218369,true).html,'');
+});
+
+
+test('chart toggle starts collapsed, preserves table and date, and never requests new data',async()=>{
+ const f=fixture();await f.window.renderBusinessDashboard();
+ const chart=f.element('businessChart'),button=f.element('businessChartToggle'),value=f.element('businessValue').textContent,graph=chart.innerHTML,requests=f.requests.length;
+ assert.equal(chart.hidden,true);assert.equal(button['aria-expanded'],'false');assert.match(button.textContent,/График/);
+ f.window.toggleBusinessChart();
+ assert.equal(chart.hidden,false);assert.equal(button['aria-expanded'],'true');assert.equal(chart.innerHTML,graph);
+ assert.equal(f.element('businessValue').textContent,value);assert.equal(f.requests.length,requests);
+ const opened=JSON.parse(f.storage.get('milioner_business_dashboard_v1'));assert.equal(opened.chartVisible,true);
+ const reload=fixture(opened);await reload.window.renderBusinessDashboard();assert.equal(reload.element('businessChart').hidden,false);
+ f.window.toggleBusinessChart();
+ assert.equal(chart.hidden,true);assert.equal(button['aria-expanded'],'false');assert.equal(f.requests.length,requests);
+ assert.equal(JSON.parse(f.storage.get('milioner_business_dashboard_v1')).chartVisible,false);
+ assert.equal(f.element('businessValueCard').listeners.has('touchstart'),true);
+ await f.window.setBusinessDashboardPeriod('week');assert.equal(chart.hidden,true);assert.equal(f.element('businessValueMetric').textContent,'Заказы');
 });
