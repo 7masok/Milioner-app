@@ -298,7 +298,8 @@ body:has(#purchases.active) :is(#purchases,#sheet) .btn.danger{color:#b42318}
 body:has(#purchases.active) :is(#purchases,#sheet) :is(.field input:not([type=checkbox]),.field select,.select,#purchaseSearch,#purchaseSort){background:#fff;border-color:var(--line);color:var(--text);border-radius:10px}
 body:has(#purchases.active) :is(#purchases,#sheet) input[type=checkbox]{accent-color:var(--ad-accent)}
 #purchases.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
-#purchases .purchase-search-wrap{position:relative}
+#purchases .purchase-search-wrap{position:relative;margin:0 0 8px}
+#purchases #purchasePlan[hidden]{display:none!important}
 body:has(#purchases.active) #purchases #purchaseSearch{border:2px solid #14965c;background:#effaf3;color:#125a37;box-shadow:0 0 0 3px #d7f3e2;padding-right:43px}
 #purchases #purchaseSearch::placeholder{color:#0d7045;opacity:1}
 body:has(#purchases.active) #purchases #purchaseSearch:focus{outline:none;border-color:#087443;box-shadow:0 0 0 4px #c4efd4}
