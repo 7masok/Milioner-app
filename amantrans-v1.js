@@ -2,7 +2,7 @@
  'use strict';
  if(window.WB3_ONLY||window.WAREHOUSE_SCOPE_CONFIG?.inferno)return;
  let snapshot={orders:[],connected:false},loaded=false,loading=null,checkedAt=0,shipment='',search='',showHidden=false,page=1,draft=null;
- const sending=new Set(),sendErrors=new Map(),openCarrierMenus=new Set();
+ const sending=new Set(),sendErrors=new Map();
  const enc=x=>encodeURIComponent(String(x)).replace(/'/g,'%27');
  const number=x=>x===null||x===undefined?'—':Number(x).toLocaleString('ru-RU',{maximumFractionDigits:4});
  const when=x=>x&&Number.isFinite(new Date(x).getTime())?new Date(x).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
@@ -329,9 +329,9 @@
  };
  function connectedCard(){return '<b>Aman Trans</b><div class="muted">'+(loaded?snapshot.connected?'Подключён '+esc(snapshot.phoneHint||''):'Не подключён':'Доставки из Китая')+'</div><button type="button" class="btn full" onclick="openAmanTrans()">'+(snapshot.connected?'Отправления и доставка':'Подключить Aman Trans')+'</button><button type="button" class="btn full" onclick="openPurchaseWorkflowEditor()">Привязать этапы</button>';}
  function install(){document.getElementById('amanPurchases')?.remove?.();if(!document.getElementById('amanSettings')){const root=document.getElementById('settings');if(root){const box=document.createElement('div');box.id='amanSettings';box.className='item';root.append(box);}}paint();}
- window.amanRememberCarrierMenu=function(menu){if(!menu.isConnected)return;const panel=menu.closest('[data-aman-shipment]');if(!panel)return;const key=decodeURIComponent(panel.dataset.amanShipment);if(menu.open)openCarrierMenus.add(key);else openCarrierMenus.delete(key);};
- function paint(){for(const el of document.querySelectorAll('[data-aman-shipment]')){const key=decodeURIComponent(el.dataset.amanShipment),items=typeof state!=='undefined'?(state.purchases||[]).filter(x=>String(x.shipmentId||x.id||'')===key):[];const menu=el.querySelector?.('.aman-carrier-disclosure');if(menu)window.amanRememberCarrierMenu(menu);const slot=el.closest?.('.purchase-card')?.querySelector('[data-aman-rebind-slot]');if(slot)slot.innerHTML=el.dataset.amanExpanded==='1'?window.amanRebindButtonHtml(key,items):'';el.outerHTML=amanShipmentHtml(key,items,el.dataset.amanExpanded==='1');}const box=document.getElementById('amanSettings');if(box)box.innerHTML=connectedCard();}
+ function paint(){for(const el of document.querySelectorAll('[data-aman-shipment]')){const key=decodeURIComponent(el.dataset.amanShipment),items=typeof state!=='undefined'?(state.purchases||[]).filter(x=>String(x.shipmentId||x.id||'')===key):[];const slot=el.closest?.('.purchase-card')?.querySelector('[data-aman-rebind-slot]');if(slot)slot.innerHTML=el.dataset.amanExpanded==='1'?window.amanRebindButtonHtml(key,items):'';el.outerHTML=amanShipmentHtml(key,items,el.dataset.amanExpanded==='1');}const box=document.getElementById('amanSettings');if(box)box.innerHTML=connectedCard();}
  window.amanShipmentHtml=function(key,items,expanded=false){
+  if(!expanded)return '';
   const row=linkedShipment(items),requested=items.some(x=>x.amantransAutoRequestedAt);
   const error=row&&items.every(item=>normalizedTrack(rowTrack(item))===normalizedTrack(row.track)&&(!item.amantransPendingTrack||normalizedTrack(item.amantransPendingTrack)===normalizedTrack(row.track)))?null:sendErrors.get(key);
   const label=sending.has(key)?'Синхронизирую трек…':error?error:row?row.statusLabel+(snapshot.lastError?' · нет обновления':'')
@@ -342,18 +342,17 @@
    const discrepancy=!trackMatches?'Проверь привязку: трек различается или повторяется в закупках.'
     :row.amount!=null&&row.amount!==warehouse.amount?'Количество отличается: «Склад» '+number(warehouse.amount)+' шт., Aman Trans '+number(row.amount)+' шт.'
     :changed?'Название или стоимость отличаются от «Склада».':'';
-   details='<div class="muted">Трек '+esc(row.track)
+   details='<details><summary class="muted">Данные Aman Trans</summary><div class="muted">Трек '+esc(row.track)
     +' · '+number(row.amount)+' шт. · вес '+number(row.weight)+' кг</div>'
     +'<div class="muted">Стоимость товара '+number(row.priceUsd)+' $ · тариф '+number(row.tariffUsd)+' $/кг</div>'
     +'<div class="muted">Доставка '+number(row.deliveryUsd)+' $ · упаковка '+number(row.boxUsd)+' $ · курс '+number(row.exchangeRate)+'</div>'
     +(row.createdAt?'<div class="muted">Создано '+when(row.createdAt)+'</div>':'')
     +(discrepancy?'<div class="muted">'+esc(discrepancy)+'</div>':'')
-    +(ready&&changed?'<button type="button" class="btn" onclick="amanReviewShipmentData(\''+enc(key)+'\')">Сверить название и сумму</button>':'');
+    +(ready&&changed?'<button type="button" class="btn" onclick="amanReviewShipmentData(\''+enc(key)+'\')">Сверить название и сумму</button>':'')
+    +'</details>';
   }
-  const status=label?'<div class="muted">Aman Trans · '+esc(label)+(row?' · '+esc(row.name||'Без названия')+' · доставка '+money(row.totalKzt):'')+'</div>':'';
-  const body=expanded?status+(details?'<details><summary class="muted">Данные Aman Trans</summary>'+details+'</details>':'')
-   :(status||details)?'<details class="aman-carrier-disclosure"'+(openCarrierMenus.has(String(key))?' open':'')+' ontoggle="amanRememberCarrierMenu(this)"><summary onclick="event.stopPropagation()">Aman Trans</summary><div class="aman-carrier-disclosure-body">'+status+details+'</div></details>':'';
-  return '<div class="aman-shipment" data-aman-shipment="'+enc(key)+'" data-aman-expanded="'+(expanded?'1':'0')+'">'+body
+  return '<div class="aman-shipment" data-aman-shipment="'+enc(key)+'" data-aman-expanded="'+(expanded?'1':'0')+'">'+(label?'<div class="muted">Aman Trans · '+esc(label)
+   +(row?' · '+esc(row.name||'Без названия')+' · доставка '+money(row.totalKzt):'')+'</div>':'')+details
    +'</div>';
  };
  window.amanRebindButtonHtml=function(key,items){
