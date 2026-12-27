@@ -226,7 +226,7 @@ test('both report paths expose product entry without a separate audit button, be
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   const report = readFileSync(new URL('../../kaspi-report-v2.js', import.meta.url), 'utf8');
-  const tag = '<script src="./wb-operation-audit-v1.js?v=20261218-report-product-scope"></script>';
+  const tag = '<script src="./wb-operation-audit-v1.js?v=20261227-audit-periods"></script>';
   assert.ok(html.includes(tag)); assert.ok(html.indexOf(tag) < html.lastIndexOf('initOwnerAuth()'));
   assert.ok(html.includes('async function openWbFinanceReport(market,days){return openStoreDetail(market,days)}'));
   assert.ok(report.includes('wbReportProductAuditAction(market,days,'));
@@ -328,7 +328,10 @@ test('product details omit store totals, reconciliation, product selectors and u
   assert.ok(!f.markup.includes('Сверка и привязки'));
   assert.ok(!f.markup.includes('data-audit-mode="products"'));
   assert.ok(!f.markup.includes('data-audit-action="refresh"'));
-  for(const mode of ['units','ads'])assert.ok(f.markup.includes('data-audit-mode="'+mode+'"'));
+  for(const mode of ['units','operations'])assert.ok(f.markup.includes('data-audit-mode="'+mode+'"'));
+  assert.ok(!f.markup.includes('data-audit-mode="ads"'));
+  for(const period of ['Вчера','7 дней','30 дней','Полгода','Год','Всё время','Свой период'])assert.ok(f.markup.includes(period));
+  assert.ok(!f.markup.includes('Сегодня'));
   assert.ok(!f.markup.includes('data-audit-mode="orders"'));
   assert.equal(f.elements.get('[data-audit-pager]').innerHTML,'');
   assert.ok(!f.elements.get('[data-audit-body]').innerHTML.includes('900'));
@@ -356,8 +359,12 @@ test('product-only missing-unit count and advertising totals exclude other produ
   assert.ok(f.elements.get('[data-audit-body]').innerHTML.includes('Продажи без ШК: 1 оп.'));
   assert.ok(!f.elements.get('[data-audit-body]').innerHTML.includes('доступны в «Заказах»'));
   f.listeners.get('click')({target:{closest:()=>({dataset:{auditMode:'ads'}})}});
+  assert.equal(f.context.window.fixture.active.mode,'units');
   const html=f.elements.get('[data-audit-body]').innerHTML;
-  assert.ok(html.includes('Реклама товара'));assert.ok(!html.includes('Вся реклама'));assert.ok(!html.includes('900'));
+  assert.ok(!html.includes('Вся реклама'));assert.ok(!html.includes('900'));
+  // Retain calculation of scoped advertising; the user removed only the product audit tab.
+  const scoped=f.context.window.fixture.active;scoped.mode='ads';f.context.window.fixture.draw(scoped);
+  assert.ok(f.elements.get('[data-audit-body]').innerHTML.includes('Реклама товара'));assert.ok(!f.elements.get('[data-audit-body]').innerHTML.includes('900'));
 });
 
 test('product-only period changes stay compact and cannot reset to the entire product catalog', async () => {
@@ -369,7 +376,7 @@ test('product-only period changes stay compact and cannot reset to the entire pr
   assert.equal(f.el.querySelector('[data-audit-summary]'),null);
   click({auditMode:'products'});assert.equal(ctx.mode,'units');
   click({auditMode:'orders'});assert.equal(ctx.mode,'units');
-  click({auditMode:'ads'});assert.equal(ctx.mode,'ads');
+  click({auditMode:'ads'});assert.equal(ctx.mode,'units');
   click({auditMode:'units'});assert.equal(ctx.mode,'units');
   click({auditAction:'product',key:'p:b'});assert.equal(ctx.product,'p:a');
 });
@@ -863,4 +870,22 @@ test('product report sends the exact encoded ID and retains it when changing dat
   await new Promise(r=>setImmediate(r));
   assert.match(urls[0],/days=0.*&productId=sku%2B123$/);
   assert.match(urls[1],/days=30&productId=sku%2B123$/);
+});
+
+
+test('all time product audit uses first saved finance date, never unscoped store reads',async()=>{
+ const first=Date.parse('2024-01-01T00:00:00+05:00');
+ assert.equal((await invoke({market:'WB',days:'0',allTime:'1'},()=>{throw Error('unscoped audit must not query')})).status,400);
+ const r=await invoke({market:'WB',days:'0',allTime:'1',productId:'a'},sql=>sql.startsWith('SELECT MIN(NULLIF')?[{firstDate:first}]:sql.includes('warehouse_products')?base.products:sql.includes('product_links')?base.links:[]);
+ assert.equal(r.status,200);assert.equal(r.result.range.since,first);assert.ok(r.result.range.until-first>366*DAY);assert.ok(r.calls.every(x=>/^\s*(SELECT|WITH)\b/i.test(x.sql)&&! /\b(INSERT|UPDATE|DELETE)\b/i.test(x.sql)));
+ assert.ok(r.calls.some(x=>x.sql===wbProductAuditFinanceSql&&x.args[1]===first));
+});
+test('all time and year buttons stay on the same product',async()=>{
+ const f=uiFixture();let query;f.context.openWbOperationAudit=f.context.window.openWbOperationAudit;
+ f.context.apiJson=async url=>{query=url;return {ok:true,...build([row(1,'Продажа')])}};
+ f.context.window.openWbProductOperations('WB',30,{productId:'a',name:'A'});await new Promise(r=>setImmediate(r));
+ const click=dataset=>f.listeners.get('click')({target:{closest:()=>({dataset})}});
+ click({auditDays:'all'});await new Promise(r=>setImmediate(r));assert.match(query,/allTime=1&productId=a/);
+ assert.equal(f.context.window.fixture.active.product,'p:a');assert.ok(!f.markup.includes('data-audit-mode="ads"'));
+ click({auditDays:'365'});await new Promise(r=>setImmediate(r));assert.match(query,/days=365&productId=a/);assert.doesNotMatch(query,/allTime/);
 });

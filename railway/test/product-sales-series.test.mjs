@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {pool} from '../src/db.js';
 import {reportsRouter} from '../src/reports.js';
-import {buildProductOrderSeries} from '../src/product-sales-series.js';
+import {buildProductOrderSeries,mergeProductReportOrders,reportHistoryRanges,wb3ProductReportSeries} from '../src/product-sales-series.js';
 const DAY=86400000,at=d=>Date.parse(d+'T00:00:00+05:00');
 const order=(market,id,sku,qty=1,extra={})=>({market,order_id:id,entry_id:id,sku,qty,creation_date:at('2026-10-08')+3600000,raw_json:'{}',...extra});
 const products=[{id:'a',name:'a',payload:{kaspi:'ka',wb:'same'}},{id:'b',name:'b',payload:{kaspi:'kb',wb2:'same'}}];
@@ -44,4 +44,38 @@ test('sale recency is a bounded read of positive recorded sales, independent of 
  assert.equal(status,200);assert.equal(out.scope,'recorded-sales');assert.equal(out.rows[0].lastSaleAt,at('2026-10-15'));assert.equal(calls.length,1);
  assert.match(calls[0].sql,/MAX\(sale_date\)/);assert.match(calls[0].sql,/qty>0 AND sale_date>0 AND sale_date<=\$1/);assert.match(calls[0].sql,/GROUP BY product_id LIMIT 50001/);assert.equal(calls[0].args[0],out.asOf);
  assert.doesNotMatch(calls[0].sql,/INSERT|UPDATE|DELETE|marketplace_order_lines/);
+});
+
+
+test('report order archives merge by order identity and do not add a second observation of a live order',()=>{
+ const live=[order('Kaspi','live','ka',2)],archive=[{market:'Kaspi',orderId:'live',entryId:'other',creationDate:at('2026-10-08'),sku:'ka',qty:50},{market:'WB',orderId:'archived',entryId:'archived',creationDate:at('2026-10-08'),sku:'same',qty:3}];
+ const data=buildProductOrderSeries({orders:mergeProductReportOrders(live,archive),products,links});
+ assert.deepEqual(data.rows.map(r=>[r.market,r.qty]),[['Kaspi',2],['WB',3]]);
+ assert.deepEqual(reportHistoryRanges({from:100,to:500,gaps:[{from:200,to:300}]}),[{from:100,to:200},{from:300,to:500}]);
+ assert.deepEqual(reportHistoryRanges({from:0,to:500}),[]);
+});
+test('WB3 report uses linked placed units from its separately merged FBS/FBO history and flags unavailable coverage',()=>{
+ const row={productId:'a',qty:2,creationDate:at('2026-10-08'),orderId:'srid:1',entryId:'1'};
+ const data=wb3ProductReportSeries({orders:[row,{...row,status:'cancel'}, {...row,productId:'',orderId:'unknown'}]});
+ assert.deepEqual(data.rows,[{market:'WB',productId:'a',day:'2026-10-08',qty:2}]);
+ assert.deepEqual(data.history,[{market:'WB',ranges:[]}]);
+});
+
+test('report endpoint reads stored archives, identifies coverage holes and does not make marketplace calls',async()=>{
+ const handler=reportsRouter.stack.find(x=>x.route?.path==='/product-order-series').route.stack[0].handle,old=pool.query,calls=[];
+ let status=200,out;
+ pool.query=async(sql,args)=>{calls.push({sql,args});
+  if(sql.startsWith('SELECT market,order_id'))return{rows:[order('Kaspi','live','ka',2)]};
+  if(sql.includes('FROM product_links')&&!sql.includes('JOIN'))return{rows:links};
+  if(sql.includes('FROM warehouse_products'))return{rows:products};
+  if(sql.includes('FROM sync_runs'))return{rows:[]};
+  if(sql.includes('FROM wb_order_history a'))return{rows:[{payload:{market:'WB',orderId:'arch',entryId:'arch',creationDate:at('2026-10-08'),sku:'same',qty:3},productId:'a'}]};
+  if(sql.includes('FROM wb_order_history_state'))return{rows:[{market:'WB',payload:{coveredFrom:at('2026-10-01'),anchor:at('2026-10-20')}}]};
+  if(sql.includes('FROM kaspi_order_history a'))return{rows:[]};
+  if(sql.includes('FROM kaspi_order_history_state'))return{rows:[{payload:{coveredFrom:at('2026-10-01'),anchor:at('2026-10-20'),gaps:[{from:at('2026-10-09'),to:at('2026-10-10')}]}}]};
+  throw Error(sql);
+ };
+ try{await handler({query:{report:'1',from:at('2026-10-02'),to:at('2026-10-17')}},{status(n){status=n;return this},json(x){out=x}},e=>{throw e})}finally{pool.query=old}
+ assert.equal(status,200);assert.equal(out.rows.find(x=>x.market==='Kaspi').qty,2);assert.equal(out.rows.find(x=>x.market==='WB').qty,3);
+ assert.equal(out.history.find(x=>x.market==='Kaspi').ranges.length,2);assert.ok(calls.every(x=>/^\s*SELECT /i.test(x.sql)));
 });
