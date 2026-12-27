@@ -10,7 +10,7 @@ function fixture(saved={},loader=null){
  class Clock extends Date{constructor(...args){super(...(args.length?args:[now]))}static now(){return now}}
  const elements=new Map(),storage=new Map([['milioner_business_dashboard_v1',JSON.stringify(saved)]]),requests=[];
  function element(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',dataset:{},classList:{contains:()=>true,toggle(){}},listeners:new Map(),setAttribute(name,value){this[name]=value},addEventListener(type,handler){this.listeners.set(type,handler)}});return elements.get(id)}
- for(const id of ['reports','businessDashboard','businessChart','reportDetails','businessValueCard','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])element(id);
+ for(const id of ['reports','businessDashboard','businessChart','reportDetails','productReportPage','businessValueCard','businessPeriodTitle','businessPeriodSub','businessDayNav','businessDayDate','businessDayPrevious','businessDayNext','businessValueMetric','businessValueLabel','businessValue','businessValueMeta','businessYesterdayLabel','businessYesterdayValue','businessYesterdayMeta','businessYesterdayCompare'])element(id);
  const state={kaspiOrderFeed:[],wbOrderFeed:[],ozonOrderFeed:[]},sales=[];
  for(let offset=-50;offset<=0;offset++){
   const amount=offset<-8?500-offset*10:1000+offset*100,creationDate=offset===0?stamp(0,0)+5*60000:stamp(offset);
@@ -451,4 +451,17 @@ test('report and chart modes show mutually exclusive full panels without request
  assert.equal(JSON.parse(f.storage.get('milioner_business_dashboard_v1')).reportMode,'reports');
  assert.equal(f.element('businessValueCard').listeners.has('touchstart'),true);
  await f.window.setBusinessDashboardPeriod('week');assert.equal(dashboard.hidden,true);assert.equal(details.hidden,false);assert.equal(f.element('businessValueMetric').textContent,'Заказы');
+});
+
+
+test('product mode hides the other panels, stays selected on reload and lazily opens the full product page',async()=>{
+ const f=fixture();let opens=0;f.window.ensureProductSalesReport=()=>opens++;
+ await f.window.renderBusinessDashboard();
+ assert.equal(f.element('productReportPage').hidden,true);assert.equal(opens,0);
+ f.window.setBusinessReportMode('products');
+ assert.equal(f.element('productReportPage').hidden,false);assert.equal(f.element('reportDetails').hidden,true);assert.equal(f.element('businessDashboard').hidden,true);assert.ok(opens>0);
+ const reload=fixture(JSON.parse(f.storage.get('milioner_business_dashboard_v1')));await reload.window.renderBusinessDashboard();
+ assert.equal(reload.element('reports').dataset.reportMode,'products');assert.equal(reload.element('productReportPage').hidden,false);
+ f.window.setBusinessReportMode('chart');assert.equal(f.element('productReportPage').hidden,true);assert.equal(f.element('businessDashboard').hidden,false);
+ f.window.setBusinessReportMode('reports');assert.equal(f.element('productReportPage').hidden,true);assert.equal(f.element('reportDetails').hidden,false);
 });

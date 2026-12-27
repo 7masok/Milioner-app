@@ -401,7 +401,8 @@ function productReportStoreList(){
 function productReportStoreName(market){return window.WB3_ONLY&&market==='WB'?'WB3':storeTitle(market);}
 function activeProductReport(days,range){
  const current=productReportSession;
- return !!current&&current.root===document.getElementById('productReportSheet')&&document.getElementById('modal')?.classList.contains('open')
+ const reports=document.getElementById('reports');
+ return !!current&&current.root===document.getElementById('productReportPage')&&!current.root.hidden&&reports?.classList.contains('active')&&reports.dataset.reportMode==='products'
   &&current.days===Number(days)&&periodCacheKey(days,current.range)===periodCacheKey(days,range);
 }
 function productReportMoney(value,estimated=false){
@@ -424,7 +425,7 @@ function productReportCard(row,opened){
  const {item,parts}=row,marketNames=parts.filter(part=>part.linked).map(part=>productReportStoreName(part.market)).join(' · ');
  const tone=row.profit<0?'color:#a12639':row.profit>0?'color:#166744':'';
  const labels=[['Выручка','revenue'],['Себестоимость','cost'],['Расходы','fees'],['FBO / кросс-докинг','fbo']];
- return '<details class="item" data-product-report-item="'+esc(item.id)+'"'+(opened.has(String(item.id))?' open':'')+'>'
+ return '<details class="item product-report-card" data-product-report-item="'+esc(item.id)+'"'+(opened.has(String(item.id))?' open':'')+'>'
   +'<summary class="row" style="cursor:pointer;list-style:none"><span class="grow" style="min-width:0;overflow-wrap:anywhere"><b>'+esc(item.name)+'</b>'
   +(marketNames?'<span class="muted" style="display:block">'+esc(marketNames)+'</span>':'')+'</span>'
   +'<span style="flex:none;text-align:right"><b style="'+tone+'">'+productReportMoney(row.profit,row.partial)+'</b><span class="muted" style="display:block">'+(row.qty==null?'—':row.qty+' шт.')+'</span></span><span aria-hidden="true">⌄</span></summary>'
@@ -455,35 +456,41 @@ function paintProductReport(){
  const incomplete=stores.filter(([market])=>coverage[market]!=='ready').map(([market])=>productReportStoreName(market));
  const unavailable=stores.every(([market])=>coverage[market]==='missing');
  node.innerHTML=(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
-  +(unavailable&&!rows.length?'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>':rows.length?'<div class="list" style="margin-top:8px">'+rows.slice(0,s.limit).map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>')
-  +(rows.length>s.limit?'<button class="btn full" type="button" data-product-report-more>Показать ещё</button>':'');
+  +(unavailable&&!rows.length?'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>':rows.length?'<div class="list" style="margin-top:8px">'+rows.map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
 }
 async function loadProductReport(force=false){
  const s=productReportSession;if(!s)return;
  const serial=++s.serial,days=s.days,range=s.range;
  s.loading=true;if(!force)s.metrics=null;paintProductReport();
- const metrics=await window.refreshProductPeriodStats({days,range,report:true},{force});
- if(productReportSession!==s||serial!==s.serial||!activeProductReport(days,range))return;
- s.loading=false;s.metrics=metrics;paintProductReport();
+ let metrics=null;try{metrics=await window.refreshProductPeriodStats({days,range,report:true},{force})}catch(error){console.warn('Product report',error)}
+ if(productReportSession!==s||serial!==s.serial)return;
+ s.loading=false;s.metrics=metrics;s.loadedAt=Date.now();paintProductReport();
 }
-function openProductSalesReport(){
+function openProductSalesReport(refresh=false){
+ const root=document.getElementById('productReportPage');
+ if(!root)return;
+ if(productReportSession?.root===root){
+  const s=productReportSession;
+  for(const button of root.querySelectorAll('[data-product-report-days]'))button.classList.toggle('active',Number(button.dataset.productReportDays)===s.days);
+  if(refresh&&!s.loading&&Date.now()-(s.loadedAt||0)>=60000)loadProductReport(true);
+  return;
+ }
  const selected=productReportPeriods.some(([days])=>days===Number(reportPeriod))?Number(reportPeriod):30;
  const bounds=periodBounds(selected);
  const asDate=t=>new Date(t+18000000).toISOString().slice(0,10);
  const initial={from:asDate(bounds.start),to:asDate(bounds.end-1)};
- showSheet('<div id="productReportSheet" data-report-sheet><h3>Продажи по товарам</h3>'
-  +'<div class="period" style="margin-top:0">'+productReportPeriods.map(([days,label])=>'<button type="button" class="chip'+(days===selected?' active':'')+'" data-product-report-days="'+days+'">'+label+'</button>').join('')+'</div>'
-  +'<form data-product-report-range'+(selected===0?'':' hidden')+'><div class="row" style="flex-wrap:wrap;margin-bottom:8px">'
+ root.innerHTML='<div class="period product-report-period">'+productReportPeriods.map(([days,label])=>'<button type="button" class="chip'+(days===selected?' active':'')+'" data-product-report-days="'+days+'">'+label+'</button>').join('')+'</div>'
+  +'<form data-product-report-range'+(selected===0?'':' hidden')+'><div class="product-report-dates">'
   +'<label class="field">С <input name="from" type="date" required value="'+initial.from+'"></label><label class="field">По <input name="to" type="date" required value="'+initial.to+'"></label><button class="btn" type="submit">Показать</button></div></form>'
   +'<div class="field"><input type="search" data-product-report-search aria-label="Поиск товара" placeholder="Название или артикул"></div>'
-  +'<div class="row" style="flex-wrap:wrap;justify-content:space-between"><div class="market-tabs" style="margin:0">'+productReportSigns.map(([id,label])=>'<button type="button" class="market-tab'+(id==='all'?' active':'')+'" data-product-report-sign="'+id+'">'+label+'</button>').join('')+'</div>'
+  +'<div class="product-report-filters"><div class="market-tabs">'+productReportSigns.map(([id,label])=>'<button type="button" class="market-tab'+(id==='all'?' active':'')+'" data-product-report-sign="'+id+'">'+label+'</button>').join('')+'</div>'
   +'<select data-product-report-sort aria-label="Сортировка"><option value="descending">Прибыль ↓</option><option value="ascending">Прибыль ↑</option><option value="qty">Продажи ↓</option></select></div>'
-  +'<div data-product-report-results></div></div>');
- const root=document.getElementById('productReportSheet'),form=root.querySelector('[data-product-report-range]');
- const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'descending',limit:40,opened:new Set(),serial:0};
+  +'<div data-product-report-results></div>';
+ const form=root.querySelector('[data-product-report-range]');
+ const s={root,days:selected,range:selected===0?initial:null,query:'',sign:'all',sort:'descending',opened:new Set(),serial:0};
  productReportSession=s;
  function changePeriod(days,range){
-  s.days=days;s.range=range;s.limit=40;
+  s.days=days;s.range=range;
   for(const button of root.querySelectorAll('[data-product-report-days]'))button.classList.toggle('active',Number(button.dataset.productReportDays)===days);
   loadProductReport();
  }
@@ -495,17 +502,15 @@ function openProductSalesReport(){
    if(!item)return;
    const bounds=s.range?{start:Date.parse(s.range.from+'T00:00:00+05:00'),end:Date.parse(s.range.to+'T00:00:00+05:00')+86400000}:null;
    window.openWbOperationAudit(auditMarket,s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport:()=>{
-    showSheet('<div data-report-sheet id="productReportReturn"></div>');
-    document.getElementById('productReportReturn')?.replaceWith(root);
-    if(!s.metrics)loadProductReport();
+    closeModal();
+    if(!s.metrics&&!s.loading)loadProductReport();
     root.querySelectorAll('[data-product-report-item]').forEach(card=>{if(card.dataset.productReportItem===String(item.id))card.scrollIntoView?.({block:'nearest'});});
    }});
    return;
   }
   const {productReportDays:period,productReportSign:sign}=b.dataset;
   if(period!==undefined){form.hidden=Number(period)!==0;if(form.hidden)changePeriod(Number(period),null);else form.elements.from.focus();}
-  if(sign){s.sign=sign;s.limit=40;for(const chip of root.querySelectorAll('[data-product-report-sign]'))chip.classList.toggle('active',chip===b);paintProductReport();}
-  if(b.hasAttribute('data-product-report-more')){s.limit+=40;paintProductReport();}
+  if(sign){s.sign=sign;for(const chip of root.querySelectorAll('[data-product-report-sign]'))chip.classList.toggle('active',chip===b);paintProductReport();}
   if(b.hasAttribute('data-product-report-retry'))loadProductReport(true);
  });
  root.addEventListener('submit',event=>{
@@ -515,10 +520,10 @@ function openProductSalesReport(){
  });
  root.addEventListener('input',event=>{
   if(event.target.form===form)form.elements.to.setCustomValidity('');
-  if(event.target.matches('[data-product-report-search]')){s.query=event.target.value;s.limit=40;paintProductReport();}
+  if(event.target.matches('[data-product-report-search]')){s.query=event.target.value;paintProductReport();}
  });
  root.addEventListener('change',event=>{
-  if(event.target.matches('[data-product-report-sort]')){s.sort=event.target.value;s.limit=40;paintProductReport();}
+  if(event.target.matches('[data-product-report-sort]')){s.sort=event.target.value;paintProductReport();}
  });
  root.addEventListener('toggle',event=>{
   const id=event.target.dataset?.productReportItem;
@@ -530,7 +535,7 @@ window.activeProductSalesReport=activeProductReport;
 window.refreshProductSalesReport=(days,range)=>{
  if(activeProductReport(days,range))loadProductReport(true);
 };
-document.getElementById('productSalesReportButton')?.addEventListener('click',openProductSalesReport);
+window.ensureProductSalesReport=openProductSalesReport;
 
 const selectedReportViews=new Map();
 async function renderSelectedReports(){
