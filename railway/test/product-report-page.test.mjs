@@ -10,12 +10,12 @@ function fixture(prepared=false){
  const reports={dataset:{reportMode:'products'},classList:{contains:()=>true}};
  const products=Array.from({length:75},(_,i)=>({id:String(i),name:'Товар '+i,wb:'sku'+i}));
  const metrics=new Map(products.map((p,i)=>[p.id,{sources:{WB:{qty:5,profit:i+1,detail:{profitKnown:true}}}}]));
- metrics.coverage={WB:'ready'};let requests=0,closes=0,audit,orderRequests=0;
+ metrics.coverage={WB:'ready'};let requests=0,closes=0,audit,orderRequests=0;const urls=[];
  const window={PRODUCT_REPORT_PREPARED:prepared,WB3_ONLY:true,refreshProductPeriodStats:async()=>{requests++;return metrics},openWbOperationAudit:(...args)=>audit=args};
  products.push({id:'new',name:'Новый заказ',wb:'new'});
- const ctx={window,MILLIONER_API:'',apiJson:async url=>{orderRequests++;if(prepared){assert.match(url,/product-report-prepared/);return {ok:true,market:'WB',coverage:'ready',orderCoverage:'ready',totalDays:30,days:30,orderDays:12,rows:[...products.filter(p=>p.id!=='new').map((p,i)=>({productId:p.id,orderedQty:i===74?11:5,buyouts:metrics.get(p.id).sources.WB})),{productId:'new',orderedQty:8}]}}return{ok:true,rows:[{market:'WB',productId:'74',qty:11},{market:'WB',productId:'new',qty:8}],history:[{market:'WB',ranges:[]}]}},state:{products},reportPeriod:30,periodBounds:()=>({start:Date.parse('2026-12-01T00:00:00+05:00'),end:Date.parse('2026-12-28T00:00:00+05:00')}),periodCacheKey:String,storeTitle:String,esc:String,wbReportAmount:n=>n+' ₸',normalizeName:s=>s,productSearchHaystack:p=>p.name,console,closeModal:()=>closes++,showSheet(){throw Error('Product report must not open a modal')},document:{getElementById:id=>id==='productReportPage'?root:id==='reports'?reports:null}};
+ const ctx={window,MILLIONER_API:'',apiJson:async url=>{urls.push(url);orderRequests++;if(prepared){assert.match(url,/product-report-prepared/);const q=new URL(url,'http://localhost').searchParams,from=q.get('allTime')==='1'?Date.parse('2024-01-01T00:00:00+05:00'):Number(q.get('from')),totalDays=(Number(q.get('to'))-from)/86400000;return {ok:true,market:'WB',coverage:q.get('allTime')==='1'?'partial':'ready',orderCoverage:'ready',from,totalDays,days:q.get('allTime')==='1'?30:totalDays,orderDays:12,rows:[...products.filter(p=>p.id!=='new').map((p,i)=>({productId:p.id,orderedQty:i===74?11:5,buyouts:metrics.get(p.id).sources.WB})),{productId:'new',orderedQty:8}]}}return{ok:true,rows:[{market:'WB',productId:'74',qty:11},{market:'WB',productId:'new',qty:8}],history:[{market:'WB',ranges:[]}]}},state:{products},reportPeriod:30,periodBounds:()=>({start:Date.parse('2026-12-01T00:00:00+05:00'),end:Date.parse('2026-12-28T00:00:00+05:00')}),periodCacheKey:String,storeTitle:String,esc:String,wbReportAmount:n=>n+' ₸',normalizeName:s=>s,productSearchHaystack:p=>p.name,console,closeModal:()=>closes++,showSheet(){throw Error('Product report must not open a modal')},document:{getElementById:id=>id==='productReportPage'?root:id==='reports'?reports:null}};
  vm.createContext(ctx);vm.runInContext(source,ctx);
- return {root,reports,results,listeners,window,requests:()=>requests,orderRequests:()=>orderRequests,closes:()=>closes,audit:()=>audit,metrics};
+ return {root,reports,results,listeners,window,requests:()=>requests,orderRequests:()=>orderRequests,closes:()=>closes,audit:()=>audit,metrics,urls};
 }
 test('product report mounts in the full page, shows all 75 profit rows, retains search and returns from audit',async()=>{
  const f=fixture();f.window.ensureProductSalesReport();await new Promise(resolve=>setImmediate(resolve));
@@ -84,4 +84,25 @@ test('compact sign and sort controls keep both directions and all sign filters w
  assert.equal(click('data-product-report-sign'),'В минус');assert.deepEqual(ids(),['0']);
  assert.equal(click('data-product-report-sign'),'Все');assert.equal(ids().length,75);
  assert.equal(f.requests(),1);assert.equal(f.orderRequests(),0);
+});
+
+test('long prepared periods use real ranges, and ranking updates after sort and search',async()=>{
+ const f=fixture(true);f.window.ensureProductSalesReport();await new Promise(r=>setImmediate(r));
+ for(const [days,label] of [[180,'Полгода'],[365,'Год'],[-2,'Всё время']])assert.ok(f.root.innerHTML.includes('data-product-report-days="'+days+'">'+label));
+ const ranks=()=>[...f.results.innerHTML.matchAll(/aria-label="Позиция (\d+)"/g)].map(m=>Number(m[1]));
+ assert.deepEqual(ranks(),Array.from({length:75},(_,i)=>i+1));
+ for(const days of [180,365,-2]){
+  const b={dataset:{productReportDays:String(days)},hasAttribute:()=>false};
+  f.listeners.get('click')({target:{closest:()=>b}});await new Promise(r=>setImmediate(r));
+  const q=new URL(f.urls.at(-1),'http://localhost').searchParams;
+  if(days===-2){assert.equal(q.get('allTime'),'1');assert.equal(q.has('from'),false);assert.match(f.results.innerHTML,/история с 01.01.2024/);}
+  else assert.equal(Number(q.get('to'))-Number(q.get('from')),days*86400000);
+ }
+ const audit={dataset:{productReportAudit:'WB',productId:'74'},hasAttribute:()=>false};
+ f.listeners.get('click')({target:{closest:()=>audit}});assert.equal(f.audit()[1],'all');
+ const arrow={dataset:{},hasAttribute:k=>k==='data-product-report-direction',setAttribute(){}};
+ f.listeners.get('click')({target:{closest:()=>arrow}});
+ assert.match(f.results.innerHTML,/data-product-report-item="0"[^>]*>.*?aria-label="Позиция 1"/);
+ f.listeners.get('input')({target:{matches:()=>true,value:'Товар 74'}});
+ assert.deepEqual(ranks(),[1]);assert.equal(f.requests(),0);assert.equal(f.orderRequests(),4);
 });

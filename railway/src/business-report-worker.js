@@ -12,7 +12,7 @@ import {hydrateWarehouseSales} from './warehouse-sales.js';
 import {hydrateKaspiAdExpenses} from './warehouse-kaspi-ads.js';
 import {readPreparedOzonAdDays} from './ozon-performance.js';
 import {wb3ProductReportSeries} from './product-sales-series.js';
-import {ensureProductReportCache,PRODUCT_REPORT_VERSION,attachProductReportOrders,saveProductReportDays} from './product-report-cache.js';
+import {ensureProductReportCache,PRODUCT_REPORT_VERSION,WB_PRODUCT_REPORT_VERSION,productReportVersion,attachProductReportOrders,saveProductReportDays} from './product-report-cache.js';
 const MINUTE=60000;
 const ARCHIVE_RECHECK=7*REPORT_DAY;
 let forecastCache;
@@ -143,10 +143,10 @@ export async function wakeMissingProductReports(client,now){
  return client.query(`UPDATE business_report_jobs j SET next_at=LEAST(j.next_at,$1),priority=GREATEST(priority,1)
  WHERE j.last_error='' AND j.completed_at>0 AND EXISTS (
  SELECT 1 FROM generate_series(j.range_from,j.range_to-86400000,86400000) d(day)
- WHERE NOT EXISTS (SELECT 1 FROM product_report_days p WHERE p.market=j.market AND p.day=d.day AND p.version=$2))`,[now,PRODUCT_REPORT_VERSION]);
+ WHERE NOT EXISTS (SELECT 1 FROM product_report_days p WHERE p.market=j.market AND p.day=d.day AND p.version=CASE WHEN j.market IN ('WB','WB2','WB3') THEN $3 ELSE $2 END))`,[now,PRODUCT_REPORT_VERSION,WB_PRODUCT_REPORT_VERSION]);
 }
 export async function productReportJobMissing(client,job){
- const result=await client.query('SELECT count(*)::int AS count FROM product_report_days WHERE market=$1 AND day >= $2 AND day < $3 AND version=$4',[job.market,job.range_from,job.range_to,PRODUCT_REPORT_VERSION]);
+ const result=await client.query('SELECT count(*)::int AS count FROM product_report_days WHERE market=$1 AND day >= $2 AND day < $3 AND version=$4',[job.market,job.range_from,job.range_to,productReportVersion(job.market)]);
  return Number(result.rows[0]?.count)<(Number(job.range_to)-Number(job.range_from))/REPORT_DAY;
 }
 export async function runBusinessReportWorker({clientPool=pool,now=Date.now(),calculate=calculateBusinessReportJob,includeProducts=calculate===calculateBusinessReportJob}={}){

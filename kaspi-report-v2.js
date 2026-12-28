@@ -405,7 +405,8 @@ window.openStoreDetail=async function(market,days){days=days===undefined||days==
 function paintCombined(days,ks,wb1,wb2,ozon,ozonPending,wb1Live=null,wb2Live=null){reportConfidenceNote('all',[wb1,wb2]);const kp=reportProfitView(ks),w1=resolvedWbReportStats(wb1,wb1Live,'WB',days),w2=resolvedWbReportStats(wb2,wb2Live,'WB2',days),known=v=>v!==null&&v!==undefined&&Number.isFinite(Number(v)),expense=v=>known(v.cost)&&known(v.fees)?Number(v.cost)+Number(v.fees)+Number(v.ads||0):null,tot={revenue:Number(ks.revenue)||0,cost:Number(ks.cost)||0,fees:Number(ks.fees)||0,ads:Number(ks.ads)||0,profit:Number(kp.value)||0};for(const w of[w1,w2]){tot.revenue+=Number(w.revenue)||0;tot.cost+=known(w.cost)?Number(w.cost):0;tot.fees+=known(w.fees)?Number(w.fees):0;tot.ads+=Number(w.ads)||0;if(known(w.profit))tot.profit+=Number(w.profit)}if(!ozonPending&&ozon&&Number.isFinite(ozon.sales)){tot.revenue+=Number(ozon.sales)||0;tot.cost+=Number(ozon.cost)||0;tot.fees+=Number(ozon.fees)||0;tot.ads+=Number(ozon.ads)||0;if(Number.isFinite(Number(ozon.profit)))tot.profit+=Number(ozon.profit)||0}const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v)};set('rRevenue',tot.revenue);set('rCost',tot.cost);set('rFees',tot.fees);for(const id of ['rRevenue','rCost','rFees']){const el=document.getElementById(id);if(el)el.textContent='≈ '+el.textContent}set('rAds',tot.ads);const wbProfitKnown=known(w1.profit)&&known(w2.profit);document.getElementById('rProfit').textContent=wbProfitKnown?'≈ '+fmt(tot.profit):'—';const row=(name,sub,value,action)=>'<div class="item row" role="button" tabindex="0" style="cursor:pointer" onclick="'+action+'"><div class="grow"><b>'+name+'</b><div class="muted">'+sub+'</div></div><b>'+(value===null?'—':'≈ '+fmt(value))+'</b></div>',wbSub=(view,model)=>view.useLive?'выкупы ≈ '+fmt(view.revenue)+' · '+Number(view.qty||0)+' шт. · расход '+(expense(view)===null?'—':'≈ '+fmt(expense(view))):!view.financeAvailable?'данные продаж WB ожидаются · реклама '+fmt(model.ads):'приход '+fmt(model.revenue+model.adjustment)+' · расход '+fmt(model.expenses+model.ads+model.cost),ozonSub=ozonPending?'загружаю…':!ozon?'не удалось загрузить':ozon.empty?'нет операций за период':'приход '+fmt(ozon.sales)+' · расход '+fmt((ozon.cost||0)+(ozon.fees||0)+(ozon.ads||0)),ozonValue=ozonPending?null:(ozon&&Number.isFinite(ozon.profit)?ozon.profit:null),box=document.getElementById('mpReport');if(box)box.innerHTML=row('Kaspi',ks.qty+' шт. · нажмите для детализации',kp.value,"openStoreDetail('Kaspi',"+days+")")+row('WB 1',wbSub(w1,wb1),known(w1.profit)?w1.profit:null,"openStoreDetail('WB',"+days+")")+row('WB 2',wbSub(w2,wb2),known(w2.profit)?w2.profit:null,"openStoreDetail('WB2',"+days+")")+row('Ozon',ozonSub,ozonValue,"openStoreDetail('Ozon',"+days+")")}
 async function loadAllReports(days,seq){showLoading();try{const ozonTask=typeof loadOzonSummary==='function'?loadOzonSummary(days).catch(()=>null):(typeof summarizeOzonReport==='function'?summarizeOzonReport(days).catch(()=>null):Promise.resolve(null)),liveTask=[-1,1].includes(Number(days))&&typeof ensureWbLiveOverview==='function'?Promise.all([ensureWbLiveOverview('WB',Number(days)).catch(()=>null),ensureWbLiveOverview('WB2',Number(days)).catch(()=>null)]):Promise.resolve([null,null]);const [ks,wb1,wb2,ozon,live]=await Promise.all([loadKaspiOrders(days).then(s=>buildModel(s,days)),loadWbModel('WB',days),loadWbModel('WB2',days),ozonTask,liveTask]);if(seq!==renderSeq)return;if(ozon&&typeof ozonSummaryCache!=='undefined'&&ozonSummaryCache&&typeof cacheKey==='function')ozonSummaryCache.set(cacheKey(days),{at:Date.now(),data:ozon});paintCombined(days,ks,wb1,wb2,ozon,false,live?.[0]||null,live?.[1]||null)}catch(e){if(seq!==renderSeq)return;const box=document.getElementById('mpReport');if(box)box.innerHTML='<div class="empty">Не удалось загрузить общий отчёт: '+esc(String(e.message||e))+'</div>'}}
 const productReportStores=[['Kaspi','kaspi'],['WB','wb'],['WB2','wb2'],['WB3','wb3'],['Ozon','ozon']];
-const productReportPeriods=[[1,'Сегодня'],[-1,'Вчера'],[7,'7 дней'],[30,'30 дней'],[0,'Свой период']];
+const productReportAllTime=-2;
+const productReportPeriods=[[1,'Сегодня'],[-1,'Вчера'],[7,'7 дней'],[30,'30 дней'],[180,'Полгода'],[365,'Год'],[productReportAllTime,'Всё время'],[0,'Свой период']];
 const productReportSigns=[['all','Все'],['plus','В плюс'],['minus','В минус']];
 let productReportSession=null;
 function productReportStoreList(){
@@ -424,12 +425,13 @@ function productReportMoney(value,estimated=false){
 function productReportBounds(days,range){
  if(range)return explicitRangeBounds(range);
  const day=86400000,today=Math.floor((Date.now()+18000000)/day)*day-18000000;
+ if(Number(days)===productReportAllTime)return {start:Date.parse('2025-01-01T00:00:00+05:00'),end:today+day};
  return Number(days)===-1?{start:today-day,end:today}:{start:today-(Math.max(1,Number(days)||1)-1)*day,end:today+day};
 }
 // Prepared product days are already summed by Railway. The last exact selection
 // is kept in this browser session, so a reload can show it before refreshing.
-const preparedProductReportCache=new Map(),PREPARED_PRODUCT_REPORT_KEY='milioner_prepared_product_report_v1';
-function preparedProductReportKey(s){const b=productReportBounds(s.days,s.range);return JSON.stringify([b.start,b.end,productReportStoreList().map(x=>x[0])])}
+const preparedProductReportCache=new Map(),PREPARED_PRODUCT_REPORT_KEY='milioner_prepared_product_report_v2';
+function preparedProductReportKey(s){const b=productReportBounds(s.days,s.range);return JSON.stringify([s.days===productReportAllTime?'all':b.start,b.end,productReportStoreList().map(x=>x[0])])}
 function readPreparedProductReportLocal(key){
  if(preparedProductReportCache.has(key))return preparedProductReportCache.get(key);
  try{const saved=JSON.parse(sessionStorage.getItem(PREPARED_PRODUCT_REPORT_KEY)||'null');return saved?.key===key&&Array.isArray(saved.stores)?saved.stores:null}catch{return null}
@@ -460,7 +462,7 @@ async function loadPreparedProductReport(s,force=false){
  const old=readPreparedProductReportLocal(key);
  s.loading=true;s.preparedStores=null;s.metrics=null;
  if(old)applyPreparedProductReport(s,old);paintProductReport();
- const query='?from='+start+'&to='+end+'&market=',url=MILLIONER_API+'/api/product-report-prepared'+query;
+ const query=(s.days===productReportAllTime?'?allTime=1':'?from='+start)+'&to='+end+'&market=',url=MILLIONER_API+'/api/product-report-prepared'+query;
  const requests=[apiJson(url+(window.WB3_ONLY?'WB':'all'))];if(window.unifiedWarehouseEnabled)requests.push(apiJson(url+'WB3'));
  const settled=await Promise.allSettled(requests);
  if(productReportSession!==s||s.serial!==serial||preparedProductReportKey(s)!==key)return;
@@ -485,12 +487,12 @@ function productReportProduct(item,metric,coverage,stores){
  const profit=available.length?available.reduce((n,part)=>n+part.values.profit,0):metric&&knownQty.length&&!hasActivity&&!partial?0:null;
  return {item,parts,qty,profit,partial,hasActivity};
 }
-function productReportCard(row,opened){
+function productReportCard(row,opened,rank){
  const {item,parts}=row,marketNames=parts.filter(part=>part.linked).map(part=>productReportStoreName(part.market)).join(' · ');
  const tone=row.profit<0?'color:#a12639':row.profit>0?'color:#166744':'';
  const labels=[['Выручка','revenue'],['Себестоимость','cost'],['Расходы','fees'],['FBO / кросс-докинг','fbo']];
  return '<details class="item product-report-card" data-product-report-item="'+esc(item.id)+'"'+(opened.has(String(item.id))?' open':'')+'>'
-  +'<summary class="row" style="cursor:pointer;list-style:none"><span class="grow" style="min-width:0;overflow-wrap:anywhere"><b>'+esc(item.name)+'</b>'
+  +'<summary class="row" style="cursor:pointer;list-style:none"><span class="product-report-rank" aria-label="Позиция '+rank+'">'+rank+'.</span><span class="grow" style="min-width:0;overflow-wrap:anywhere"><b>'+esc(item.name)+'</b>'
   +(marketNames?'<span class="muted" style="display:block">'+esc(marketNames)+'</span>':'')+'</span>'
   +'<span style="flex:none;text-align:right"><b style="'+tone+'">'+productReportMoney(row.profit,row.partial)+'</b><span class="muted" style="display:block">'+productReportQtyText(row.qty)+'</span></span><span aria-hidden="true">⌄</span></summary>'
   +parts.map(({market,values,linked,coverage})=>{
@@ -519,10 +521,13 @@ function paintProductReport(){
  });
  const incomplete=stores.filter(([market])=>coverage[market]!=='ready').map(([market])=>productReportStoreName(market));
  const unavailable=stores.every(([market])=>!coverage[market]||coverage[market]==='missing');
- const bounds=productReportBounds(s.days,s.range),total=stores.length*(bounds.end-bounds.start)/86400000,saved=s.preparedStores?.reduce((n,x)=>n+(Number(x.days)||0),0)||0;
- const preparedNote=window.PRODUCT_REPORT_PREPARED&&s.preparedStores?'<div class="muted" style="margin:6px 0">Дневные отчёты: '+saved+' / '+total+(saved<total?' · история готовится на сервере':' · сохранено')+'</div>':'';
+ const bounds=productReportBounds(s.days,s.range),defaultDays=(bounds.end-bounds.start)/86400000,allTime=s.days===productReportAllTime,savedStores=s.preparedStores||[];
+ const total=allTime?stores.reduce((n,[market])=>n+(Number(savedStores.find(x=>x.market===market)?.totalDays)||defaultDays),0):stores.length*defaultDays,saved=savedStores.reduce((n,x)=>n+(Number(x.days)||0),0);
+ const earliest=allTime?Math.min(...savedStores.map(x=>Number(x.from)).filter(t=>t>0)):Infinity;
+ const historyNote=Number.isFinite(earliest)?' · история с '+new Date(earliest+18000000).toISOString().slice(0,10).split('-').reverse().join('.'):'';
+ const preparedNote=window.PRODUCT_REPORT_PREPARED&&s.preparedStores?'<div class="muted" style="margin:6px 0">Дневные отчёты: '+saved+' / '+total+(saved<total?' · история готовится на сервере':' · сохранено')+historyNote+'</div>':'';
  node.innerHTML=preparedNote+(incomplete.length?'<div class="link-note">Данные неполные · '+esc(incomplete.join(', '))+'. Итоги по доступным операциям.</div>':'')
-  +(unavailable&&!rows.length?(window.PRODUCT_REPORT_PREPARED?'<div class="empty">Склад готовит дневные отчёты. <button class="btn" type="button" data-product-report-retry>Обновить</button></div>':'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>'):rows.length?'<div class="list" style="margin-top:8px">'+rows.map(row=>productReportCard(row,s.opened)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
+  +(unavailable&&!rows.length?(window.PRODUCT_REPORT_PREPARED?'<div class="empty">Склад готовит дневные отчёты. <button class="btn" type="button" data-product-report-retry>Обновить</button></div>':'<div class="empty">Продажи за период пока недоступны. <button class="btn" type="button" data-product-report-retry>Повторить</button></div>'):rows.length?'<div class="list" style="margin-top:8px">'+rows.map((row,i)=>productReportCard(row,s.opened,i+1)).join('')+'</div>':'<div class="empty">По этим условиям товаров нет</div>');
 }
 async function loadProductReport(force=false){
  const s=productReportSession;if(!s)return;
@@ -542,11 +547,12 @@ function openProductSalesReport(refresh=false){
   if(refresh&&!s.loading&&Date.now()-(s.loadedAt||0)>=60000)loadProductReport(true);
   return;
  }
- const selected=productReportPeriods.some(([days])=>days===Number(reportPeriod))?Number(reportPeriod):30;
- const bounds=periodBounds(selected);
+ const periods=productReportPeriods.filter(([days])=>days!==productReportAllTime||window.PRODUCT_REPORT_PREPARED);
+ const selected=periods.some(([days])=>days===Number(reportPeriod))?Number(reportPeriod):30;
+ const bounds=selected===productReportAllTime?productReportBounds(selected,null):periodBounds(selected);
  const asDate=t=>new Date(t+18000000).toISOString().slice(0,10);
  const initial={from:asDate(bounds.start),to:asDate(bounds.end-1)};
- root.innerHTML='<div class="period product-report-period">'+productReportPeriods.map(([days,label])=>'<button type="button" class="chip'+(days===selected?' active':'')+'" data-product-report-days="'+days+'">'+label+'</button>').join('')+'</div>'
+ root.innerHTML='<div class="period product-report-period">'+periods.map(([days,label])=>'<button type="button" class="chip'+(days===selected?' active':'')+'" data-product-report-days="'+days+'">'+label+'</button>').join('')+'</div>'
   +'<form data-product-report-range'+(selected===0?'':' hidden')+'><div class="product-report-dates">'
   +'<label class="field">С <input name="from" type="date" required value="'+initial.from+'"></label><label class="field">По <input name="to" type="date" required value="'+initial.to+'"></label><button class="btn" type="submit">Показать</button></div></form>'
   +'<div class="field"><input type="search" data-product-report-search aria-label="Поиск товара" placeholder="Название или артикул"></div>'
@@ -569,7 +575,7 @@ function openProductSalesReport(refresh=false){
    const item=(state.products||[]).find(p=>String(p.id)===b.dataset.productId);
    if(!item)return;
    const bounds=s.range?{start:Date.parse(s.range.from+'T00:00:00+05:00'),end:Date.parse(s.range.to+'T00:00:00+05:00')+86400000}:null;
-   window.openWbOperationAudit(auditMarket,s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport:()=>{
+   window.openWbOperationAudit(auditMarket,s.days===productReportAllTime?'all':s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport:()=>{
     closeModal();
     if(!s.metrics&&!s.loading)loadProductReport();
     root.querySelectorAll('[data-product-report-item]').forEach(card=>{if(card.dataset.productReportItem===String(item.id))card.scrollIntoView?.({block:'nearest'});});

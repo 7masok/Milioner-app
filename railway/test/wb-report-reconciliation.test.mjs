@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { reconcileWbReportProducts } from '../src/wb-report-reconciliation.js';
 import { buildWbOperationAudit } from '../src/wb-operation-audit.js';
-import { reportsRouter } from '../src/reports.js';
+import { reportsRouter,wbReportOperationSql } from '../src/reports.js';
+import {PGlite} from '@electric-sql/pglite';
 import { pool } from '../src/db.js';
 
 const START=Date.parse('2026-10-11T00:00:00+05:00'),DAY=86400000;
@@ -110,4 +111,20 @@ test('Kaspi inline order changes do not attach handlers or replace WB barcode ac
  assert.ok(f.sheet.includes('data-wb-period-breakdown'));assert.ok(f.sheet.includes('По ШК'));assert.ok(f.sheet.includes("openBarcodeAudit('WB')"));
  assert.ok(!f.sheet.includes('loadKaspiProductBuyouts'));assert.ok(!f.sheet.includes('data-kaspi-order-list'));assert.ok(!f.sheet.includes('data-product-key'));
  assert.match(f.sheet,/<summary[^>]*><div class="row">/);
+});
+
+test('WB document type Продажа does not make logistics fourteen extra buyouts',async()=>{
+ const db=new PGlite();try{
+  await db.exec('CREATE TABLE f(operation text,doc_type text,qty int,raw_json jsonb)');
+  const sales=[row(100,'Продажа','100',{quantity:1}),row(101,'Продажа','101',{quantity:1})];
+  const fees=Array.from({length:14},(_,i)=>({...row(102+i,'Логистика','100',{quantity:1,deliveryService:10}),doc_type:'Продажа',qty:1}));
+  for(const r of [...sales,...fees])await db.query('INSERT INTO f VALUES($1,$2,$3,$4)',[r.operation,r.doc_type,r.qty,r.raw_json]);
+  const {rows}=await db.query("SELECT sum(CASE WHEN doc_type='Продажа' THEN abs(qty) ELSE 0 END) AS old, sum(CASE WHEN "+wbReportOperationSql+"='продажа' THEN abs(qty) ELSE 0 END) AS corrected FROM f");
+  assert.equal(Number(rows[0].old),16);assert.equal(Number(rows[0].corrected),2);
+  const audit=buildWbOperationAudit({...options,rows:[...sales,...fees],allDates:true});
+  assert.equal(audit.operations.reduce((n,r)=>n+r.saleQty,0),2);assert.equal(audit.operations.reduce((n,r)=>n+r.delivery,0),140);
+  const out=await invoke();const query=out.calls.find(c=>c.sql.startsWith('SELECT f.vendor_code')).sql;
+  assert.ok(query.includes(wbReportOperationSql+"='продажа' THEN ABS(f.qty)"));
+  assert.ok(!query.includes("trim(f.doc_type)='Продажа'"));
+ }finally{await db.close()}
 });
