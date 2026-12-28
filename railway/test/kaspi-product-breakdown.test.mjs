@@ -116,3 +116,22 @@ test('advertising total-profit adapter shares the established product report wit
  const incomplete=await f.ctx.window.loadKaspiCampaignFinance({from:'2026-11-01',to:'2026-11-17'});
  assert.equal(incomplete.products[0].profit,result.products[0].profit);assert.equal(incomplete.buyouts.length,1);
 });
+
+test('product-page Kaspi audit reconciles per-day delivery, quantity and ads with the prepared calculation',async()=>{
+ const f=fixture({delivery:80}),id='pink',date=day=>Date.parse(day+'T12:00:00+05:00');
+ f.snapshot.orders[0].completionDate=date('2026-12-01');
+ f.snapshot.orders.push({id:'second',code:'002',completionDate:date('2026-12-02'),totalPrice:2000,deliveryCostForSeller:0,lines:[{merchantCode:'pink',entryId:'two',quantity:2,totalPrice:2000}]});
+ f.snapshot.orders.push({id:'outside',completionDate:date('2026-12-04'),totalPrice:1000,lines:[{merchantCode:'pink',quantity:1,totalPrice:1000}]});
+ f.snapshot.returns=[{id:'unlinked',amount:250}];f.snapshot.historyIncomplete=true;
+ const start=source.indexOf('async function collectKaspiProductAudit(');
+ vm.runInContext(line('kaspiBuyoutsByProduct')+'\n'+source.slice(start,source.indexOf('let kaspiProductAuditSession=',start)),f.ctx);
+ Object.assign(f.ctx,{reportYieldUi:async()=>{},explicitRangeBounds:range=>({start:Date.parse(range.from+'T00:00:00+05:00'),end:Date.parse(range.to+'T00:00:00+05:00')+86400000})});
+ const range={from:'2026-12-01',to:'2026-12-03'},result=await f.ctx.collectKaspiProductAudit(f.snapshot,range,id);
+ const daily=['2026-12-01','2026-12-02','2026-12-03'].map(day=>f.ctx.buildModel({orders:f.snapshot.orders.filter(o=>o.completionDate===date(day)),returns:[]},0,{from:day,to:day}).rows.find(x=>x.productId===id));
+ assert.equal(result.orders.length,2);assert.equal(result.orders[0].id,'second');
+ assert.equal(result.totals.qty,3);assert.equal(result.totals.delivery,194);assert.equal(result.totals.ads,60);
+ for(const key of ['qty','revenue','cost','fees','ads','profit'])assert.ok(Math.abs(result.totals[key]-daily.reduce((sum,x)=>sum+x[key],0))<1e-8,key);
+ assert.ok(Math.abs(result.orders.reduce((sum,x)=>sum+x.profit,0)-result.totals.ads-result.totals.profit)<1e-8);
+ assert.equal(result.historyIncomplete,true);assert.equal(result.unlinkedReturns,1);
+ assert.equal(await f.ctx.collectKaspiProductAudit(f.snapshot,range,id,()=>false),null);
+});

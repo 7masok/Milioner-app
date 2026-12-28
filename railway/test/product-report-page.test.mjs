@@ -106,3 +106,28 @@ test('long prepared periods use real ranges, and ranking updates after sort and 
  f.listeners.get('input')({target:{matches:()=>true,value:'Товар 74'}});
  assert.deepEqual(ranks(),[1]);assert.equal(f.requests(),0);assert.equal(f.orderRequests(),4);
 });
+
+test('Kaspi audit is offered only for linked Kaspi products and uses the selected saved period',()=>{
+ const ctx={window:{},state:{},productReportAllTime:-2,productReportBounds:()=>({start:Date.parse('2025-01-01T00:00:00+05:00'),end:Date.parse('2026-12-29T00:00:00+05:00')}),productReportStoreName:String,esc:String,productReportMoney:String,productReportQtyText:String};
+ vm.createContext(ctx);
+ vm.runInContext(report.slice(report.indexOf('function productReportCard('),report.indexOf('async function collectKaspiProductAudit(')),ctx);
+ const row={item:{id:'pink',name:'Розовый'},parts:[{market:'Kaspi',linked:true,coverage:'ready'},{market:'Ozon',linked:true,coverage:'ready'},{market:'WB',linked:false,coverage:'missing'}]};
+ const html=ctx.productReportCard(row,new Set(),1);
+ assert.match(html,/data-product-report-audit="Kaspi" data-product-id="pink"/);
+ assert.doesNotMatch(html,/data-product-report-audit="Ozon"|data-product-report-audit="WB"/);
+ const range=ctx.kaspiProductAuditRange({days:-2,preparedStores:[{market:'Kaspi',from:Date.parse('2024-10-01T00:00:00+05:00')}]});
+ assert.equal(range.from,'2024-10-01');assert.equal(range.to,'2026-12-28');
+});
+
+test('Kaspi button opens a real audit sheet, lists only selected-product sales and returns to the report',async()=>{
+ const body={innerHTML:''},listeners=new Map(),root={isConnected:true,querySelector:()=>body,addEventListener:(k,f)=>listeners.set(k,f)};
+ let sheet='',loaded=[],returned=0;
+ const ctx={document:{getElementById:id=>id==='kaspiProductAudit'?root:{classList:{contains:()=>true}}},showSheet:html=>{sheet=html},esc:String,money:v=>String(v)+' ₸',loadKaspiOrders:async(days,{range})=>{loaded.push({days,range});return{orders:[]}},kaspiProductAuditRange:()=>({from:'2026-12-01',to:'2026-12-28'}),collectKaspiProductAudit:async(_snap,_range,id)=>{assert.equal(id,'pink');return {totals:{qty:2,revenue:2000,cost:200,fees:300,ads:30,profit:1470,commission:200,delivery:80,kaspiPay:19,otherFees:1},orders:[{code:'123',qty:2}],historyIncomplete:false}},kaspiBuyoutCard:order=>'<div>Продажа '+order.code+'</div>'};
+ vm.createContext(ctx);vm.runInContext(report.slice(report.indexOf('let kaspiProductAuditSession='),report.indexOf('function paintProductReport()')),ctx);
+ await ctx.openKaspiProductAudit({id:'pink',name:'Розовый'},{metrics:new Map()},()=>returned++);
+ assert.match(sheet,/Розовый/);assert.match(sheet,/01\.12\.2026 — 28\.12\.2026/);
+ assert.deepEqual(loaded,[{days:0,range:{from:'2026-12-01',to:'2026-12-28'}}]);
+ assert.match(body.innerHTML,/Продано.*2 шт\./);assert.match(body.innerHTML,/Прибыль.*1470 ₸/);assert.match(body.innerHTML,/Продажа 123/);
+ listeners.get('click')({target:{closest:()=>({hasAttribute:k=>k==='data-kaspi-audit-back'})}});
+ assert.equal(returned,1);
+});

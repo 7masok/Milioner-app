@@ -368,9 +368,10 @@ function reportAdsLooseKaspi(model){return (model?.rows||[]).reduce((n,x)=>n+(St
 function reportAdsPeriodLabel(days){const n=Number(days);if(n===0&&reportCustomFrom&&reportCustomTo)return reportCustomFrom===reportCustomTo?reportCustomFrom:reportCustomFrom+' — '+reportCustomTo;if(n===-1)return 'вчера';if(n===1)return 'сегодня';if(n===7)return '7 дней';if(n===30)return '30 дней';return (Number.isFinite(n)?n:reportPeriod)+' дн.'}
 window.openReportAdsPanel=async function(market){const named=['Kaspi','WB','WB2','WB3','Ozon'].includes(market),days=named?Number(marketplaceReportContext?.days??reportPeriod):Number(reportPeriod),which=named?market:(reportMarket||'all');if(!marketplaceReportContext)marketplaceReportContext={market:named?market:'Kaspi',days};marketplaceReportContext.days=days;if(named)marketplaceReportContext.market=market;const title='Реклама · '+reportAdsPeriodLabel(days);showSheet('<h3>'+esc(title)+'</h3><div class="empty">Считаю рекламу…</div>');try{const shops=which==='all'?['Kaspi','WB','WB2','WB3','Ozon']:[which],blocks=[];for(const shop of shops){if(shop==='Kaspi'){const model=warmKaspi(days)||buildModel(await loadKaspiOrders(days),days),total=Number(model.ads)||0,loose=reportAdsLooseKaspi(model);blocks.push({name:'Kaspi',total:fmt(total),note:loose>0?'Есть реклама Kaspi без товара. '+fmt(loose)+' не попали в карточки.':'Расхождений нет: реклама попала в карточки.'})}else if((shop==='WB'||shop==='WB2'||shop==='WB3')){const model=warmWb(shop,days)||await loadWbModel(shop,days),loose=Number(model.unmatchedAdvertising)||0,waiting=!model.financeAvailable;blocks.push({name:shop==='WB'?'WB 1':'WB 2',total:fmt(model.ads),note:waiting?'Финансовый отчёт ещё не готов. Реклама показана отдельно.':(loose>0?'Расхождение: '+fmt(loose)+' в кампаниях на несколько товаров и не разложено по карточкам.':'Расхождений по товарам нет.')})}else{const summary=await loadOzonSummary(days),ads=Number(summary?.ads)||0,loose=Number(summary?.unallocatedAds)||0,over=Math.max(0,Number(summary?.performanceAdsOver)||0),pending=Boolean(summary?.adsPending);blocks.push({name:'Ozon',total:fmt(ads),note:pending?'Разбивка по SKU ещё загружается.':(summary?.adsError?String(summary.adsError):(loose>0.5?'Без привязки '+fmt(loose)+'. ':'Расхождений по SKU нет. ')+(over>0.5?'Performance выше финансов на '+fmt(over)+'.':''))})}}const body=blocks.map(b=>'<div class="item" style="margin-top:8px"><div class="row"><div class="grow"><b>'+esc(b.name)+'</b><div class="muted" style="margin-top:4px">'+esc(b.note)+'</div></div><b>'+b.total+'</b></div></div>').join(''),back=named?'<button type="button" class="btn" onclick="openStoreDetail(\''+which+'\','+days+')">Назад</button>':'';const audit=shops.some(shop=>shop==='WB'||shop==='WB2')?'<button type="button" class="btn dark" onclick="openReportAdsLinkAudit()">Разобрать</button>':'';showSheet('<h3>'+esc(title)+'</h3>'+body+(audit||back?'<div class="integration-actions" style="margin-top:10px">'+audit+back+'</div>':''))}catch(e){showSheet('<h3>'+esc(title)+'</h3><div class="empty">Не удалось посчитать рекламу: '+esc(String(e.message||e))+'</div>')}};
 function paintStoreSheet(market,days,view){const sortable=market==='Kaspi'&&(view.products||[]).some(x=>Object.prototype.hasOwnProperty.call(x,'profitValue'))&&typeof storeProfitSortControls==='function';const lines=(view.lines||[]).map(x=>'<div class="row" style="margin-top:7px'+(x.action?';cursor:pointer':'')+'"'+(x.action?' role="button" tabindex="0" onclick="'+x.action+'"':'')+'><span class="grow muted">'+esc(x.label)+'</span><b>'+x.text+'</b></div>').join('');const cards=view.products&&view.products.length?view.products.map((x,i)=>{const numeric=x.profitValue!==null&&x.profitValue!==undefined&&Number.isFinite(Number(x.profitValue)),unit=numeric&&Number(x.qty)>0?Number(x.profitValue)/Number(x.qty):null,sortAttrs=sortable?' data-profit-row="'+i+'" data-product-name="'+esc(x.name)+'" data-total-profit="'+(numeric?Number(x.profitValue):'')+'" data-unit-profit="'+(unit===null?'':unit)+'"':'';const content='<div class="'+(market==='Kaspi'?'report-product-head':'row')+'"><div class="grow"><b>'+(sortable?'<span data-profit-rank>'+(i+1)+'. </span>':(i+1)+'. ')+esc(x.name)+'</b>'+(x.sub?'<div class="muted">'+esc(x.sub)+'</div>':'')+'<div class="muted">'+Number(x.qty||0)+' шт. · продажи '+x.sales+'</div></div><div class="right"><div class="label">'+esc(x.profitLabel||'Прибыль')+'</div><b>'+x.profit+'</b>'+(sortable?'<div class="muted">Прибыль / шт.: '+(unit===null?'—':'≈ '+money(unit))+'</div>':'')+'</div></div><div class="row" style="margin-top:6px"><span class="grow muted">Себестоимость</span><b>'+x.cost+'</b></div><div class="row" style="margin-top:4px"><span class="grow muted">'+esc(x.feesLabel||'Расходы')+'</span><b>'+x.fees+'</b></div>'+(x.feesNote?'<div class="muted" style="margin-top:4px">'+esc(x.feesNote)+'</div>':'')+(x.fbo!==undefined&&x.fbo!==null?'<div class="row" style="margin-top:4px"><span class="grow muted">FBO / кросс-докинг</span><b>'+x.fbo+'</b></div>':'')+'<div class="row" style="margin-top:4px"><span class="grow muted">Реклама</span><b>'+x.ads+'</b></div>';if(!x.breakdown)return '<div'+sortAttrs+' class="item" style="margin-top:8px'+(x.action?';cursor:pointer':'')+'"'+(x.action?' role="button" tabindex="0" onclick="'+esc(x.action)+'" onkeydown="'+esc("if(event.key==='Enter'||event.key===' '){event.preventDefault();"+x.action+"}")+'"':'')+'>'+content+'</div>';if(market==='Kaspi'&&x.productKey!==undefined)return '<details'+sortAttrs+' class="item" data-kaspi-period-breakdown data-product-key="'+esc(encodeURIComponent(String(x.productKey)))+'" ontoggle="loadKaspiProductBuyouts(this)" style="margin-top:8px"><summary class="report-disclosure-summary" style="cursor:pointer;list-style:none">'+content+'<div class="report-disclosure-toggle">По заказам <span class="arrow">▾</span></div></summary><div class="report-disclosure-body" data-kaspi-order-list><div class="muted">Загружаю заказы этого товара…</div></div></details>';const rows=x.breakdown.map(r=>'<div class="row" style="margin-top:7px"><span class="grow muted">'+esc(r.label)+'</span><b>'+esc(r.text)+'</b></div>').join('');return '<details'+sortAttrs+' class="item" '+(market==='Kaspi'?'data-kaspi-period-breakdown':'data-wb-period-breakdown')+' style="margin-top:8px"><summary class="report-disclosure-summary" style="cursor:pointer;list-style:none">'+content+'<div class="report-disclosure-toggle">Расчёт прибыли <span class="arrow">▾</span></div></summary><div class="report-disclosure-body"><b>За выбранный период</b>'+rows+'<div class="row" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)"><span class="grow"><b>Прибыль за период</b></span><b>'+x.profit+'</b></div>'+(x.action?'<button type="button" class="btn full" style="margin-top:10px" onclick="'+esc(x.action)+'">По ШК</button>':'')+'</div></details>'}).join(''):'<div class="empty">'+esc(view.emptyText||'За период товаров нет')+'</div>';const custom=Number(days)===0&&typeof reportCustomRangeHtml==='function'?reportCustomRangeHtml():'';const goods='<h3 style="margin:14px 0 4px">Товары</h3>'+(sortable?storeProfitSortControls():'')+'<div'+(sortable?' data-report-profit-products':'')+'>'+cards+'</div>';showSheet('<div data-report-sheet><h3>'+esc(storeTitle(market))+'</h3>'+detailPeriodHtml(market,days)+custom+(view.note||'')+'<div class="item"><div class="row"><div class="grow"><div class="label">Приход</div><div class="num">'+view.incomeText+'</div></div><div class="right"><div class="label">Расход</div><div class="num">'+view.expenseText+'</div></div></div></div><div class="item" style="margin-top:8px;padding:11px"><b>Детализация</b>'+lines+'<div class="row" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--line)"><span class="grow"><b>Чистая прибыль</b></span><b>'+view.profitText+'</b></div></div>'+(view.goodsHeader||'')+goods+(view.footer||'')+'</div>');if(sortable&&typeof sortStoreProfitRows==='function')sortStoreProfitRows()}
-function kaspiBuyoutCard(order){
+function kaspiBuyoutCard(order,breakdown=false){
+ const expenses=breakdown===true?['commission','delivery','kaspiPay','otherFees'].map(key=>(order.lines||[]).reduce((sum,line)=>sum+(Number(line[key])||0),0)):null;
  const profit=order.unknownCost?'—':'≈ '+money(order.profit),date=order.at?new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',year:'numeric'}).format(order.at):'Дата выкупа неизвестна';
- return '<div class="item" data-kaspi-buyout style="margin-top:8px;background:#fff"><div class="report-product-head"><div class="grow"><b>Заказ '+esc(order.code)+'</b><div class="muted">'+esc(date)+' · '+order.qty+' шт.</div></div><div class="right"><div class="label">До рекламы</div><b>'+profit+'</b></div></div><div class="row" style="margin-top:6px"><span class="grow muted">Продажи</span><b>'+money(order.revenue)+'</b></div><div class="row" style="margin-top:4px"><span class="grow muted">Себестоимость</span><b>'+(order.unknownCost?'—':money(order.cost))+'</b></div><div class="row" style="margin-top:4px"><span class="grow muted">Расходы Kaspi</span><b>≈ '+money(order.fees)+'</b></div>'+(order.unknownCost?'<div class="muted" style="margin-top:6px">Не хватает состава или себестоимости</div>':'')+'</div>';
+ return '<div class="item" data-kaspi-buyout style="margin-top:8px;background:#fff"><div class="report-product-head"><div class="grow"><b>Заказ '+esc(order.code)+'</b><div class="muted">'+esc(date)+' · '+order.qty+' шт.</div></div><div class="right"><div class="label">До рекламы</div><b>'+profit+'</b></div></div><div class="row" style="margin-top:6px"><span class="grow muted">Продажи</span><b>'+money(order.revenue)+'</b></div><div class="row" style="margin-top:4px"><span class="grow muted">Себестоимость</span><b>'+(order.unknownCost?'—':money(order.cost))+'</b></div><div class="row" style="margin-top:4px"><span class="grow muted">Расходы Kaspi</span><b>≈ '+money(order.fees)+'</b></div>'+(expenses?'<details style="margin-top:5px"><summary class="muted">Расходы по операции</summary>'+['Комиссия','Логистика','Эквайринг','Прочие расходы'].map((label,i)=>'<div class="row"><span class="grow muted">'+label+'</span><b>≈ '+money(expenses[i])+'</b></div>').join('')+'</details>':'')+(order.unknownCost?'<div class="muted" style="margin-top:6px">Не хватает состава или себестоимости</div>':'')+'</div>';
 }
 function kaspiBuyoutsByProduct(model){const index=new Map();for(const order of model.buyouts||[]){const groups=new Map();for(const line of order.lines){const group=groups.get(line.key)||{...order,lines:[],qty:0,revenue:0,cost:0,fees:0,profit:0,unknownCost:false};group.lines.push(line);for(const key of ['qty','revenue','cost','fees','profit'])group[key]+=Number(line[key])||0;group.unknownCost=group.unknownCost||Boolean(line.unknownCost);groups.set(line.key,group)}for(const [key,group] of groups){const list=index.get(key)||[];list.push(group);index.set(key,list)}}return index}
 window.loadKaspiProductBuyouts=async function(details,page=1){
@@ -502,8 +503,78 @@ function productReportCard(row,opened,rank){
     +'<span>'+(values&&coverage!=='missing'?values.qty+' шт.':linked&&coverage==='ready'?'0 шт.':'—')+'</span><b>'+productReportMoney(profit,d?.estimated||coverage==='partial')+'</b></div>'
     +(d?'<div class="muted" style="line-height:1.5">'+labels.filter(([,key])=>key!=='fbo'||d.fbo).map(([label,key])=>label+' '+productReportMoney(d[key])).concat('Реклама '+productReportMoney(d.adsKnown?values.ads:null)).join(' · ')+'</div>':'')
     +(status?'<div class="muted">'+status+'</div>':'')
-    +(linked&&['WB','WB2'].includes(market)?'<button type="button" class="btn" style="margin-top:6px" data-product-report-audit="'+market+'" data-product-id="'+esc(item.id)+'">Детализация операций</button>':'')+'</div>';
+    +(linked&&['Kaspi','WB','WB2'].includes(market)?'<button type="button" class="btn" style="margin-top:6px" data-product-report-audit="'+market+'" data-product-id="'+esc(item.id)+'">Детализация операций</button>':'')+'</div>';
   }).join('')+'</details>';
+}
+function kaspiProductAuditRange(s){
+ const bounds=productReportBounds(s.days,s.range),store=s.preparedStores?.find(x=>x.market==='Kaspi');
+ const start=s.days===productReportAllTime&&Number(store?.from)>0?Number(store.from):bounds.start;
+ const date=t=>new Date(t+18000000).toISOString().slice(0,10);
+ return {from:date(start),to:date(bounds.end-1)};
+}
+async function collectKaspiProductAudit(snapshot,range,productId,active=()=>true){
+ const id=String(productId),bounds=explicitRangeBounds(range),opening=state.settings?.reportStoreStarts?.Kaspi;
+ const grouped=new Map(),prepared={groups:localOrderGroups(),saved:savedSalesMap()};
+ for(const order of snapshot.orders||[]){
+  const at=Number(order.completionDate);
+  if(!(at>=bounds.start&&at<bounds.end))continue;
+  const day=new Date(at+18000000).toISOString().slice(0,10);
+  if(opening&&day<opening)continue;
+  const list=grouped.get(day)||[];list.push(order);grouped.set(day,list);
+ }
+ const orders=[],totals={qty:0,revenue:0,cost:0,fees:0,ads:0,profit:0,commission:0,kaspiPay:0,delivery:0,otherFees:0,unknownCost:false};
+ for(let at=bounds.start;at<bounds.end;at+=86400000){
+  if(!active())return null;
+  const day=new Date(at+18000000).toISOString().slice(0,10);
+  if(opening&&day<opening)continue;
+  // Use the same daily calculation as the prepared report, including the
+  // seller-delivery pool and cost snapshots. Only this product is displayed.
+  const dailyOrders=grouped.get(day)||[];
+  const model=buildModel({orders:dailyOrders,returns:[]},0,{from:day,to:day},prepared,true);
+  const row=model.rows.find(x=>String(x.productId)===id);
+  if(row){
+   for(const key of ['qty','revenue','cost','fees','ads','profit','commission','kaspiPay','delivery','otherFees'])totals[key]+=Number(row[key])||0;
+   totals.unknownCost=totals.unknownCost||Boolean(row.unknownCost);
+  }
+  orders.push(...(kaspiBuyoutsByProduct(model).get(id)||[]));
+  if((at-bounds.start)/86400000%8===0)await reportYieldUi();
+ }
+ orders.sort((a,b)=>b.at-a.at||String(a.code).localeCompare(String(b.code)));
+ return {orders,totals,historyIncomplete:Boolean(snapshot.historyIncomplete),unlinkedReturns:(snapshot.returns||[]).length};
+}
+let kaspiProductAuditSession=null;
+function paintKaspiProductAudit(session,page=1){
+ const root=document.getElementById('kaspiProductAudit');if(!root||kaspiProductAuditSession!==session)return;
+ const {item,range,result,expected}=session,body=root.querySelector('[data-kaspi-audit-body]');
+ if(!result||!body)return;
+ const {orders,totals}=result,d=expected?.detail;
+ const known=(v)=>v!=null&&Number.isFinite(Number(v)),amount=(v,approx=false)=>known(v)?(approx?'≈ ':'')+money(v):'—';
+ const diff=(a,b)=>known(a)&&known(b)&&Math.abs(Number(a)-Number(b))>.011;
+ const mismatch=expected&&(diff(totals.qty,expected.qty)||diff(totals.revenue,d?.revenue)||diff(totals.fees,d?.fees)||diff(totals.ads,expected.ads)||diff(totals.unknownCost?null:totals.cost,d?.cost)||diff(totals.unknownCost?null:totals.profit,d?.profitKnown?expected.profit:null));
+ const lines=[['Продано',totals.qty+' шт.'],['Выручка',amount(totals.revenue)],['Себестоимость',amount(totals.unknownCost?null:totals.cost)],['Комиссия Kaspi',amount(totals.commission,true)],['Логистика',amount(totals.delivery,true)],['Эквайринг',amount(totals.kaspiPay,true)],['Прочие расходы',amount(totals.otherFees,true)],['Реклама',amount(totals.ads)],['Прибыль',amount(totals.unknownCost?null:totals.profit,true)]];
+ const size=30,pages=Math.max(1,Math.ceil(orders.length/size)),current=Math.max(1,Math.min(pages,Number(page)||1));
+ body.innerHTML=(result.historyIncomplete?'<div class="link-note">История Kaspi неполная. Показаны доступные продажи.</div>':'')
+  +(mismatch?'<div class="link-note">Детализация по текущим операциям отличается от сохранённой сводки: '+esc(String(expected.qty??'—'))+' шт. · '+amount(d?.profitKnown?expected.profit:null,true)+'. Дневные отчёты обновляются на сервере.</div>':'')
+  +'<div class="item">'+lines.map(([label,value])=>'<div class="row" style="margin:4px 0"><span class="grow muted">'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('')+'</div>'
+  +'<div class="muted" style="margin-top:8px">Расходы по расчётным ставкам. Прибыль каждой продажи до рекламы; реклама учтена один раз в итоге.</div>'
+  +(result.unlinkedReturns?'<div class="muted">Возвраты без состава не распределены по товарам.</div>':'')
+  +'<b style="display:block;margin-top:10px">Продажи · '+orders.length+'</b>'
+  +(orders.length?orders.slice((current-1)*size,current*size).map(order=>kaspiBuyoutCard(order,true)).join(''):'<div class="empty">Нет завершённых продаж в доступной истории.</div>')
+  +(pages>1?'<div class="row" style="margin-top:8px"><button class="btn grow" data-kaspi-audit-page="'+(current-1)+'" '+(current===1?'disabled':'')+'>←</button><span>'+current+' / '+pages+'</span><button class="btn grow" data-kaspi-audit-page="'+(current+1)+'" '+(current===pages?'disabled':'')+'>→</button></div>':'');
+}
+async function openKaspiProductAudit(item,s,backToReport){
+ const range=kaspiProductAuditRange(s),session={item,range,expected:s.metrics?.get(String(item.id))?.sources?.Kaspi,backToReport};
+ kaspiProductAuditSession=session;
+ showSheet('<div id="kaspiProductAudit" data-report-sheet><h3>'+esc(item.name)+'</h3><div class="muted">Kaspi · '+esc(range.from.split('-').reverse().join('.'))+' — '+esc(range.to.split('-').reverse().join('.'))+'</div><div data-kaspi-audit-body><div class="empty">Загружаю продажи…</div></div><button type="button" class="btn full" style="margin-top:12px" data-kaspi-audit-back>Назад к отчёту</button></div>');
+ const root=document.getElementById('kaspiProductAudit'),active=()=>kaspiProductAuditSession===session&&root?.isConnected&&document.getElementById('modal')?.classList.contains('open');
+ if(!root)return;
+ root.addEventListener('click',event=>{const b=event.target.closest('button');if(!b)return;if(b.hasAttribute('data-kaspi-audit-back'))backToReport();else if(b.dataset.kaspiAuditPage)paintKaspiProductAudit(session,Number(b.dataset.kaspiAuditPage));else if(b.hasAttribute('data-kaspi-audit-retry'))openKaspiProductAudit(item,s,backToReport)});
+ try{
+  const snapshot=await loadKaspiOrders(0,{range});
+  if(!active())return;
+  session.result=await collectKaspiProductAudit(snapshot,range,item.id,active);
+  if(active()&&session.result)paintKaspiProductAudit(session);
+ }catch(error){if(active())root.querySelector('[data-kaspi-audit-body]').innerHTML='<div class="empty">Не удалось загрузить продажи: '+esc(String(error.message||error))+' <button type="button" class="btn" data-kaspi-audit-retry>Повторить</button></div>'}
 }
 function paintProductReport(){
  const s=productReportSession;
@@ -571,15 +642,19 @@ function openProductSalesReport(refresh=false){
  root.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b)return;
   const auditMarket=b.dataset.productReportAudit;
-  if(auditMarket&&typeof window.openWbOperationAudit==='function'){
+  if(auditMarket){
    const item=(state.products||[]).find(p=>String(p.id)===b.dataset.productId);
    if(!item)return;
-   const bounds=s.range?{start:Date.parse(s.range.from+'T00:00:00+05:00'),end:Date.parse(s.range.to+'T00:00:00+05:00')+86400000}:null;
-   window.openWbOperationAudit(auditMarket,s.days===productReportAllTime?'all':s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport:()=>{
+   const backToReport=()=>{
     closeModal();
     if(!s.metrics&&!s.loading)loadProductReport();
     root.querySelectorAll('[data-product-report-item]').forEach(card=>{if(card.dataset.productReportItem===String(item.id))card.scrollIntoView?.({block:'nearest'});});
-   }});
+   };
+   if(auditMarket==='Kaspi')openKaspiProductAudit(item,s,backToReport);
+   else if(typeof window.openWbOperationAudit==='function'){
+    const bounds=s.range?{start:Date.parse(s.range.from+'T00:00:00+05:00'),end:Date.parse(s.range.to+'T00:00:00+05:00')+86400000}:null;
+    window.openWbOperationAudit(auditMarket,s.days===productReportAllTime?'all':s.days,bounds,{product:'p:'+item.id,item,mode:'operations',productOnly:true,backToReport});
+   }
    return;
   }
   const {productReportDays:period}=b.dataset;
