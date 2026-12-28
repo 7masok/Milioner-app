@@ -219,8 +219,9 @@ test('green purchase search has a single-tap clear without changing filters',()=
  assert.match(section,/id="purchaseSearch"[^>]*oninput="purchaseSearchChanged\(\)"[^>]*><button id="purchaseSearchClear"[^>]*onclick="clearPurchaseSearch\(\)">×<\/button>/);
  assert.doesNotMatch(section,/purchase-search-hint|Название товара, поставки или трек-код/);
  assert.match(section,/placeholder="Трек, товар или штрихкод"/);
- assert.ok(section.indexOf('id="purchasePlanToolbar"')<section.indexOf('id="purchaseSearch"'));
- assert.ok(section.indexOf('id="purchaseSearch"')<section.indexOf('id="purchasePlan"'));
+ assert.ok(section.indexOf('id="purchasePlanToolbar"')<section.indexOf('id="purchasePlan"'));
+ assert.ok(section.indexOf('id="purchasePlan"')<section.indexOf('id="purchaseSearch"'));
+ assert.ok(section.indexOf('id="purchaseSearch"')<section.indexOf('id="purchaseSort"'));
 
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  assert.match(css,/#purchaseSearch\{border:2px solid #14965c;background:#effaf3/);
