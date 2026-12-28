@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { wbFinancePeriodSql } from '../src/wb-finance-period.js';
+import { wbReportOperationSql } from '../src/reports.js';
 import { advertisingWithoutProvisionalDuplicates } from '../src/wb-operation-audit.js';
 
 const ui = readFileSync(new URL('../../kaspi-report-v2.js', import.meta.url), 'utf8');
@@ -24,7 +25,7 @@ async function endpoint(financeRows, adAmount = 173188, adRows = null) {
   const byProduct = new Map([['wings', adAmount]]);
   const c = { reportsRouter: { get: (_path, fn) => { handler = fn; } }, asyncRoute: fn => fn,
     readWbReportReconciliation:async(_market,_since,_until,products)=>({products}),
-    wbFinancePeriodSql, market: value => value, requestPeriodBounds: () => ({ since: 0, until: 86400000 }), dateKey: () => '2026-10-12',
+    wbFinancePeriodSql, wbReportOperationSql, market: value => value, requestPeriodBounds: () => ({ since: 0, until: 86400000 }), dateKey: () => '2026-10-12',
     advertisingWithoutProvisionalDuplicates,
     pool: { async query(sql) {
       if (sql.includes('FROM wb_finance_rows')) return { rows: financeRows };

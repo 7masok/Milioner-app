@@ -424,7 +424,7 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 
 /* Product profit report uses native page scrolling, not a sheet or inner scrollbox. */
 #reports.active #productReportPage{min-width:0}
-#reports.active .product-report-period{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:0 0 6px;overflow:visible}
+#reports.active .product-report-period{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin:0 0 6px;overflow:visible}
 #reports.active .product-report-period .chip{font-size:11px;min-width:0;min-height:34px;white-space:normal;padding:4px 2px;line-height:1.15}
 #reports.active .product-report-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;gap:4px;margin-bottom:6px}
 #reports.active .product-report-dates .field{min-width:0;font-size:11px;margin:0}
@@ -438,4 +438,5 @@ body:has(#reports.active) :is(#reports,#sheet) :is(.market-tab,.chip).active{bac
 #reports.active #productReportPage .product-report-card{padding:7px 8px;margin:0 0 5px;content-visibility:auto;contain-intrinsic-size:auto 52px}
 #reports.active .product-report-card summary{gap:5px;align-items:center;font-size:13px;line-height:1.3}
 #reports.active .product-report-card summary .muted{font-size:11px}
-#reports.active .product-report-card summary>span:nth-child(2){max-width:51%;overflow-wrap:anywhere}
+#reports.active .product-report-card summary>span:nth-last-child(2){max-width:51%;overflow-wrap:anywhere}
+#reports.active .product-report-rank{flex:none;min-width:1.8em;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}

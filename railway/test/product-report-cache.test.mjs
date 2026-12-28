@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {PRODUCT_REPORT_VERSION,attachProductReportOrders,aggregateProductReportDays,validProductReportDay,saveProductReportDays,validProductReportRange} from '../src/product-report-cache.js';
+import {PRODUCT_REPORT_VERSION,WB_PRODUCT_REPORT_VERSION,productReportVersion,attachProductReportOrders,aggregateProductReportDays,validProductReportDay,saveProductReportDays,validProductReportRange,preparedProductHistoryStart} from '../src/product-report-cache.js';
 const DAY=86400000,FROM=Date.parse('2026-07-01T00:00:00+05:00');
 const buyouts=(qty,profit,known=true)=>({qty,profit,ads:2,detail:{revenue:100,cost:known?10:null,fees:20,fbo:0,profitKnown:known,estimated:!known,adsKnown:true}});
 const payload=(day,qty,profit,known=true)=>({day,coverage:'ready',orderCoverage:'ready',rows:[{productId:'p',orderedQty:qty+1,buyouts:buyouts(qty,profit,known)}]});
@@ -35,7 +35,7 @@ test('database daily upsert is idempotent and a newer correction replaces only m
   await saveProductReportDays(db,'WB',[payload(FROM,1,10)],FROM+DAY);
   await saveProductReportDays(db,'WB',[payload(FROM+DAY,1,20)],FROM+3*DAY);
   const {rows}=await db.query('SELECT * FROM product_report_days ORDER BY market,day');
-  assert.equal(rows.length,3);assert.ok(rows.every(r=>r.version===PRODUCT_REPORT_VERSION));
+  assert.equal(rows.length,3);assert.ok(rows.every(r=>r.version===productReportVersion(r.market)));
   assert.equal(aggregateProductReportDays(rows.filter(r=>r.market==='WB'),'WB',FROM,FROM+2*DAY).rows[0].buyouts.profit,75);
   assert.equal(rows.find(r=>r.market==='WB2').payload.rows[0].buyouts.profit,140);
  }finally{await db.close()}
@@ -44,4 +44,33 @@ test('prepared period bounds are timezone aligned and finite',()=>{
  assert.equal(validProductReportRange(FROM,FROM+DAY,FROM+DAY),true);
  assert.equal(validProductReportRange(FROM+1,FROM+DAY,FROM+DAY),false);
  assert.equal(validProductReportRange(FROM,FROM+4*DAY,FROM+DAY),false);
+});
+
+test('all-time bounds include earlier saved days and the configured backfill goal without mutating data',async()=>{
+ const db=new PGlite();try{
+  await db.exec('CREATE TABLE product_report_days(market text,day bigint,version text,payload jsonb,generated_at bigint,PRIMARY KEY(market,day))');
+  const goal=Date.parse('2025-01-01T00:00:00+05:00'),earlier=Date.parse('2024-03-01T00:00:00+05:00');
+  assert.equal(await preparedProductHistoryStart(['WB'],db),goal);
+  await saveProductReportDays(db,'WB',[payload(earlier,2,40),payload(FROM,1,15)],FROM+DAY);
+  assert.equal(await preparedProductHistoryStart(['WB','Kaspi'],db),earlier);
+  assert.equal(await preparedProductHistoryStart(['Kaspi'],db),goal);
+  const {rows}=await db.query('SELECT * FROM product_report_days');
+  assert.equal(rows.length,2);
+  const all=aggregateProductReportDays(rows,'WB',earlier,FROM+DAY);
+  assert.equal(all.rows[0].buyouts.qty,3);assert.equal(all.rows[0].buyouts.profit,55);
+  assert.equal(all.coverage,'partial');
+ }finally{await db.close()}
+});
+
+test('only WB prepared report versions require recalculation after sale count correction',async()=>{
+ const db=new PGlite();try{
+  await db.exec('CREATE TABLE product_report_days(market text,day bigint,version text,payload jsonb,generated_at bigint,PRIMARY KEY(market,day))');
+  for(const market of ['WB','WB2','Kaspi','Ozon'])await db.query('INSERT INTO product_report_days VALUES($1,$2,$3,$4,$5)',[market,FROM,PRODUCT_REPORT_VERSION,payload(FROM,16,20),FROM+DAY]);
+  for(const market of ['WB','WB2']){const {rows}=await db.query('SELECT count(*) AS n FROM product_report_days WHERE market=$1 AND version=$2',[market,productReportVersion(market)]);assert.equal(Number(rows[0].n),0);}
+  await saveProductReportDays(db,'WB',[payload(FROM,2,20)],FROM+2*DAY);
+  const {rows}=await db.query('SELECT * FROM product_report_days ORDER BY market');
+  assert.equal(rows.find(r=>r.market==='WB').version,WB_PRODUCT_REPORT_VERSION);assert.equal(rows.find(r=>r.market==='WB').payload.rows[0].buyouts.qty,2);
+  for(const m of ['Kaspi','Ozon'])assert.equal(rows.find(r=>r.market===m).version,PRODUCT_REPORT_VERSION);
+  assert.equal(rows.length,4);
+ }finally{await db.close()}
 });

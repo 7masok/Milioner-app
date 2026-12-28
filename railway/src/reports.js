@@ -677,6 +677,9 @@ async function readWbReportReconciliation(selected,since,until,reportRows,daily=
  return {products:reconcileWbReportProducts({market:selected,reportRows,financeRows:finance.rows,links:links.rows,products:products.rows,purchaseRows:purchases.rows,saleCosts:costs.rows,daily})};
 }
 
+// A WB logistics/fee row may have doc_type=Продажа and qty=1.
+// The actual operation (same precedence as the detailed audit) decides whether it is a buyout.
+export const wbReportOperationSql = "lower(COALESCE(NULLIF(btrim(f.raw_json::jsonb->>'sellerOperName'),''),NULLIF(btrim(f.raw_json::jsonb->>'supplierOperName'),''),NULLIF(btrim(f.raw_json::jsonb->>'supplier_oper_name'),''),NULLIF(btrim(f.operation),''),NULLIF(btrim(f.raw_json::jsonb->>'docTypeName'),''),NULLIF(btrim(f.raw_json::jsonb->>'doc_type_name'),''),btrim(f.doc_type)))";
 reportsRouter.get('/wb-finance-products', asyncRoute(async (req, res) => {
   const selected = market(req.query.market);
   if (!['WB', 'WB2'].includes(selected)) return res.status(400).json({ ok: false, error: 'market must be WB or WB2' });
@@ -686,20 +689,20 @@ reportsRouter.get('/wb-finance-products', asyncRoute(async (req, res) => {
   const daysList = [];
   for (let time = since; time < until; time += 86_400_000) daysList.push(dateKey(time));
   const [result, adResult] = await Promise.all([pool.query(`SELECT ${daily?daySql+' AS day,COUNT(*) AS "financeRowCount",':''}f.vendor_code AS "vendorCode",f.nm_id AS "nmId",MAX(f.title) AS title,l.product_id AS "productId",
-    SUM(CASE WHEN trim(f.doc_type)='Продажа' THEN f.qty WHEN trim(f.doc_type)='Возврат' THEN -f.qty ELSE 0 END) AS qty,
-    SUM(CASE WHEN trim(f.doc_type)='Продажа' THEN ABS(f.qty) ELSE 0 END) AS "saleQty",
-    SUM(CASE WHEN trim(f.doc_type)='Возврат' THEN ABS(f.qty) ELSE 0 END) AS "returnQty",
-    SUM(CASE WHEN trim(f.doc_type)='Продажа' THEN ABS(f.retail_amount) * COALESCE(
+    SUM(CASE WHEN ${wbReportOperationSql}='продажа' THEN ABS(f.qty) WHEN ${wbReportOperationSql}='возврат' THEN -ABS(f.qty) ELSE 0 END) AS qty,
+    SUM(CASE WHEN ${wbReportOperationSql}='продажа' THEN ABS(f.qty) ELSE 0 END) AS "saleQty",
+    SUM(CASE WHEN ${wbReportOperationSql}='возврат' THEN ABS(f.qty) ELSE 0 END) AS "returnQty",
+    SUM(CASE WHEN ${wbReportOperationSql}='продажа' THEN ABS(f.retail_amount) * COALESCE(
       NULLIF(f.raw_json::jsonb->>'commissionPercent','')::double precision,
       NULLIF(f.raw_json::jsonb->>'commission_percent','')::double precision,0) ELSE 0 END) AS "commissionPctWeighted",
-    SUM(CASE WHEN trim(f.doc_type)='Продажа' AND COALESCE(
+    SUM(CASE WHEN ${wbReportOperationSql}='продажа' AND COALESCE(
       NULLIF(f.raw_json::jsonb->>'commissionPercent',''),
       NULLIF(f.raw_json::jsonb->>'commission_percent','')) IS NOT NULL
       THEN ABS(f.retail_amount) ELSE 0 END) AS "commissionPctWeight",
-    SUM(CASE WHEN lower(COALESCE(NULLIF(btrim(f.operation),''),btrim(f.doc_type))) IN ('продажа','возврат') THEN
-      CASE WHEN lower(COALESCE(NULLIF(btrim(f.operation),''),btrim(f.doc_type)))='возврат' THEN -1 ELSE 1 END *
+    SUM(CASE WHEN ${wbReportOperationSql} IN ('продажа','возврат') THEN
+      CASE WHEN ${wbReportOperationSql}='возврат' THEN -1 ELSE 1 END *
       COALESCE(ABS(f.qty)*ABS(COALESCE(NULLIF(f.raw_json::jsonb->>'retailPriceWithDisc','')::double precision,NULLIF(f.raw_json::jsonb->>'retail_price_withdisc_rub','')::double precision)),ABS(f.retail_amount)) ELSE 0 END) AS "retailAmount",
-    SUM(f.retail_amount) AS "buyerAmount",SUM(CASE WHEN lower(COALESCE(NULLIF(btrim(f.operation),''),btrim(f.doc_type)))='возврат' THEN -ABS(f.for_pay) ELSE f.for_pay END) AS "forPay",SUM(CASE WHEN lower(COALESCE(NULLIF(btrim(f.operation),''),btrim(f.doc_type)))='возврат' THEN -ABS(f.acquiring_fee) ELSE f.acquiring_fee END) AS acquiring,
+    SUM(f.retail_amount) AS "buyerAmount",SUM(CASE WHEN ${wbReportOperationSql}='возврат' THEN -ABS(f.for_pay) ELSE f.for_pay END) AS "forPay",SUM(CASE WHEN ${wbReportOperationSql}='возврат' THEN -ABS(f.acquiring_fee) ELSE f.acquiring_fee END) AS acquiring,
     SUM(f.delivery_service) AS delivery,SUM(f.paid_storage) AS storage,SUM(f.paid_acceptance) AS acceptance,
     SUM(CASE WHEN lower(COALESCE(NULLIF(f.raw_json::jsonb->>'bonusTypeName',''),NULLIF(f.raw_json::jsonb->>'bonus_type_name',''),'')) LIKE '%wb продвижение%' THEN 0 ELSE f.deduction END) AS deduction,
     SUM(CASE WHEN lower(COALESCE(NULLIF(f.raw_json::jsonb->>'bonusTypeName',''),NULLIF(f.raw_json::jsonb->>'bonus_type_name',''),'')) LIKE '%wb продвижение%' THEN f.deduction ELSE 0 END) AS "promotionDeduction",

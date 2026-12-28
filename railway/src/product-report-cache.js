@@ -3,9 +3,11 @@ import {asyncRoute} from './http.js';
 import {REPORT_DAY,REPORT_MARKETS,reportMidnight} from './business-report-jobs.js';
 import {config} from './config.js';
 import {sendLargeJson} from './large-json.js';
-import {reportStoreStartDate} from './report-history-range.js';
+import {reportStoreStartDate,REPORT_HISTORY_FROM} from './report-history-range.js';
 
 export const PRODUCT_REPORT_VERSION='product-daily-v1';
+export const WB_PRODUCT_REPORT_VERSION='product-daily-wb-v2';
+export const productReportVersion=market=>['WB','WB2','WB3'].includes(market)?WB_PRODUCT_REPORT_VERSION:PRODUCT_REPORT_VERSION;
 const O=18000000,DAY=REPORT_DAY;
 const iso=t=>new Date(t+O).toISOString().slice(0,10);
 const known=x=>typeof x==='number'&&Number.isFinite(x);
@@ -52,7 +54,7 @@ export async function saveProductReportDays(client,market,days,generatedAt){
   ON CONFLICT(market,day) DO UPDATE SET version=excluded.version,payload=excluded.payload,generated_at=excluded.generated_at
   WHERE product_report_days.generated_at<=excluded.generated_at
   AND (product_report_days.version<>excluded.version OR product_report_days.payload IS DISTINCT FROM excluded.payload
-       OR (product_report_days.generated_at<excluded.day+172800000 AND excluded.generated_at>=excluded.day+172800000))`,[JSON.stringify(days),market,PRODUCT_REPORT_VERSION,generatedAt]);
+       OR (product_report_days.generated_at<excluded.day+172800000 AND excluded.generated_at>=excluded.day+172800000))`,[JSON.stringify(days),market,productReportVersion(market),generatedAt]);
  return true;
 }
 
@@ -89,24 +91,34 @@ const memo=new Map();
 export async function readPreparedProductReport(market,from,to){
  await ensureProductReportCache();
  const [metadata,warehouse]=await Promise.all([
-  pool.query('SELECT day,generated_at FROM product_report_days WHERE market=$1 AND version=$2 AND day >= $3 AND day < $4 ORDER BY day',[market,PRODUCT_REPORT_VERSION,from,to]),
+  pool.query('SELECT day,generated_at FROM product_report_days WHERE market=$1 AND version=$2 AND day >= $3 AND day < $4 ORDER BY day',[market,productReportVersion(market),from,to]),
   pool.query('SELECT payload FROM warehouse_state WHERE id=1')
  ]);
  const opening=reportStoreStartDate(warehouse.rows[0]?.payload,market),openAt=opening?Date.parse(opening+'T00:00:00+05:00'):0;
  // Cache aggregate in process by the exact saved revision vector; no source rows read for unchanged selections.
  const key=market+':'+from+':'+to,signature=JSON.stringify([opening,metadata.rows.map(x=>[x.day,x.generated_at])]),prior=memo.get(key);
  if(prior?.signature===signature)return prior.data;
- const saved=metadata.rows.length?await pool.query('SELECT payload,generated_at FROM product_report_days WHERE market=$1 AND version=$2 AND day >= $3 AND day < $4 ORDER BY day',[market,PRODUCT_REPORT_VERSION,from,to]):{rows:[]};
+ const saved=metadata.rows.length?await pool.query('SELECT payload,generated_at FROM product_report_days WHERE market=$1 AND version=$2 AND day >= $3 AND day < $4 ORDER BY day',[market,productReportVersion(market),from,to]):{rows:[]};
  const data=aggregateProductReportDays(saved.rows,market,from,to,{opening:openAt});
  memo.set(key,{signature,data});while(memo.size>24)memo.delete(memo.keys().next().value);
  return data;
 }
 
+// Use all saved daily history, including any earlier archive, without starting provider jobs.
+export async function preparedProductHistoryStart(markets,client=pool){
+ const {rows}=await client.query('SELECT min(day) AS first_day FROM product_report_days WHERE market=ANY($1::text[]) AND version=ANY($2::text[])',[markets,[PRODUCT_REPORT_VERSION,WB_PRODUCT_REPORT_VERSION]]);
+ const first=Number(rows[0]?.first_day);
+ return first>0&&(first+O)%DAY===0?Math.min(REPORT_HISTORY_FROM,first):REPORT_HISTORY_FROM;
+}
+
 export function registerProductReportCache(router){
  router.get('/product-report-prepared',asyncRoute(async(req,res)=>{
-  const from=Number(req.query.from),to=Number(req.query.to),market=String(req.query.market||'');
+  const to=Number(req.query.to),market=String(req.query.market||''),allTime=req.query.allTime==='1';
   const markets=config.storeProfile==='WB3'?['WB']:REPORT_MARKETS;
-  if(!validProductReportRange(from,to)||market!=='all'&&!markets.includes(market))return res.status(400).json({ok:false,error:'Некорректный магазин или период'});
+  if(market!=='all'&&!markets.includes(market))return res.status(400).json({ok:false,error:'Некорректный магазин или период'});
+  if(allTime)await ensureProductReportCache();
+  const from=allTime?await preparedProductHistoryStart(market==='all'?markets:[market]):Number(req.query.from);
+  if(!validProductReportRange(from,to))return res.status(400).json({ok:false,error:'Некорректный магазин или период'});
   // Read-only endpoint: opening a page never enqueues calculations or marketplace requests.
   if(market==='all'){const stores=await Promise.all(markets.map(m=>readPreparedProductReport(m,from,to)));return sendLargeJson(req,res,{ok:true,from,to,stores});}
   return sendLargeJson(req,res,{ok:true,...await readPreparedProductReport(market,from,to)});
