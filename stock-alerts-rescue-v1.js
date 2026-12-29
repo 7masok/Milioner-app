@@ -199,7 +199,7 @@ function sortedRecountRows(rows,sort=recountSort()){
 function recountSortTools(){
  const {key,direction}=recountSort(),asc=direction==='asc';
  const title=key==='date'?(asc?'Старые сначала':'Новые сначала'):key==='name'?(asc?'А → Я':'Я → А'):(asc?'Меньше сначала':'Больше сначала');
- return '<div class="count-sort-tools"><select aria-label="Сортировка пересчёта" title="По дате первого обнаружения или количеству свободных штук" onchange="setRecountSort(this.value)">'+recountSortOptions.map(([value,label])=>'<option value="'+value+'"'+(key===value?' selected':'')+'>'+label+'</option>').join('')+'</select><button type="button" class="btn" aria-label="'+title+'; изменить направление" title="'+title+'" onclick="toggleRecountSortDirection()">'+(asc?'↑':'↓')+'</button></div>';
+ return '<div class="count-sort-tools"><select aria-label="Сортировка пересчёта" title="По дате первого обнаружения или свободному количеству в продаже" onchange="setRecountSort(this.value)">'+recountSortOptions.map(([value,label])=>'<option value="'+value+'"'+(key===value?' selected':'')+'>'+label+'</option>').join('')+'</select><button type="button" class="btn" aria-label="'+title+'; изменить направление" title="'+title+'" onclick="toggleRecountSortDirection()">'+(asc?'↑':'↓')+'</button></div>';
 }
 window.setRecountSort=function(key){
  if(!recountSortOptions.some(([value])=>value===key))return;
@@ -294,6 +294,16 @@ function countHistoryCard(r){
  return '<div class="item count-history-card"'+countSearchAttrs(r)+'><div class="count-history-head"><b>'+escText(r.name||findProduct(r.productId)?.name||'Товар больше не в каталоге')+'</b><span>'+escText(at)+'</span></div><div class="muted">'+label+(r.pending?' · ожидает сохранения':'')+'</div><div class="count-history-foot"><span>'+escText(numbers)+'</span>'+(countHistoryEditable(r)?'<button type="button" class="btn" onclick="editCountHistory(\''+encodedAlertArg(r.key)+'\')">Изменить</button>':'')+'</div></div>';
 }
 
+// The recount is an inventory check of goods already on sale, not of unreleased receipts.
+function recountSaleFree(book,reserve){return Math.max(0,book-reserve)}
+function countedSaleFree(record){
+ if(!record)return null;
+ // Existing acknowledgements stored the total including unreleased warehouse stock.
+ // Recover the sale-only snapshot from original fields without rewriting the audit history.
+ if(record.book!=null&&record.reserve!=null&&Number.isFinite(Number(record.book))&&Number.isFinite(Number(record.reserve)))return recountSaleFree(Number(record.book),Number(record.reserve));
+ // Older incomplete records cannot establish a different historical balance.
+ return record.free!=null&&Number.isFinite(Number(record.free))?Number(record.free):null;
+}
 function recountRows(){
  const now=Date.now();
  if(!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return [];
@@ -317,13 +327,14 @@ function recountRows(){
   if(!forecast)continue;
   const qty=forecast.required(RECOUNT_HORIZON_DAYS);
   const book=Math.max(0,safeNum(p.stock)),warehouse=supplies.get(id)||0,reserve=held.get(id)||0;
-  const free=Math.max(0,book+warehouse-reserve);
+  const free=recountSaleFree(book,reserve);
   if(free>RECOUNT_MIN_STOCK&&free>=qty){
    if(next[id]){delete next[id];changed=true}
    continue;
   }
   const record=next[id];
-  if(record&&record.free!=null&&Number.isFinite(Number(record.free))&&free>=Number(record.free)&&!(Number.isFinite(Number(record.qty))&&qty>Number(record.qty)))continue;
+  const countedFree=countedSaleFree(record);
+  if(countedFree!==null&&free>=countedFree&&!(Number.isFinite(Number(record.qty))&&qty>Number(record.qty)))continue;
   rows.push({p,warehouseKey:recountWarehouseKey(p),qty,free,book,warehouse,reserve,days:forecast.stockDays(free),alertId:'recount:'+id+':'+(free?'low':'zero')});
  }
  if(changed)updateCountSettings(next,now);
@@ -353,7 +364,7 @@ window.confirmWeekCount=function(encoded,book,warehouse,reserve){
  if(!serverReady()||typeof requireWarehouseEditReady==='function'&&!requireWarehouseEditReady())return;
  const id=decodeURIComponent(encoded),x=recountRows().find(r=>String(r.p.id)===id);
  if(!x&&readSharedMap(COUNTED_KEY)[id])return;
- if(!x||x.book!==book||x.warehouse!==warehouse||x.reserve!==reserve){
+ if(!x||x.book!==book||x.reserve!==reserve){
   window.openStockAlerts('recount');return alert('Остаток изменился. Проверьте количество ещё раз.');
  }
  updateCountSettings({...readSharedMap(COUNTED_KEY),[id]:{at:Date.now(),resetAt:safeNum(sharedSettings()?.[COUNT_RESET_KEY]),name:String(x.p.name||'')+(x.p.variantLabel?' · '+String(x.p.variantLabel):''),book:x.book,warehouse:x.warehouse,reserve:x.reserve,free:x.free,qty:x.qty,warehouseKey:x.warehouseKey}});
