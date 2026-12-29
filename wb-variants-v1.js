@@ -161,6 +161,7 @@ if(typeof originalOpenMarketplaceLink==='function')window.openMarketplaceLink=fu
   if(!['WB','WB2','WB3'].includes(String(market)))return;
   const suggestions=document.getElementById('linkSuggestions');if(!suggestions)return;
   const panel=document.createElement('div');panel.id='wbVariantLinkPanel';panel.className='item';panel.style.marginBottom='10px';suggestions.before(panel);
+  if(market==='WB3'&&feedKey){panel.textContent='Выберите товар склада по названию. Текущая карточка WB3 и размер будут проверены по самому заказу.';return;}
   loadPendingWbVariants();
 };
 

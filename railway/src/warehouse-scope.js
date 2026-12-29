@@ -20,7 +20,7 @@ export function withWarehouseScopePage(page, { inferno = false, enabled = false 
   page=guardEnd<0?page.replace('<head>','<head>'+setup):page.slice(0,guardEnd+9)+setup+page.slice(guardEnd+9);
   if (inferno) {
     page = page.replace('<title>Склад — MVP</title>', '<title>Инферно · склад</title>');
-    page = page.replace('<script>initOwnerAuth();</script>', '<script src="./wb3-profile.js?v=20261102"></script><script src="./wb3-orders-v1.js?v=20261102"></script><script>initOwnerAuth();</script>');
+    page = page.replace('<script>initOwnerAuth();</script>', '<script src="./wb3-profile.js?v=20261102"></script><script src="./wb3-orders-v1.js?v=20261229-order-market"></script><script>initOwnerAuth();</script>');
   }
   return page;
 }

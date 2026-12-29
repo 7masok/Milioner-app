@@ -6,6 +6,8 @@ import { hydrateWarehouseReservations, replaceWarehouseReservations } from './wa
 import { hydrateWarehouseProducts } from './warehouse-products.js';
 import { warehousePayloadForStorage } from './warehouse-document.js';
 import { wbOrderIsActive } from './wb-status.js';
+import { config } from './config.js';
+import { wb3OrderProduct } from './wb3-order-model.js';
 
 function parsePayload(raw) {
   try { return JSON.parse(String(raw || '{}')); } catch { return {}; }
@@ -88,19 +90,22 @@ export async function reconcileWbReservations(market, _syncedSince) {
 
     // Do not limit by sync timestamp. We need the complete current WB order
     // state to know which reservations are still active.
-    const orderRows = await client.query(`SELECT o.order_id,o.entry_id,o.status,o.state,o.creation_date,o.updated_at,o.qty,l.product_id
+    const wb3=config.storeProfile==='WB3'&&market==='WB';
+    const orderRows = await client.query(`SELECT o.order_id,o.entry_id,o.status,o.state,o.creation_date,o.updated_at,o.qty,l.product_id${wb3?',o.sku,o.raw_json':''}
       FROM marketplace_order_lines o
       LEFT JOIN product_links l ON l.market=o.market AND l.sku=o.sku
       WHERE o.market=$1
       ORDER BY o.creation_date,o.order_id,o.entry_id`, [market]);
 
     const state = parsePayload(stored.rows[0].payload);
+    if(wb3)await hydrateWarehouseProducts(client,state);
     await hydrateWarehouseReservations(client, state);
     const current = Array.isArray(state.reservations) ? state.reservations : [];
     const expected = new Map();
     let unlinked = 0;
 
     for (const row of orderRows.rows) {
+      if(wb3)row.product_id=wb3OrderProduct(row,state.products||[])?.id||null;
       if (!wbOrderIsActive(row.status, row.state)) continue;
       const qty = Math.max(0, Number(row.qty) || 0);
       if (!row.product_id || qty === 0) {

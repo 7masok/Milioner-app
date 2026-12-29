@@ -35,6 +35,39 @@ export function mergeHistory(previous, next) {
   return next.updatedAt >= previous.updatedAt || next.source === 'feed' ? {...previous,...next,sku:next.sku || previous.sku,barcode:next.barcode || previous.barcode} : previous;
 }
 function rawObject(raw) {try{return typeof raw === 'string' ? JSON.parse(raw) : raw || {};}catch{return {};}}
+export function wb3OrderIdentity(row) {
+  const raw=rawObject(row.rawJson??row.raw_json),order=raw.order||raw,identity=raw.identity||{};
+  return {nmId:String(identity.nmId||order.nmId||row.nmId||'').trim(),
+    chrtId:Number(identity.chrtId||order.chrtId||row.chrtId||0),
+    barcode:String(identity.barcode||order.skus?.[0]||row.barcode||'').trim()};
+}
+// Order identity is immutable for a particular WB unit. A renamed seller
+// article is not a stock alias. A reused old article must not steal an order.
+export function wb3OrderProduct(row,products,{requireActive=true}={}) {
+  const o=wb3OrderIdentity(row),sku=String(row.sku||'').trim();
+  const candidates=products.filter(p=>p.kind!=='variant-group'&&!p.wbRelinkRequired&&
+    (!requireActive||String(p.wb||'').trim()));
+  const identity=p=>{
+    const v=p.wbVariant?.market&&p.wbVariant.market!=='WB'?{}:p.wbVariant||{},i=p.wbIdentity||{};
+    return {invalid:Boolean((v.nmId&&i.nmId&&String(v.nmId)!==String(i.nmId))||(v.chrtId&&i.chrtId&&Number(v.chrtId)!==Number(i.chrtId))),nmId:String(v.nmId||i.nmId||''),chrtId:Number(v.chrtId||i.chrtId||0),
+      barcodes:[v.barcode,...(Array.isArray(v.barcodes)?v.barcodes:[]),i.barcode].filter(Boolean).map(String)};
+  };
+  const stable=candidates.filter(p=>{
+    const i=identity(p);if(i.invalid||!o.nmId||o.nmId!==i.nmId)return false;
+    if(o.chrtId)return o.chrtId===i.chrtId;
+    if(o.barcode)return i.barcodes.includes(o.barcode);
+    return !requireActive;
+  });
+  if(stable.length!==0)return stable.length===1?stable[0]:null;
+  const exact=candidates.filter(p=>sku&&[p.wb,...(Array.isArray(p.wbAliases)?p.wbAliases:[])].some(x=>String(x||'').trim()===sku));
+  if(exact.length!==1)return null;
+  const i=identity(exact[0]);
+  if(i.invalid)return null;
+  if(o.nmId&&i.nmId&&o.nmId!==i.nmId)return null;
+  if(o.chrtId&&i.chrtId&&o.chrtId!==i.chrtId)return null;
+  if(o.barcode&&i.barcodes.length&&!o.chrtId&&!i.barcodes.includes(o.barcode))return null;
+  return exact[0];
+}
 export function combineOrders(nativeRows, historyRows, products = []) {
   const history = new Map(historyRows.map(row => [row.srid,row])), out = [];
   for (const input of nativeRows) {
@@ -47,22 +80,13 @@ export function combineOrders(nativeRows, historyRows, products = []) {
     const amount = Number(row.totalPrice) || 0;
     out.push({...cached,...row,fulfillment:'FBS',srid,source:'fbs',orderStatus:cached?.orderStatus || '',
       currency,priceKnown:Boolean(currency && amount > 0),totalPrice:amount,
-      nmId:String(order.nmId || cached?.nmId || ''),barcode:String(order.skus?.[0] || cached?.barcode || '')});
+      ...wb3OrderIdentity({...cached,rawJson})});
   }
   for (const row of history.values()) out.push({...row,totalPrice:row.unitPrice});
   for (const row of out) {
     if (row.productId) continue;
-    // Exact article or a unique size identity; never fuzzy names or shared carts.
-    let matches = products.filter(p => row.sku && [p.wb,...(p.wbAliases || [])].some(x => String(x || '') === row.sku));
-    if (!matches.length) matches = products.filter(p => {
-      const v=p.wbVariant || {}, nm=String(v.nmId || p.wbIdentity?.nmId || p.variantNmId || '');
-      if (!nm || nm !== row.nmId) return false;
-      if (row.chrtId) return Number(v.chrtId || p.wbIdentity?.chrtId) === row.chrtId;
-      if (row.barcode) return [v.barcode,...(v.barcodes || [])].includes(row.barcode);
-      return products.filter(x=>String(x.wbVariant?.nmId || x.wbIdentity?.nmId || x.variantNmId || '')===nm).length===1;
-    });
-    if (matches.length === 1) row.productId=String(matches[0].id);
-    if (row.productId) row.productName=matches[0].name || row.productName;
+    const product=wb3OrderProduct(row,products,{requireActive:row.source==='fbs'});
+    if(product){row.productId=String(product.id);row.productName=product.name||row.productName;}
   }
   return out.sort((a,b)=>b.creationDate-a.creationDate || String(a.orderId).localeCompare(String(b.orderId),'en'));
 }

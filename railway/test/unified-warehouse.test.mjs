@@ -37,6 +37,7 @@ async function fixture(t,numberShipments){
    return Response.json({ok:true,snapshot:{market:'WB',storeSelection:'WB',storeStarts:'{"WB":"2026-03-01"}',summary:{sources:{WB:{qty:32}}},ordersPartialMarkets:['WB'],yesterday:{market:'WB'}}});
   }
   if(path==='/api/orders')return Response.json({ok:true,orders:[{orderId:'123',productId:'same',market:'WB',creationDate:key==='main'?1:2}]});
+  if(path==='/api/wb-order-link'){assert.equal(key,'inferno');assert.equal(new URL(url).searchParams.get('market'),'WB');assert.equal(new URL(url).searchParams.get('feedKey'),'123:123');return Response.json({ok:true,market:'WB',vendorCode:'new',nmId:123,chrtId:456});}
   if(path==='/api/wb-prices'){assert.equal(new URL(url).searchParams.get('market'),'WB');return Response.json({ok:true,market:'WB',products:[{productId:'same',nmId:'123'}]});}
   throw Error('unexpected '+url);
  };
@@ -120,3 +121,5 @@ test('one metadata response contains all three shops and preserves WB campaign I
  assert.deepEqual(meta.adSetup,[{market:'WB',items:[{id:'12',articles:[123]}]},{market:'WB2',items:[]},{market:'WB3',items:[{id:'12',articles:[123]}]}]);
  assert.deepEqual(f.writes,[]);
 });
+
+test('WB3 old order link is routed to the child database and returned with WB3 market',async t=>{const f=await fixture(t),result=await f.read('/wb-order-link?market=WB3&feedKey=123%3A123');assert.equal(result.ok,true);assert.equal(result.market,'WB3');assert.equal(result.vendorCode,'new');assert.deepEqual(f.writes,[]);});

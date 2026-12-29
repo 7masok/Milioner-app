@@ -1,3 +1,5 @@
+import {wb3OrderProduct} from './wb3-order-model.js';
+import {config} from './config.js';
 import {captureMovementBalance} from './movement-stock-balance.js';
 import {effectiveKaspiRow} from './kaspi-order-content.js';
 import crypto from 'node:crypto';
@@ -134,8 +136,9 @@ export async function reconcileMarketplaceSales(market) {
     await client.query('SELECT pg_advisory_xact_lock($1)', [730021]);
     const stored = await client.query('SELECT payload,revision FROM warehouse_state WHERE id=1 FOR UPDATE');
     if (!stored.rowCount) return { changed: false, market, reason: 'warehouse-not-initialized' };
+    const wb3=config.storeProfile==='WB3'&&market==='WB';
     const rows = await client.query(`SELECT o.order_id,o.entry_id,o.code,o.status,o.state,o.creation_date,o.qty,o.unit_price,
-        o.seller_delivery_cost,o.marketplace_fee,o.fee_source,o.total_price,l.product_id
+        o.seller_delivery_cost,o.marketplace_fee,o.fee_source,o.total_price,l.product_id${wb3?',o.sku,o.raw_json':''}
       FROM marketplace_order_lines o
       LEFT JOIN product_links l ON l.market=o.market AND l.sku=o.sku
       WHERE o.market=$1 AND o.creation_date >= $2
@@ -145,6 +148,7 @@ export async function reconcileMarketplaceSales(market) {
     state.sales = Array.isArray(state.sales) ? state.sales : [];
     state.reservations = Array.isArray(state.reservations) ? state.reservations : [];
     const products = new Map(state.products.map(product => [String(product?.id || ''), product]));
+    if(wb3)for(const row of rows.rows)row.product_id=wb3OrderProduct(row,state.products)?.id||null;
     const changedLots = new Set();
     let restored = 0;
     for (const row of rows.rows) restored += restorePrematureWbSale(state, products, row, market, changedLots);
