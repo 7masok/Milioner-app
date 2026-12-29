@@ -5,6 +5,18 @@ import {splitWarehouses} from '../src/unified-warehouse-model.js';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../../store-selection-v1.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+// Minimal DOM with identity and connectivity: replacing innerHTML detaches
+// controls just as a mobile browser cancels a pending tap on removed nodes.
+function productStoreBox(ctx){
+ let controls=[],writes=0;
+ const box={classList:{add(){}},setAttribute(){},querySelectorAll(){return controls;},get writes(){return writes;},
+  set innerHTML(value){writes++;for(const b of controls)b.isConnected=false;controls=[...value.matchAll(/data-store-select="([^"]+)"/g)].map(([_,market])=>{
+   let attrs=new Map([['aria-pressed','false']]),classes=new Set(['market-tab']);
+   return {dataset:{storeSelect:market},isConnected:true,classList:{contains:key=>classes.has(key),toggle(key,on){on?classes.add(key):classes.delete(key);}},getAttribute:key=>attrs.get(key),setAttribute:(key,val)=>attrs.set(key,val),finishTap(){if(this.isConnected)ctx.toggleStoreSelection('products',market);}};
+  });}
+ };
+ return box;
+}
 function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommendations=[]}={}){
  const elements=new Map(),requests=[],calls={renders:0};
  const element={innerHTML:'',classList:{add(){},toggle(){}},setAttribute(){}};elements.set('orderStoreSelection',{...element});
@@ -46,8 +58,8 @@ test('five independent store buttons toggle without a navigation, parent WB cate
 });
 test('single missing-link shop selection never merges WB1 and WB3 with identical seller codes',()=>{
  const f=fixture(),ctx=f.ctx;const [main,child]=ctx.state.products;main.wb=child.wb3='SHARED';
- f.elements.set('productStoreTabs',{innerHTML:'',classList:{add(){}},setAttribute(){}});
- const active=()=>[...f.elements.get('productStoreTabs').innerHTML.matchAll(/aria-pressed="true" data-store-select="([^"]+)"/g)].map(m=>m[1]);
+ f.elements.set('productStoreTabs',productStoreBox(ctx));
+ const active=()=>f.elements.get('productStoreTabs').querySelectorAll().filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.dataset.storeSelect);
  ctx.paintStoreSelection('products',f.elements.get('productStoreTabs'));
  assert.deepEqual(active(),[]);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);assert.equal(ctx.productMatchesSelectedStores(child,'products'),true);
  ctx.toggleStoreSelection('products','WB3');assert.deepEqual(active(),['WB3']);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);assert.equal(ctx.productMatchesSelectedStores(child,'products'),false);
@@ -56,6 +68,22 @@ test('single missing-link shop selection never merges WB1 and WB3 with identical
  ctx.toggleStoreSelection('products','WB');assert.deepEqual(active(),[]);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);
  assert.equal(ctx.productMatchesSelectedStores(child,'products'),true);assert.equal(f.requests.length,0);
  assert.deepEqual([...ctx.selectedStoreIds('products')],['Kaspi','WB','WB2','WB3','Ozon']);assert.deepEqual([...ctx.selectedStoreIds('home')],['Kaspi','WB','WB2','Ozon']);
+});
+test('mobile tap survives background updates and a filled local-storage quota',()=>{
+ const f=fixture(),ctx=f.ctx,box=productStoreBox(ctx);f.elements.set('productStoreTabs',box);
+ const pending=[];let renders=0;ctx.productUiFrame=fn=>pending.push(fn);ctx.renderProducts=()=>{renders++;ctx.paintStoreSelection('products',box);};
+ ctx.paintStoreSelection('products',box);
+ const [kaspi,wb1,wb2]=box.querySelectorAll();
+ // Touch starts on Kaspi, background refresh runs before release.
+ for(let i=0;i<5;i++)ctx.paintStoreSelection('products',box);
+ assert.equal(box.querySelectorAll()[0],kaspi);assert.equal(box.writes,1);
+ ctx.localStorage.setItem=()=>{throw new Error('QuotaExceededError');};
+ kaspi.finishTap();assert.equal(kaspi.getAttribute('aria-pressed'),'true');assert.equal(ctx.productMissingStore(),'Kaspi');
+ ctx.paintStoreSelection('products',box);assert.equal(box.querySelectorAll()[0],kaspi);
+ kaspi.finishTap();assert.equal(kaspi.getAttribute('aria-pressed'),'false');assert.equal(ctx.productMissingStore(),'');
+ wb1.finishTap();wb2.finishTap();assert.equal(wb1.getAttribute('aria-pressed'),'false');assert.equal(wb2.getAttribute('aria-pressed'),'true');assert.equal(ctx.productMissingStore(),'WB2');
+ assert.equal(pending.length,1);pending.shift()();assert.equal(renders,1);assert.equal(box.writes,1);
+ assert.equal(f.requests.length,0);ctx.toggleProductUnlinkedOnly();assert.equal(ctx.productMissingStore(),'');assert.equal(wb2.getAttribute('aria-pressed'),'false');
 });
 test('product photos use each warehouse catalog even when both shops use the same seller code',async()=>{
  const wb1='https://basket-01.wbbasket.ru/wb1.webp',wb3='https://basket-03.wbbasket.ru/wb3.webp';
