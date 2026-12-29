@@ -377,3 +377,36 @@ test('packaging has an independent notification tab and opening it does not ackn
  assert.equal(f.saves,0);
  assert.equal(f.state.settings.warehouseReleaseAlertAcknowledged,undefined);
 });
+
+test('recount sort renders date, name and available quantity in both directions without changing stock',()=>{
+ const f=weekFixture(),now=Date.now(),key='milioner_recount_first_seen_v1';
+ f.state.products=[{id:'a',name:'Яблоко',stock:1},{id:'inferno:b',name:'Банан',stock:3},{id:'c',name:'Абрикос',stock:2}];
+ f.state.reservations=[{productId:'c',qty:2,active:true}];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.stored.set(key,JSON.stringify({'recount:a:low':now-1000,'recount:inferno:b:low':now-3000,'recount:c:zero':now-2000}));
+ f.window.openStockAlerts('recount');
+ const order=(...names)=>{const indexes=names.map(name=>f.sheet.indexOf(name));assert.ok(indexes.every((x,i)=>x>=0&&(!i||x>indexes[i-1])),f.sheet)};
+ const before=JSON.stringify(f.state),saves=f.saves;
+ assert.match(f.sheet,/По дате/);assert.match(f.sheet,/По алфавиту/);assert.match(f.sheet,/По количеству \(свободно\)/);
+ order('Яблоко','Абрикос','Банан');f.window.toggleRecountSortDirection();order('Банан','Абрикос','Яблоко');
+ f.window.setRecountSort('name');order('Абрикос','Банан','Яблоко');f.window.toggleRecountSortDirection();order('Яблоко','Банан','Абрикос');
+ f.window.setRecountSort('qty');order('Абрикос','Яблоко','Банан');f.window.toggleRecountSortDirection();order('Банан','Яблоко','Абрикос');
+ assert.equal(JSON.stringify(f.state),before);assert.equal(f.saves,saves);
+ f.window.setRecountWarehouse('main');order('Яблоко','Абрикос');assert.doesNotMatch(f.sheet,/Банан/);
+ f.window.openStockAlerts('recount-history');assert.doesNotMatch(f.sheet,/count-sort-tools/);
+ f.window.setRecountWarehouse('all');order('Банан','Яблоко','Абрикос');
+ assert.match(f.sheet,/value="qty" selected/);
+ assert.equal(JSON.parse(f.stored.get('milioner_recount_sort_v1')).direction,'desc');
+});
+
+test('recount date keeps first observed time, removes resolved alerts and records a new shortage',()=>{
+ const f=weekFixture(),now=Date.now(),key='milioner_recount_first_seen_v1';
+ f.state.products=[{id:'a',name:'А',stock:1},{id:'b',name:'Б',stock:5}];
+ f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.stored.set(key,JSON.stringify({'recount:a:low':now-60000}));
+ f.window.openStockAlerts('recount');
+ assert.equal(JSON.parse(f.stored.get(key))['recount:a:low'],now-60000);
+ f.state.products[1].stock=2;f.window.openStockAlerts('recount');
+ const times=JSON.parse(f.stored.get(key));assert.ok(times['recount:b:low']>=now);assert.equal(times['recount:a:low'],now-60000);
+ f.state.products[0].stock=5;f.window.openStockAlerts('recount');assert.equal(JSON.parse(f.stored.get(key))['recount:a:low'],undefined);
+ f.state.products[0].stock=1;f.window.openStockAlerts('recount');assert.ok(JSON.parse(f.stored.get(key))['recount:a:low']>=now);
+});
