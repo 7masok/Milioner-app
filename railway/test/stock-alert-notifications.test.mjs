@@ -410,3 +410,32 @@ test('recount date keeps first observed time, removes resolved alerts and record
  f.state.products[0].stock=5;f.window.openStockAlerts('recount');assert.equal(JSON.parse(f.stored.get(key))['recount:a:low'],undefined);
  f.state.products[0].stock=1;f.window.openStockAlerts('recount');assert.ok(JSON.parse(f.stored.get(key))['recount:a:low']>=now);
 });
+
+test('recount and its history share a search by name, article or barcode without changing warehouse filters',()=>{
+ const f=weekFixture(),now=Date.now();
+ f.state.products=[{id:'a',name:'Ёлка зелёная',stock:2,wb:'SKU-100',barcode:'123456789'},{id:'inferno:b',name:'Синяя Ёлка',stock:1,wb:'SKU-200'}, {id:'c',name:'Другой товар',stock:1}];
+ f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.state.settings.warehouseCountHistory={
+  old:{kind:'inventory',productId:'a',name:'Старое название',at:now-1000,warehouseKey:'main',scope:'sale',before:2,after:2},
+  gone:{kind:'inventory',productId:'gone',name:'Удалённый товар',at:now-2000,warehouseKey:'main',scope:'sale',before:1,after:0},
+  other:{kind:'inventory',productId:'inferno:b',name:'Синяя Ёлка',at:now-3000,warehouseKey:'inferno',scope:'sale',before:1,after:1}
+ };
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/id="countSearch"/);assert.match(f.sheet,/Очистить поиск/);
+ const saves=f.saves,before=JSON.stringify(f.state);
+ const rows=[{dataset:{countSearch:'елка зеленая sku-100 123456789'}},{dataset:{countSearch:'синяя елка sku-200'}},{dataset:{countSearch:'другой товар'}}],empty={},input={value:'ЕЛКА зеленая'};
+ const sheet={querySelectorAll:()=>rows,dataset:{}};f.ctx.document.getElementById=id=>id==='sheet'?sheet:id==='countSearchEmpty'?empty:id==='countSearch'?input:id==='stockAlertStyle'?{}:null;
+ const initial=f.sheet;
+ f.window.filterRecountSearch(input.value);assert.deepEqual(rows.map(x=>x.hidden),[false,true,true]);assert.equal(empty.hidden,true);assert.equal(f.sheet,initial);
+ f.window.filterRecountSearch('SKU-200');assert.deepEqual(rows.map(x=>x.hidden),[true,false,true]);
+ f.window.filterRecountSearch('123456789');assert.deepEqual(rows.map(x=>x.hidden),[false,true,true]);
+ f.window.filterRecountSearch('нет совпадений');assert.equal(empty.hidden,false);
+ f.window.clearRecountSearch();assert.equal(input.value,'');assert.deepEqual(rows.map(x=>x.hidden),[false,false,false]);assert.equal(f.saves,saves);assert.equal(JSON.stringify(f.state),before);
+ f.window.filterRecountSearch('123456789');f.window.openStockAlerts('recount-history');
+ assert.match(f.sheet,/value="123456789"/);assert.match(f.sheet,/data-count-search="старое название елка зеленая[^"]*123456789"/);
+ assert.match(f.sheet,/data-count-search="удаленный товар" hidden/);
+ assert.match(f.sheet,/data-count-search="синяя елка[^"]*" hidden/);
+ f.window.filterRecountSearch('удалённый');f.window.openStockAlerts('recount-history');assert.match(f.sheet,/data-count-search="удаленный товар"><div/);
+ f.window.setRecountWarehouse('inferno','recount-history');assert.doesNotMatch(f.sheet,/старое название|удаленный товар/i);assert.match(f.sheet,/id="countSearchEmpty">Товары не найдены/);
+ f.window.openStockAlerts('active');assert.doesNotMatch(f.sheet,/id="countSearch"/);
+});

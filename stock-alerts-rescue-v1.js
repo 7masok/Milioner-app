@@ -123,6 +123,7 @@ function ensureStyle(){if(document.getElementById('stockAlertStyle'))return;cons
 .count-history-nav{margin:0 0 8px;min-height:36px;font-size:12px;color:var(--accent,#111)}
 .count-recount-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 8px}.count-recount-tools .btn{margin:0;min-width:0;min-height:36px;font-size:12px}
 .count-sort-tools{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:6px;margin:0 0 8px}.count-sort-tools select,.count-sort-tools .btn{min-width:0;width:100%;margin:0;min-height:36px;font-size:12px}.count-sort-tools select{padding:5px 9px}.count-sort-tools .btn{font-size:18px;padding:2px}
+.count-search-tools{position:relative;margin:0 0 9px}.count-search-tools input{width:100%;min-height:40px;padding:8px 43px 8px 11px;border:2px solid #14965c;border-radius:11px;background:#effaf3;color:#125a37;box-shadow:0 0 0 2px #d7f3e2;font-size:14px}.count-search-tools input::-webkit-search-cancel-button{display:none}.count-search-tools input::placeholder{color:#0d7045;opacity:1}.count-search-tools input:focus{outline:none;border-color:#087443;box-shadow:0 0 0 3px #c4efd4}.count-search-tools button{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:#d7f3e2;color:#087443;font-size:22px;padding:0}.count-search-tools input:placeholder-shown+button{visibility:hidden}#sheet [data-count-search][hidden],#sheet #countSearchEmpty[hidden]{display:none!important}
 .count-history-card{padding:9px 10px;margin:0 0 6px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:12px;line-height:1.4}
 .count-history-head{display:flex;justify-content:space-between;gap:9px;align-items:flex-start}
 .count-history-head b{min-width:0;overflow-wrap:anywhere;font-size:13px}
@@ -146,7 +147,30 @@ const COUNT_HISTORY_KEY='warehouseCountHistory';
 const COUNT_HISTORY_RESET_KEY='warehouseCountHistoryResetAt';
 const COUNT_HISTORY_MS=7*86400000;
 const RECOUNT_MIN_STOCK=3,RECOUNT_HORIZON_DAYS=7;
-let recountWarehouse='all';
+let recountWarehouse='all',recountSearchText='';
+function countSearchNormalize(value){return String(value??'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');}
+function countSearchHay(row){
+ const p=row.p||findProduct(row.productId);
+ const product=p?(typeof productSearchHaystack==='function'?productSearchHaystack(p):[p.name,p.kaspi,p.wb,p.wb2,p.wb3,p.ozon].filter(Boolean).join(' ')):'';
+ return countSearchNormalize([row.name,p?.name,p?.variantLabel,product,p?.barcode,p?.variantBarcode,p?.wbVariant?.barcode,...(Array.isArray(p?.barcodes)?p.barcodes:[])].filter(Boolean).join(' '));
+}
+function countSearchMatches(hay,query=recountSearchText){return countSearchNormalize(query).split(' ').every(word=>hay.includes(word));}
+function countSearchAttrs(row){const hay=countSearchHay(row);return ' data-count-search="'+escText(hay)+'"'+(countSearchMatches(hay)?'':' hidden');}
+function countSearchTools(){return '<div class="count-search-tools"><input type="search" id="countSearch" aria-label="Поиск товара" placeholder="Название, артикул или штрихкод" autocomplete="off" value="'+escText(recountSearchText)+'" oninput="filterRecountSearch(this.value)"><button type="button" aria-label="Очистить поиск" onclick="clearRecountSearch()">×</button></div>';}
+window.filterRecountSearch=function(value){
+ recountSearchText=String(value??'');
+ const sheet=document.getElementById('sheet'),empty=document.getElementById('countSearchEmpty');
+ if(!sheet||!empty)return;
+ let found=false;
+ for(const card of sheet.querySelectorAll('[data-count-search]')){
+  card.hidden=!countSearchMatches(card.dataset.countSearch||'');if(!card.hidden)found=true;
+ }
+ empty.hidden=found;
+};
+window.clearRecountSearch=function(){
+ const input=document.getElementById('countSearch');if(input)input.value='';
+ window.filterRecountSearch('');
+};
 const RECOUNT_SORT_KEY='milioner_recount_sort_v1',RECOUNT_FIRST_SEEN_KEY='milioner_recount_first_seen_v1';
 const recountSortOptions=[['date','По дате'],['name','По алфавиту'],['qty','По количеству (свободно)']];
 function recountSort(){
@@ -255,7 +279,7 @@ function countHistoryCard(r){
  const ack=r.kind==='ack',delta=ack?0:(r.before!=null&&r.after!=null?Number(r.after)-Number(r.before):Number(r.delta));
  const label=ack?'Посчитал · без изменения остатка':r.scope==='at_warehouse'?'Инвентаризация · на складе':'Инвентаризация · в продаже';
  const numbers=ack?(r.book!=null?'По учёту '+qty(r.book)+' · на складе '+qty(r.warehouse)+' · резерв '+qty(r.reserve)+' · ':'')+'Свободно '+qty(r.free)+' шт.':(r.before!=null&&r.after!=null?qty(r.before)+' → '+qty(r.after)+' шт.': 'Изменение остатка')+(Number.isFinite(delta)?' · '+(delta>0?'+':'')+qty(delta)+' шт.':'');
- return '<div class="item count-history-card"><div class="count-history-head"><b>'+escText(r.name||findProduct(r.productId)?.name||'Товар больше не в каталоге')+'</b><span>'+escText(at)+'</span></div><div class="muted">'+label+(r.pending?' · ожидает сохранения':'')+'</div><div>'+escText(numbers)+'</div></div>';
+ return '<div class="item count-history-card"'+countSearchAttrs(r)+'><div class="count-history-head"><b>'+escText(r.name||findProduct(r.productId)?.name||'Товар больше не в каталоге')+'</b><span>'+escText(at)+'</span></div><div class="muted">'+label+(r.pending?' · ожидает сохранения':'')+'</div><div>'+escText(numbers)+'</div></div>';
 }
 
 function recountRows(){
@@ -295,7 +319,7 @@ function recountRows(){
 }
 function recountCard(x){
  const pid=encodedAlertArg(x.p.id),days=x.free===0?'Нет запаса':x.free>=x.qty?x.free+' шт.':x.days<0.1?'< 0,1 дня':Number(x.days.toFixed(1)).toLocaleString('ru-RU')+' дн.';
- return `<div class="item stock-alert-card release-compact" style="cursor:default;border-left-color:${x.free?'#cf8000':'#c62828'}">
+ return `<div class="item stock-alert-card release-compact"${countSearchAttrs(x)} style="cursor:default;border-left-color:${x.free?'#cf8000':'#c62828'}">
  <div class="release-title" style="justify-content:space-between;cursor:default"><span>${escText(x.p.name)}${typeof productWarehouses==='function'&&recountWarehouse==='all'?'<small class="muted" style="display:block;font-weight:400">'+escText(recountWarehouseLabel(x.warehouseKey))+'</small>':''}</span><b style="white-space:nowrap;color:${x.free?'#915500':'#b22121'}">${days}</b></div>
  <div class="release-stats"><span>По учёту <b>${x.book} шт.</b></span><span>На складе <b>${x.warehouse} шт.</b></span>
  <span>В резерве <b>${x.reserve} шт.</b></span><span>Нужно на 7 дн. <b>${x.qty} шт.</b></span>
@@ -427,7 +451,9 @@ window.openStockAlerts=function(view='active'){
  const historyButton=isCount||isHistory?'<button type="button" class="btn full count-history-nav" onclick="openStockAlerts(\''+(isHistory?'recount':'recount-history')+'\')">'+(isHistory?'← К пересчёту':'История за 7 дней · '+visibleHistory.length)+'</button>':'';
  const historyNav=isCount?'<div class="count-recount-tools">'+historyButton+'<button type="button" class="btn" onclick="resetWeekCounts()">Сброс'+(recountWarehouse==='all'?'':' всех')+'</button></div>':historyButton;
  const body=isPackaging?(window.packagingAlertPanel?.()||''):isHistory?visibleHistory.map(countHistoryCard).join(''):isCount?visibleCounts.map(recountCard).join(''):isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('')+(alerts.some(x=>!x.kind)?releaseToolbar():'');
- showSheet('<h3>Уведомления</h3>'+tabs+warehouseTools+historyNav+(isCount?recountSortTools():'')+(body||`<div class="empty">${isHistory?'За последние 7 дней нет сохранённых пересчётов.':isCount?'Нет товаров для пересчёта.':isHidden?'Скрытых предупреждений нет.':'Сейчас нет активных предупреждений.'}</div>`));
+ const searchable=isCount||isHistory,searchRows=isCount?visibleCounts:visibleHistory;
+ const searchResults=searchable&&searchRows.length?'<div class="empty" id="countSearchEmpty"'+(searchRows.some(row=>countSearchMatches(countSearchHay(row)))?' hidden':'')+'>Товары не найдены.</div>':'';
+ showSheet('<h3>Уведомления</h3>'+tabs+warehouseTools+historyNav+(isCount?recountSortTools():'')+(searchable?countSearchTools():'')+(body||`<div class="empty">${isHistory?'За последние 7 дней нет сохранённых пересчётов.':isCount?'Нет товаров для пересчёта.':isHidden?'Скрытых предупреждений нет.':'Сейчас нет активных предупреждений.'}</div>`)+searchResults);
  const sheet=document.getElementById('sheet');if(sheet?.dataset){if(isCount||isHistory)sheet.dataset.stockAlertPinned='1';else delete sheet.dataset.stockAlertPinned;}
 };
 window.hideStockAlert=function(pid){hideAlert(String(pid))};
