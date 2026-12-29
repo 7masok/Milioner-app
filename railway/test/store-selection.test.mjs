@@ -15,7 +15,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommen
   document:{getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[]},
   state:{products:[{id:'main',wb:'MAIN',stock:6},{id:'inferno:child',wb3:'CHILD',stock:6,wbVariant:{nmId:'123',chrtId:456}}],settings:{},purchases:[],movements:[],wbOrderFeed:[]},
   productWarehouseFilter:'all',
-  MILLIONER_API:'https://warehouse.test',selectedOrderMarket:'all',selectedWbAccount:'all',orderPage:1,productPage:1,productFboOnly:false,productUnlinkedOnly:false,
+  MILLIONER_API:'https://warehouse.test',selectedOrderMarket:'all',selectedWbAccount:'all',orderPage:1,productPage:1,productFboOnly:false,productUnlinkedOnly:false,productUiFrame:fn=>fn(),
   fetch:async(url,options)=>{requests.push({url,options});const data={ok:true,fetchedAt:1,sizes:{'123:456':{quantity:12}},items:{}};if(url.includes('/card-groups'))data.cards=photoCards?.[new URL(url).searchParams.get('market')]||[];return Response.json(data);},
   productCard:()=>'<div class="item row"><div class="grow"><div class="name">Товар</div></div></div>',
   esc:value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;'),
@@ -29,7 +29,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommen
   alert:m=>{throw Error(m);},setTimeout,clearTimeout,setInterval:()=>1,
  };
  ctx.window=ctx;vm.createContext(ctx);
- vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function refreshProductLinkControls(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function toggleProductLinkSort('))+'\n'+html.slice(html.indexOf('function productMatchesStore('),html.indexOf('function productStoreEmptyText(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function createProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function marketplaceSkuOwner('),html.indexOf('function applyEditedMarketplaceSku(')),ctx);
@@ -44,9 +44,18 @@ test('five independent store buttons toggle without a navigation, parent WB cate
  assert.equal(ctx.selectedOrderMarket,'all');assert.equal(f.calls.renders,2);
  const reload=fixture(f.saved);assert.deepEqual([...reload.ctx.selectedStoreIds('home')],['Kaspi','WB2','Ozon','WB3']);
 });
-test('identical vendor codes in WB1 and WB3 never merge the product catalogs',()=>{
- const f=fixture();for(const m of ['Kaspi','WB','WB2','Ozon'])f.ctx.toggleStoreSelection('products',m);f.ctx.toggleStoreSelection('products','WB3');
- assert.equal(f.ctx.productMatchesSelectedStores(f.ctx.state.products[0],'products'),false);assert.equal(f.ctx.productMatchesSelectedStores(f.ctx.state.products[1],'products'),true);
+test('single missing-link shop selection never merges WB1 and WB3 with identical seller codes',()=>{
+ const f=fixture(),ctx=f.ctx;const [main,child]=ctx.state.products;main.wb=child.wb3='SHARED';
+ f.elements.set('productStoreTabs',{innerHTML:'',classList:{add(){}},setAttribute(){}});
+ const active=()=>[...f.elements.get('productStoreTabs').innerHTML.matchAll(/aria-pressed="true" data-store-select="([^"]+)"/g)].map(m=>m[1]);
+ ctx.paintStoreSelection('products',f.elements.get('productStoreTabs'));
+ assert.deepEqual(active(),[]);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);assert.equal(ctx.productMatchesSelectedStores(child,'products'),true);
+ ctx.toggleStoreSelection('products','WB3');assert.deepEqual(active(),['WB3']);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);assert.equal(ctx.productMatchesSelectedStores(child,'products'),false);
+ ctx.toggleStoreSelection('products','WB');assert.deepEqual(active(),['WB']);assert.equal(ctx.productMatchesSelectedStores(main,'products'),false);assert.equal(ctx.productMatchesSelectedStores(child,'products'),true);
+ assert.equal(fixture(f.saved).ctx.productMissingStore(),'WB');
+ ctx.toggleStoreSelection('products','WB');assert.deepEqual(active(),[]);assert.equal(ctx.productMatchesSelectedStores(main,'products'),true);
+ assert.equal(ctx.productMatchesSelectedStores(child,'products'),true);assert.equal(f.requests.length,0);
+ assert.deepEqual([...ctx.selectedStoreIds('products')],['Kaspi','WB','WB2','WB3','Ozon']);assert.deepEqual([...ctx.selectedStoreIds('home')],['Kaspi','WB','WB2','Ozon']);
 });
 test('product photos use each warehouse catalog even when both shops use the same seller code',async()=>{
  const wb1='https://basket-01.wbbasket.ru/wb1.webp',wb3='https://basket-03.wbbasket.ru/wb3.webp';
@@ -135,17 +144,17 @@ test('product analytics include only selected store sources even for a shared pr
  const source=new Map([['shared',{qty:12,profit:600,unitProfit:50,sources:{Ozon:{qty:10,profit:500},WB3:{qty:2,profit:100}}}]]),row=ctx.selectedProductPeriodStats(source).get('shared');assert.equal(row.qty,2);assert.equal(row.profit,100);assert.equal(row.unitProfit,50);assert.deepEqual(Object.keys(row.sources),['WB3']);assert.equal(source.get('shared').qty,12);
 });
 
-test('turning off Ozon clears its hidden FBO-only filter before rendering another store',()=>{
+test('choosing a missing-link store clears the FBO-only filter',()=>{
  const f=fixture();f.ctx.productFboOnly=true;f.ctx.toggleStoreSelection('products','Ozon');assert.equal(f.ctx.productFboOnly,false);
 });
 
 test('WB products awaiting relink remain visible in their own store without selecting Ozon',()=>{
  const p={id:'ring',warehouseAdded:true,name:'Кольцо 3 розовое',wb:'',wbAliases:[],wbRelinkRequired:{oldSku:'Кольцо 3 розовое'}},before=JSON.stringify(p);
- for(const [stores,expected]of [[['WB'],true],[['Kaspi','WB','WB2'],true],[['Ozon'],false],[['WB2'],false],[['WB3'],false],[[],false]]){
+ for(const [stores,expected]of [[['WB'],true],[['Kaspi','WB','WB2'],true],[['Ozon'],true],[['WB2'],true],[['WB3'],true],[[],true]]){
   const f=fixture(new Map([['sklad_stores_v2_products',JSON.stringify(stores)]]));assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),expected,stores.join(','));
  }
  assert.equal(JSON.stringify(p),before);assert.equal(p.wb,'');
- const second={id:'ring2',warehouseAdded:true,wb2RelinkRequired:{oldSku:'old'}};const f=fixture(new Map([['sklad_stores_v2_products','["WB2"]']]));assert.equal(f.ctx.productMatchesSelectedStores(second,'products'),true);assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),false);
+ const second={id:'ring2',warehouseAdded:true,wb2RelinkRequired:{oldSku:'old'}};const f=fixture(new Map([['sklad_stores_v2_products','["WB2"]']]));assert.equal(f.ctx.productMatchesSelectedStores(second,'products'),true);assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),true);
 });
 
 test('unstocked legacy marketplace cards stay outside Products even when all stores or their old WB marker are selected',()=>{
@@ -158,24 +167,24 @@ test('a manually added zero-stock card stays in the catalog and old purchased ze
  const f=fixture(),manual={id:'manual',warehouseAdded:true,wb:'new'},old={id:'old',wb:'old',stock:0};f.ctx.state.products.push(manual,old);f.ctx.state.purchases.push({id:'old-lot',productId:'old',qty:1,remainingQty:0,status:'received'});
  assert.equal(f.ctx.productMatchesSelectedStores(manual,'products'),true);assert.equal(f.ctx.productMatchesSelectedStores(old,'products'),true);
 });
-test('a user-owned size group is visible in WB1 from its child links and variant market without Ozon',()=>{
+test('a user-owned size group with a WB1 child link is excluded only by the WB1 missing-link filter',()=>{
  const f=fixture(new Map([['sklad_stores_v2_products','["WB"]']])),group={id:'ring-group',name:'Кольцо три серебристое',kind:'variant-group',variantMarket:'WB',wb:''},legacy={id:'ring-old',variantGroupId:'ring-group',stock:2},size={id:'ring-size',variantGroupId:'ring-group',wb:'barcode',stock:0};f.ctx.state.products.push(group,legacy,size);
- assert.equal(f.ctx.productMatchesSelectedStores(group,'products'),true);assert.equal(group.wb,'');assert.equal(f.ctx.productMatchesSelectedStores({...group,kind:'simple',variantMarket:''},'products'),false);
- f.ctx.toggleStoreSelection('products','WB');f.ctx.toggleStoreSelection('products','Ozon');assert.equal(f.ctx.productMatchesSelectedStores(group,'products'),false);
+ assert.equal(f.ctx.productMatchesSelectedStores(group,'products'),false);assert.equal(group.wb,'');assert.equal(f.ctx.productMatchesSelectedStores({...group,kind:'simple',variantMarket:''},'products'),false);
+ f.ctx.toggleStoreSelection('products','WB');f.ctx.toggleStoreSelection('products','Ozon');assert.equal(f.ctx.productMatchesSelectedStores(group,'products'),true);
 });
-test('deselecting all product stores shows owned unlinked stock only',()=>{
+test('deselecting all product stores shows all owned catalog products',()=>{
  const f=fixture(new Map([['sklad_stores_v2_products','[]']]));
  assert.equal(f.ctx.productMatchesSelectedStores({id:'owned',warehouseAdded:true},'products'),true);
  assert.equal(f.ctx.productMatchesSelectedStores({id:'external'},'products'),false);
- assert.equal(f.ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,kaspi:'123'},'products'),false);
- assert.equal(f.ctx.productMatchesSelectedStores({id:'alias',warehouseAdded:true,kaspiAliases:['123']},'products'),false);
+ assert.equal(f.ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,kaspi:'123'},'products'),true);
+ assert.equal(f.ctx.productMatchesSelectedStores({id:'alias',warehouseAdded:true,kaspiAliases:['123']},'products'),true);
 });
 
 
 test('legacy manual empty cards and confirmed WB cards survive introduction of ownership flag',()=>{
  const f=fixture(),manual={id:'legacy0000001',name:'Legacy manual',kind:'simple',stock:0},linked={id:'legacy0000002',stock:0,wb:'legacy C',wbIdentity:{nmId:'123',chrtId:456,vendorCode:'legacy C'}};
  for(const p of [manual,linked]){const before=JSON.stringify(p);assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),true);assert.equal(JSON.stringify(p),before);}
- const onlyWb=fixture(new Map([['sklad_stores_v2_products','["WB"]']]));assert.equal(onlyWb.ctx.productMatchesSelectedStores(linked,'products'),true);assert.equal(onlyWb.ctx.productMatchesSelectedStores(manual,'products'),false);
+ const onlyWb=fixture(new Map([['sklad_stores_v2_products','["WB"]']]));assert.equal(onlyWb.ctx.productMatchesSelectedStores(linked,'products'),false);assert.equal(onlyWb.ctx.productMatchesSelectedStores(manual,'products'),true);
  for(const p of [{...linked,id:'recovered-wb1-123'}, {...manual,wbVariant:{nmId:'123'}}, {...linked,wbRelinkRequired:{oldSku:'old'}}, {...manual,warehouseAdded:false}, {...linked,wbIdentity:{nmId:'123',chrtId:456,vendorCode:'other'}}])assert.equal(f.ctx.productMatchesSelectedStores(p,'products'),false);
 });
 
@@ -184,7 +193,9 @@ test('unlinked-only mode includes owned cards with an obsolete SKU independently
  ctx.productUnlinkedOnly=true;
  assert.equal(ctx.productMatchesSelectedStores({id:'owned',warehouseAdded:true,wbRelinkRequired:{oldSku:'old'}},'products'),true);
  assert.equal(ctx.productMatchesSelectedStores({id:'linked',warehouseAdded:true,wb:'new'},'products'),false);
- ctx.toggleStoreSelection('products','Ozon');assert.equal(ctx.productUnlinkedOnly,false);
+ ctx.toggleStoreSelection('products','Ozon');assert.equal(ctx.productUnlinkedOnly,false);assert.equal(ctx.productMissingStore(),'Ozon');
+ ctx.toggleProductUnlinkedOnly();assert.equal(ctx.productUnlinkedOnly,true);assert.equal(ctx.productMissingStore(),'');
+ ctx.toggleProductUnlinkedOnly();assert.equal(ctx.productUnlinkedOnly,false);assert.equal(ctx.productMissingStore(),'');
 });
 
 function productCreation(selection, overrides={}){
@@ -495,7 +506,7 @@ test('product summary follows Main, Baystore, Inferno and All without changing d
  ctx.state.wbOrderFeed=[{market:'WB3',lines:[{productId:'inferno:child',qty:1}]}];
  const stats={products:ctx.state.products,stockMap:new Map([['main',48],['bay',145],['inferno:child',3]]),physicalMap:new Map([['main',50],['bay',150],['inferno:child',3]]),reservedMap:new Map([['main',2],['bay',5]]),atWarehouseMap:new Map(),atWarehouseCostMap:new Map(),costLotsMap:new Map(),transitMap:new Map([['main',10],['bay',20]])};
  ctx.productRenderStatsCache=stats;
- const profits=new Map([['main',{qty:2,unitProfit:4,sources:{Ozon:{qty:2,profit:8}}}],['bay',{qty:2,unitProfit:10,sources:{Ozon:{qty:2,profit:20}}}],['inferno:child',{qty:1,unitProfit:2}]]);
+ const profits=new Map([['main',{qty:2,unitProfit:4,sources:{Ozon:{qty:2,profit:8}}}],['bay',{qty:2,unitProfit:10,sources:{Ozon:{qty:2,profit:20}}}],['inferno:child',{qty:1,unitProfit:2,sources:{WB3:{qty:1,profit:2}}}]]);
  const ids=['productStockQty','productReservedQty','productInboundQty','productStockCost','productStockProfit','productToBuyerQty','productToBuyerProfit'];
  for(const id of [...ids,'productToBuyerProfitCoverage','productFboQty'])elements.set(id,{});
  const visible=()=>ids.map(id=>elements.get(id).textContent);
@@ -509,9 +520,10 @@ test('product summary follows Main, Baystore, Inferno and All without changing d
  assert.deepEqual([...ctx.reserveBreakdown(true,true)].map(x=>x.stockUnits),[5]);
  assert.deepEqual([...ctx.marketplaceToBuyerSnapshot(true).marketProductQtyMap.keys()],['bay']);
  ctx.setProductWarehouseFilter('inferno');render();
- assert.deepEqual(visible(),['3 шт.','0 шт.','0 шт.','6','6','0 шт.','0']);
+ assert.deepEqual(visible(),['3 шт.','0 шт.','0 шт.','6','6','1 шт.','2']);
  ctx.setProductWarehouseFilter('all');render();
- assert.deepEqual(visible(),['193 шт.','7 шт.','30 шт.','66350','1700','17 шт.','76']);
+ assert.deepEqual(visible(),['196 шт.','7 шт.','30 шт.','66356','1706','18 шт.','78']);
+ const allTotals=visible();ctx.toggleStoreSelection('products','Ozon');render();assert.deepEqual(visible(),allTotals);ctx.toggleStoreSelection('products','Ozon');
  assert.equal(JSON.stringify(ctx.state),before);
 
  const ozon=readFileSync(new URL('../../ozon-fbo-v1.js',import.meta.url),'utf8');
@@ -527,4 +539,13 @@ test('product summary follows Main, Baystore, Inferno and All without changing d
   ctx.setProductWarehouseFilter(warehouse);ctx.updateFboMetric();
   assert.equal(elements.get('productFboQty').textContent,expected);
  }
+});
+
+test('missing link filters use active aliases, ignore obsolete articles, and respect explicit warehouse families',()=>{
+ const {ctx}=fixture();const main={id:'m',warehouseAdded:true,stockWarehouseFamily:'family',kaspiAliases:['K']},copy={id:'inferno:c',warehouseAdded:true,stockWarehouseFamily:'family',wb:'W3'},sameName={id:'other',warehouseAdded:true,name:'same'},obsolete={id:'old',warehouseAdded:true,wb2:'OLD',wb2RelinkRequired:{oldSku:'OLD'}};
+ ctx.state.products.push(main,copy,sameName,obsolete);
+ ctx.toggleStoreSelection('products','Kaspi');assert.equal(ctx.productMatchesSelectedStores(main,'products'),false);assert.equal(ctx.productMatchesSelectedStores(copy,'products'),false);assert.equal(ctx.productMatchesSelectedStores(sameName,'products'),true);
+ ctx.toggleStoreSelection('products','WB3');assert.equal(ctx.productMatchesSelectedStores(main,'products'),false);assert.equal(ctx.productMatchesSelectedStores(copy,'products'),false);
+ ctx.toggleStoreSelection('products','WB2');assert.equal(ctx.productMatchesSelectedStores(obsolete,'products'),true);
+ ctx.toggleStoreSelection('products','WB');assert.equal(ctx.productMatchesSelectedStores(copy,'products'),true);
 });

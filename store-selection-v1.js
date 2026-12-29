@@ -65,6 +65,17 @@
  const stores=['Kaspi','WB','WB2','WB3','Ozon'],labels={Kaspi:'Kaspi',WB:'WB1',WB2:'WB2',WB3:'WB3',Ozon:'Ozon'},fields={Kaspi:'kaspi',WB:'wb',WB2:'wb2',WB3:'wb3',Ozon:'ozon'};
  const initialHome=selectedOrderMarket,initialAccount=selectedWbAccount,legacyInferno=new URLSearchParams(location.search).get('warehouse')==='inferno';
  const defaults=['Kaspi','WB','WB2','Ozon'],selection=new Map();
+ // The Products shop buttons are a missing-link filter, not an analytics scope.
+ const productMissingKey='sklad_product_missing_store_v1';
+ let missingStore=localStorage.getItem(productMissingKey);
+ if(missingStore===null){
+  let saved;try{saved=JSON.parse(localStorage.getItem('sklad_stores_v2_products')||'null')}catch{}
+  missingStore=Array.isArray(saved)&&saved.length===1&&stores.includes(saved[0])?saved[0]:'';
+ }
+ if(!stores.includes(missingStore))missingStore='';
+ if(productUnlinkedOnly)missingStore='';
+ window.productMissingStore=()=>missingStore;
+ window.restoreProductStoreSelection=function(){missingStore='';localStorage.setItem(productMissingKey,'');};
  let purchaseWarehouseFilter=localStorage.getItem('sklad_purchase_warehouse_v1')||'all';
  function purchaseWarehouseOptions(){return [{key:'all',name:'Все склады'},...productWarehouses()];}
  function currentPurchaseWarehouse(){
@@ -91,6 +102,7 @@
  window.selectedStoreIds=function(section='home'){
   // Existing refresh paths use this list only to decide which saved
   // marketplace sources are needed; purchases themselves use accounting locations.
+  if(section==='products')return stores.slice();
   if(section==='purchases'){const scope=currentPurchaseWarehouse();return scope==='all'?stores.slice():scope==='inferno'?['WB3']:defaults.slice();}
   if(!selection.has(section)){let saved;try{saved=JSON.parse(localStorage.getItem('sklad_stores_v2_'+section)||'null')}catch{}
    let fallback=defaults;if(section==='home'&&initialHome!=='all')fallback=initialHome==='WB'?(initialAccount==='all'?['WB','WB2']:[initialAccount]):[initialHome];if(section==='reports'){const old=localStorage.getItem('milioner_report_market_v1');if(stores.includes(old))fallback=[old];}selection.set(section,new Set(Array.isArray(saved)?saved.filter(s=>stores.includes(s)):fallback));}
@@ -121,32 +133,43 @@
  };
  window.productMatchesSelectedStores=function(p,section){
   if(section==='purchases')return matchesPurchaseWarehouse(p);
-  if(section==='products'&&!isWarehouseCatalogProduct(p))return false;
-  if(section==='products'&&productUnlinkedOnly)return productLinkedMarkets(p).length===0;
+  if(section==='products'){
+   if(!isWarehouseCatalogProduct(p))return false;
+   if(!productUnlinkedOnly&&!missingStore)return true;
+   // Explicit warehouse copies are one logical product. An independent
+   // same-name record or seller code is not evidence of a shared link.
+   const family=p.stockWarehouseFamily;
+   const members=family&&productWarehouseFilter==='all'
+    ?(state.products||[]).filter(row=>row.stockWarehouseFamily===family&&warehousePlacementActive(row))
+    :[p];
+   const linked=new Set(members.flatMap(row=>productLinkedMarkets(row)));
+   return productUnlinkedOnly?linked.size===0:!linked.has(missingStore);
+  }
   const ids=selectedStoreIds(section),child=String(p.id||'').startsWith('inferno:');
   if(!child&&defaults.every(m=>ids.includes(m)))return true;
   const rows=p.kind==='variant-group'?[p,...(state.products||[]).filter(row=>String(row.variantGroupId||'')===String(p.id))]:[p];
-  if(section==='products'&&!ids.length)return !rows.some(row=>Object.values(fields).some(field=>Boolean(row[field]||(row[field+'Aliases']||[]).length||row[field+'RelinkRequired']?.oldSku))||row.kind==='variant-group'&&row.variantMarket);
   return ids.some(m=>m==='WB3'?child:!child&&rows.some(row=>Boolean(row[fields[m]]||(row[fields[m]+'Aliases']||[]).length||row[fields[m]+'RelinkRequired']?.oldSku||row.kind==='variant-group'&&row.variantMarket===m)));
  };
  window.paintStoreSelection=function(section,box){
-  if(!box)return;box.classList.add('store-multi-tabs');box.setAttribute('role','group');box.setAttribute('aria-label','Магазины');box.title=section==='products'&&!selectedStoreIds(section).length?'Товары без привязок к магазинам':'';
-  const selected=new Set(selectedStoreIds(section));
+  if(!box)return;box.classList.add('store-multi-tabs');box.setAttribute('role','group');box.setAttribute('aria-label','Магазины');box.title=section==='products'?'Выберите магазин, чтобы увидеть товары без привязки к нему':'';
+  const selected=new Set(section==='products'?(missingStore?[missingStore]:[]):selectedStoreIds(section));
   box.innerHTML=stores.map(m=>'<button type="button" class="market-tab '+(selected.has(m)?'active':'')+'" aria-pressed="'+selected.has(m)+'" data-store-select="'+m+'" '+(section==='home'?'data-market="'+m+'"':section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
  };
- window.restoreProductStoreSelection=function(){
-  selection.set('products',new Set(defaults));
-  localStorage.setItem('sklad_stores_v2_products',JSON.stringify(defaults));
- };
  window.toggleStoreSelection=function(section,market){
-  if(section==='purchases'||!stores.includes(market))return;selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
+  if(section==='purchases'||!stores.includes(market))return;
+  if(section==='products'){
+   missingStore=missingStore===market?'':market;
+   localStorage.setItem(productMissingKey,missingStore);
+   productUnlinkedOnly=false;
+   if(missingStore)productFboOnly=false;
+   productPage=1;rememberProductUi({unlinkedOnly:false,page:1});
+   renderProducts(false);
+   paintStoreSelection(section,document.getElementById('productStoreTabs'));
+   return;
+  }
+  selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
   localStorage.setItem('sklad_stores_v2_'+section,JSON.stringify([...set]));
   if(section==='home'){selectedOrderMarket='all';selectedWbAccount='all';orderPage=1;renderMarketplaceOrders();}
-  if(section==='products'){
-   productUnlinkedOnly=false;
-   rememberProductUi({unlinkedOnly:false});
-   if(!set.has('Ozon'))productFboOnly=false;productPage=1;renderProducts(false);
-  }
   if(section==='reports'){window.renderSelectedStoreReports?.();}
   if(section==='movement')renderMovement();
   paintStoreSelection(section,document.getElementById({home:'orderStoreSelection',products:'productStoreTabs',reports:'reportMarketTabs',movement:'movementStoreSelection'}[section]));
@@ -184,7 +207,7 @@
  // The previous split workspace is no longer exposed in the main interface.
  document.getElementById('warehouseScopeSwitch')?.remove();
  window.switchWarehouseScope=function(){return false;};
- if(new URLSearchParams(location.search).get('warehouse')==='inferno')for(const section of ['home','products','reports','purchases','movement']){selection.set(section,new Set(['WB3']));localStorage.setItem('sklad_stores_v2_'+section,'["WB3"]');}
+ if(new URLSearchParams(location.search).get('warehouse')==='inferno')for(const section of ['home','reports','purchases','movement']){selection.set(section,new Set(['WB3']));localStorage.setItem('sklad_stores_v2_'+section,'["WB3"]');}
  if(new URLSearchParams(location.search).get('warehouse')==='inferno'){const query=new URLSearchParams(location.search);query.delete('warehouse');history.replaceState(null,'',location.pathname+(query.size?'?'+query:'')+(location.hash||''));}
  selectedOrderMarket='all';selectedWbAccount='all';
  paintStoreSelection('home',document.getElementById('orderStoreSelection'));
