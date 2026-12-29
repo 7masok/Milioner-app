@@ -128,3 +128,15 @@ test('WB document type Продажа does not make logistics fourteen extra buy
   assert.ok(!query.includes("trim(f.doc_type)='Продажа'"));
  }finally{await db.close()}
 });
+
+test('old seller article with unique card identity keeps the same cost and sale count in summary and audit',()=>{
+ const products=[{id:'a',payload:{cost:300,wbIdentity:{nmId:'100',vendorCode:'new'}}},{id:'b',payload:{cost:900,wbIdentity:{nmId:'200'}}}];
+ const links=[{market:'WB',sku:'old',productId:'b'}];
+ const financeRows=Array.from({length:14},(_,i)=>({...row(1000+i,'Продажа',String(i+1),{nmId:'100',vendorCode:'old',sku:'unknown',forPay:700,quantity:1,srid:'r'+i}),nm_id:'100',vendor_code:'old'}));
+ const reportRows=[{productId:'',vendorCode:'old',nmId:'100',qty:14,saleQty:14,returnQty:0,netBeforeCost:9800}];
+ const result=reconcileWbReportProducts({market:'WB',reportRows,financeRows,links,products,purchaseRows:[],saleCosts:[]});
+ assert.equal(result[0].productId,'a');assert.equal(result[0].realizedCostKzt,4200);assert.equal(result[0].saleQty,14);
+ const audit=buildWbOperationAudit({market:'WB',rows:financeRows,links,products,allDates:true});
+ assert.equal(audit.products.find(r=>r.productId==='a').totals[0].saleQty,14);
+ assert.equal(audit.units.length,14);
+});

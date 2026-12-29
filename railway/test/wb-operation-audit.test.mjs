@@ -889,3 +889,44 @@ test('all time and year buttons stay on the same product',async()=>{
  assert.equal(f.context.window.fixture.active.product,'p:a');assert.ok(!f.markup.includes('data-audit-mode="ads"'));
  click({auditDays:'365'});await new Promise(r=>setImmediate(r));assert.match(query,/days=365&productId=a/);assert.doesNotMatch(query,/allTime/);
 });
+
+test('renamed standalone WB card retains all old sales and does not merge a different card using the same old article', async () => {
+ const products=[
+  {id:'a',name:'Black',payload:{wbIdentity:{nmId:'100',vendorCode:'new-black',chrtId:'1001'}}},
+  {id:'b',name:'Purple',payload:{wbIdentity:{nmId:'200',vendorCode:'new-purple',chrtId:'2001'}}}
+ ];
+ const links=[{market:'WB',sku:'new-black',productId:'a'},{market:'WB',sku:'new-purple',productId:'b'},
+  {market:'WB',sku:'old',productId:'b'},{market:'WB',sku:'old-barcode',productId:'b'}];
+ const rows=Array.from({length:16},(_,i)=>row(1200+i,'Продажа',{
+   vendorCode:i<14?'old':'new-black',nmId:'100',sku:i<14?'old-barcode':'new-barcode',shkId:String(5000+i),srid:'sale-'+i,size:'0',forPay:700
+ },{vendor_code:i<14?'old':'new-black',nm_id:'100'}));
+ rows.push(row(1300,'Продажа',{vendorCode:'old',nmId:'200',sku:'purple-unknown',shkId:'9000',srid:'purple-sale',forPay:123},{vendor_code:'old',nm_id:'200'}));
+ const {result,status,calls}=await invoke({market:'WB',days:'0',from:START,to:START+DAY,productId:'a'},sql=>{
+   if(sql.startsWith('WITH period_rows'))return rows;
+   if(sql.includes('product_links'))return links;
+   if(sql.includes('warehouse_products'))return products;
+   return [];
+ });
+ assert.equal(status,200);assert.equal(result.units.length,16);
+ assert.equal(result.operations.reduce((n,r)=>n+r.saleQty,0),16);
+ assert.ok(result.operations.every(r=>r.productId==='a'&&r.nmId==='100'));
+ assert.ok(calls.find(x=>x.sql===wbProductAuditFinanceSql).args[5].includes('100'));
+ const all=buildWbOperationAudit({...base,products,links,rows});
+ assert.equal(all.products.find(x=>x.productId==='b').rows.length,1);
+});
+
+test('an unsized card fallback never claims an ambiguous size with no exact barcode',()=>{
+ const data=buildWbOperationAudit({...base,products:[
+  {id:'a',payload:{wbIdentity:{nmId:'100'}}},
+  {id:'b',payload:{wbIdentity:{nmId:'100'},variantGroupId:'group',wbVariant:{market:'WB',nmId:'100',size:'8'}}}
+ ],rows:[row(1400,'Продажа',{sku:'unseen',nmId:'100',vendorCode:'old',techSize:'9'})]});
+ assert.equal(data.operations[0].productId,'');
+});
+
+test('verified old card still has financial history during pending seller-article relink',()=>{
+ const products=[{id:'a',payload:{wb:'',wbRelinkRequired:{reason:'seller-article-changed',previousIdentity:{nmId:'100',vendorCode:'old',chrtId:20}}}}];
+ const rows=[row(1500,'Продажа',{sku:'old-barcode',vendorCode:'old',nmId:'100',shkId:'1'})];
+ const data=buildWbOperationAudit({...base,products,links:[],rows});
+ assert.equal(data.operations[0].productId,'a');assert.equal(data.operations[0].linkSource,'card');
+ assert.equal(products[0].payload.wb,'');
+});

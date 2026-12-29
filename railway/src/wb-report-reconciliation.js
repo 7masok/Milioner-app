@@ -19,6 +19,13 @@ export function reconcileWbReportProducts({ market, reportRows, financeRows, lin
   return reportRows.map(row => {
     const operations = groups.get(keyFor(row.vendorCode, row.nmId,row.day)) || [];
     if (!operations.length && !(Math.abs(Number(row.saleQty)||0)+Math.abs(Number(row.returnQty)||0)+Math.abs(Number(row.qty)||0))) return { ...row, realizedCostKzt: 0, realizedCostEstimated: false, otherUnitExpenses: 0, otherUnits: [] };
+    // The aggregate's seller article may be ambiguous after a rename, while
+    // every individual operation still has the same permanent WB card.
+    // Only recover an unlinked aggregate when all operations agree.
+    const resolvedCard = operations[0]?.productId;
+    const recoverCard = !row.productId && resolvedCard &&
+      operations.every(r => r.productId === resolvedCard && r.linkSource === 'card');
+    if (recoverCard) row = { ...row, productId: resolvedCard };
     // Do not attach another size/product's saved cost to an ambiguous legacy link.
     if (!operations.length || operations.some(r => String(r.productId || '') !== String(row.productId || ''))) {
       return { ...row, realizedCostKzt: null, realizedCostEstimated: false, otherUnitExpenses: null, otherUnits: [] };

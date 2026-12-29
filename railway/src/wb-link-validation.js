@@ -20,8 +20,13 @@ export function validateWbLink(product, field, cards) {
   const card = byId || (exact.length === 1 ? exact[0] : barcode.length === 1 ? barcode[0] : null);
   if (!card || (expected && card.vendorCode !== expected)
       || (!expected && !barcode.includes(card) && card.vendorCode !== sku)) {
+    const sameCard = identity?.nmId && card && String(identity.nmId) === String(card.nmId) &&
+      chrtId && card.sizes.some(s => Number(s.chrtId) === chrtId);
     return { valid: false, oldSku: sku, currentSku: card?.vendorCode || '',
-      reason: card ? 'seller-article-changed' : 'seller-article-not-found' };
+      reason: card ? 'seller-article-changed' : 'seller-article-not-found',
+      // Financial history only: the operational link is still detached and
+      // requires confirmation. Keep the verified same-card ID during rename.
+      ...(sameCard ? { previousIdentity: { ...identity } } : {}) };
   }
   const size = card.sizes.find(s => Number(s.chrtId) === chrtId)
     || card.sizes.find(s => (s.barcodes || []).includes(sku))

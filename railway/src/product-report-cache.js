@@ -6,7 +6,7 @@ import {sendLargeJson} from './large-json.js';
 import {reportStoreStartDate,REPORT_HISTORY_FROM} from './report-history-range.js';
 
 export const PRODUCT_REPORT_VERSION='product-daily-v1';
-export const WB_PRODUCT_REPORT_VERSION='product-daily-wb-v2';
+export const WB_PRODUCT_REPORT_VERSION='product-daily-wb-v3';
 export const productReportVersion=market=>['WB','WB2','WB3'].includes(market)?WB_PRODUCT_REPORT_VERSION:PRODUCT_REPORT_VERSION;
 const O=18000000,DAY=REPORT_DAY;
 const iso=t=>new Date(t+O).toISOString().slice(0,10);
