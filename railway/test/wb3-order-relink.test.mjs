@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {combineOrders,wb3OrderProduct} from '../src/wb3-order-model.js';
-import {findWbOrderLinkRow} from '../src/wb-variants.js';
+import {scopeValue} from '../src/unified-warehouse-model.js';
+import {findWbOrderLinkRow,checkWb3ExistingSku} from '../src/wb-variants.js';
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const native={orderId:'70101',entryId:'70101',market:'WB',sku:'Браслет белый Н',creationDate:123,rawJson:JSON.stringify({order:{rid:'unit',nmId:123,chrtId:456,skus:['barcode']}})};
 const chosen={id:'p',name:'Браслет Н белый',wb:'Браслет Н белый',stock:37,wbIdentity:{nmId:123,chrtId:456}};
@@ -39,4 +40,39 @@ test('explicit WB3 old order repairs current same-card link without old alias or
  ctx.confirmResolvedWbOrderLink();assert.equal(saves,1);assert.equal(p.stock,37);assert.equal(p.wb3,'white-new');assert.deepEqual(p.wb3Aliases,[]);assert.equal(p.wbVariant.market,'WB3');assert.equal(previous.productId,p.id);assert.equal(foreign.productId,undefined);
  ctx.window.pendingResolvedWbLink={pid:p.id,market:'WB3',vendorCode:'different',nmId:999,chrtId:888,link:{market:'WB3',feedKey:'1:1'}};ctx.confirmResolvedWbOrderLink();assert.equal(alerted,1);assert.equal(saves,1);assert.equal(p.wb3,'white-new');
  ctx.window.pendingResolvedWbLink={pid:p.id,market:'WB3',vendorCode:'older-name',nmId:123,chrtId:456,link:{market:'WB3',feedKey:'1:1'}};ctx.confirmResolvedWbOrderLink();assert.equal(saves,2);assert.equal(p.wb3,'white-new');assert.equal(p.wbVariant.vendorCode,'white-new');
+});
+
+test('WB3 manual rename: fresh catalog proves local name is not a different card',()=>{
+ const card={nmId:123,vendorCode:'white-old',sizes:[{chrtId:456,barcodes:['barcode']}]};
+ const other={nmId:999,vendorCode:'other',sizes:[{chrtId:888,barcodes:['other-bc']}]};
+ assert.deepEqual(checkWb3ExistingSku('white-new',[card,other],card,card.sizes[0]),{sku:'white-new',status:'absent'});
+ assert.equal(checkWb3ExistingSku('white-old',[card,other],card,card.sizes[0]).status,'same');
+ assert.equal(checkWb3ExistingSku('other',[card,other],card,card.sizes[0]).status,'conflict');
+ assert.equal(checkWb3ExistingSku('other-bc',[card,other],card,card.sizes[0]).status,'conflict');
+ assert.equal(checkWb3ExistingSku('shared',[{nmId:123,vendorCode:'shared',sizes:[card.sizes[0],{chrtId:777}]}],card,card.sizes[0]).status,'conflict');
+});
+test('WB3 historical order explicit confirmation restores same physical product despite local renamed article without identity',()=>{
+ const p={id:'inferno:p',wb3:'white-new',stock:37,wb3Aliases:[]};
+ const previous={market:'WB3',orderId:'1',entryId:'1',sku:''};
+ let saves=0,alerts=0;
+ const result={pid:p.id,market:'WB3',vendorCode:'white-old',nmId:123,chrtId:456,barcode:'barcode',existingSkuCheck:{sku:'white-new',status:'absent'},link:{market:'WB3',sku:'',displayArticle:'white-old',feedKey:'1:1'}};
+ const ctx={window:{pendingResolvedWbLink:result},prod:()=>p,marketplaceField:()=> 'wb3',requireWarehouseEditReady:()=>true,state:{products:[p],wbOrderFeed:[previous]},alert:()=>alerts++,save:()=>saves++,closeModal:()=>{},render:()=>{}};
+ vm.createContext(ctx);for(const name of ['marketplaceSkuOwner','applyEditedMarketplaceSku','confirmResolvedWbOrderLink'])vm.runInContext(html.split('\n').find(x=>x.startsWith('function '+name+'(')),ctx);
+ for(const check of [{sku:'white-new',status:'conflict'},{sku:'stale',status:'absent'}]){
+   ctx.window.pendingResolvedWbLink={...result,existingSkuCheck:check};ctx.confirmResolvedWbOrderLink();assert.equal(saves,0);
+ }
+ const other={id:'inferno:other',wb3:'other',wb3Identity:{nmId:123,chrtId:456}};ctx.state.products.push(other);
+ ctx.window.pendingResolvedWbLink=result;ctx.confirmResolvedWbOrderLink();assert.equal(saves,0);ctx.state.products.pop();
+ ctx.window.pendingResolvedWbLink=result;ctx.confirmResolvedWbOrderLink();assert.equal(saves,1);assert.equal(alerts,3);
+ assert.equal(p.wb3,'white-old');assert.equal(p.stock,37);assert.deepEqual(Array.from(p.wb3HistoricalArticles),['white-new']);assert.equal(p.wbVariant.market,'WB3');assert.equal(previous.productId,p.id);
+ const child={...p,id:'p',wb:p.wb3,wbVariant:{...p.wbVariant,market:'WB'}};
+ for(const sku of ['white-new','white-old',''])assert.equal(wb3OrderProduct({sku,nmId:123,chrtId:456},[child]).id,'p');
+ assert.equal(wb3OrderProduct({sku:'white-new',nmId:999,chrtId:888},[child]),null);
+});
+
+test('WB3 historical articles and identity markers survive warehouse roundtrip without becoming stock links',()=>{
+ const original={id:'p',wb:'white-new',wbHistoricalArticles:['white-old'],wbIdentity:{nmId:123,chrtId:456},wbLinkRename:{oldArticles:['white-old'],currentSku:'white-new'},wbRelinkRequired:{oldSku:'old'}};
+ const unified=scopeValue(original,true);
+ assert.deepEqual(unified.wb3HistoricalArticles,['white-old']);assert.deepEqual(unified.wb3RelinkRequired,original.wbRelinkRequired);assert.equal(unified.wb3Aliases,undefined);
+ assert.deepEqual(scopeValue(unified,false),original);
 });

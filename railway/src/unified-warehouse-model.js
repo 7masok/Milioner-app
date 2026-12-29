@@ -12,6 +12,9 @@ export function scopeValue(value, toUnified = true, key = '', idKeys = IDS) {
       if (k === (toUnified ? 'wb' : 'wb3')) k=toUnified?'wb3':'wb';
       else if (k === (toUnified ? 'wbAliases' : 'wb3Aliases')) k=toUnified?'wb3Aliases':'wbAliases';
       else if(k===(toUnified?'wbIdentity':'wb3Identity'))k=toUnified?'wb3Identity':'wbIdentity';
+      else if(k===(toUnified?'wbHistoricalArticles':'wb3HistoricalArticles'))k=toUnified?'wb3HistoricalArticles':'wbHistoricalArticles';
+      else if(k===(toUnified?'wbRelinkRequired':'wb3RelinkRequired'))k=toUnified?'wb3RelinkRequired':'wbRelinkRequired';
+      else if(k===(toUnified?'wbLinkRename':'wb3LinkRename'))k=toUnified?'wb3LinkRename':'wbLinkRename';
       result[k]=scopeValue(v,toUnified,k,idKeys);
     }
     return result;
