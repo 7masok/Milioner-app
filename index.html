@@ -574,7 +574,7 @@ function openReserveBreakdown(){const rows=reserveBreakdown(Boolean(globalThis.u
 function availableStockTotal(){return stockProducts().reduce((a,p)=>a+productAvailableStock(p),0)}
 function warehouseProjectedProfitRows(profitStats,stockMap=null){return stockProducts().map(p=>{const key=String(p.id),stock=Math.max(0,Number(stockMap instanceof Map?stockMap.get(key):productAvailableStock(p))||0),stats=profitStats?.get(key)||null,soldQty=Math.max(0,Number(stats?.qty)||0),periodProfit=Number(stats?.profit)||0,unitProfit=Number(stats?.unitProfit)||0,projected=stock*unitProfit,sources=stats?.sources||null;return {product:p,stock,soldQty,periodProfit,unitProfit,projected,sources}}).filter(x=>x.stock>0&&x.soldQty>0&&Number.isFinite(x.projected)).sort((a,b)=>b.projected-a.projected)}
 function warehouseProjectedProfit(profitStats,stockMap=null){return warehouseProjectedProfitRows(profitStats,stockMap).reduce((sum,x)=>sum+x.projected,0)}
-async function openStockProfitBreakdown(){try{const spec=productRankSpec();let periodStats=currentProductPeriodStats(spec);if(!(periodStats instanceof Map)){showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Обновляю прибыль · '+esc(spec.label)+'…</div>');await ensureProductRankStats();periodStats=currentProductPeriodStats(spec)}if(!(periodStats instanceof Map))return showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Не удалось загрузить расчёт за '+esc(spec.label)+'. Прогноз не показываю, чтобы не подставить другой период.</div>');const inventory=productRenderStatsCache||buildProductRenderStats(),rows=warehouseProjectedProfitRows(periodStats,productValuationStockMap(inventory)),total=rows.reduce((sum,x)=>sum+x.projected,0),label=spec.label,body=rows.length?rows.map((x,i)=>{const sourceText=x.sources&&typeof x.sources==='object'?Object.entries(x.sources).filter(([,v])=>Number(v?.qty)>0||Number(v?.profit)!==0).map(([name,v])=>(name==='WB'?'WB1':name)+': '+Math.round(Number(v?.qty)||0).toLocaleString('ru-RU')+' шт. · прибыль '+fmt(Number(v?.profit)||0)+' · реклама '+fmt(Math.max(0,Number(v?.ads)||0))).join(' · '):'';return '<div class="item" style="margin-top:8px"><div class="row"><div class="grow"><b>'+String(i+1)+'. '+esc(x.product?.name||'Товар')+'</b><div class="muted">Для расчёта: '+Math.round(x.stock).toLocaleString('ru-RU')+' шт. (доступно + резерв + на складе) · продано · '+esc(label)+': '+Math.round(x.soldQty).toLocaleString('ru-RU')+' шт.</div><div class="muted">Прибыль · '+esc(label)+': '+fmt(x.periodProfit)+' · прибыль / шт.: '+fmt(x.unitProfit)+'</div>'+(sourceText?'<div class="muted">'+esc(sourceText)+'</div>':'')+'</div><b>'+fmt(x.projected)+'</b></div></div>'}).join(''):'<div class="empty">Нет товаров с продажами и положительным остатком за '+esc(label)+'.</div>',sourceNote='Чистая прибыль на 1 шт. рассчитана за '+esc(label)+': Kaspi + WB1 + WB2 + Ozon, с учётом доступных расходов, рекламы, возвратов и себестоимости.';showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="link-note"><b>Это прогноз, а не уже заработанные деньги.</b><br>Формула по каждому товару: (доступно к продаже + резерв + «На складе») × чистая прибыль на 1 проданную штуку за '+esc(label)+'.<br>'+sourceNote+' Товары без продаж в расчёт не входят.</div><div class="item row"><div class="grow"><b>Итого прогноз</b><div class="muted">'+rows.reduce((n,x)=>n+x.stock,0).toLocaleString('ru-RU',{maximumFractionDigits:0})+' шт. с рассчитанной прибылью</div></div><div class="num" style="margin:0">'+fmt(total)+'</div></div>'+body)}catch(e){showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Не удалось построить расчёт: '+esc(String(e.message||e))+'</div>')}}
+async function openStockProfitBreakdown(){try{const spec=productRankSpec();let periodStats=currentProductPeriodStats(spec);if(!(periodStats instanceof Map)){showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Обновляю прибыль · '+esc(spec.label)+'…</div>');await ensureProductRankStats();periodStats=currentProductPeriodStats(spec)}if(!(periodStats instanceof Map))return showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Не удалось загрузить расчёт за '+esc(spec.label)+'. Прогноз не показываю, чтобы не подставить другой период.</div>');const inventory=productRenderStatsCache||buildProductRenderStats(),rows=warehouseProjectedProfitRows(periodStats,productValuationStockMap(inventory)),total=rows.reduce((sum,x)=>sum+x.projected,0),label=spec.label,body=rows.length?rows.map((x,i)=>{const sourceText=x.sources&&typeof x.sources==='object'?Object.entries(x.sources).filter(([,v])=>Number(v?.qty)>0||Number(v?.profit)!==0).map(([name,v])=>(name==='WB'?'WB1':name)+': '+Math.round(Number(v?.qty)||0).toLocaleString('ru-RU')+' шт. · прибыль '+fmt(Number(v?.profit)||0)+' · реклама '+fmt(Math.max(0,Number(v?.ads)||0))).join(' · '):'';return '<div class="item" style="margin-top:8px"><div class="row"><div class="grow"><b>'+String(i+1)+'. '+esc(x.product?.name||'Товар')+'</b><div class="muted">Для расчёта: '+Math.round(x.stock).toLocaleString('ru-RU')+' шт. (доступно + резерв + на складе) · продано · '+esc(label)+': '+Math.round(x.soldQty).toLocaleString('ru-RU')+' шт.</div><div class="muted">Прибыль · '+esc(label)+': '+fmt(x.periodProfit)+' · прибыль / шт.: '+fmt(x.unitProfit)+'</div>'+(sourceText?'<div class="muted">'+esc(sourceText)+'</div>':'')+'</div><b>'+fmt(x.projected)+'</b></div></div>'}).join(''):'<div class="empty">Нет товаров с продажами и положительным остатком за '+esc(label)+'.</div>',sourceNote='Чистая прибыль на 1 шт. рассчитана за '+esc(label)+': Kaspi + WB1 + WB2'+(globalThis.unifiedWarehouseEnabled?' + WB3':'')+' + Ozon, с учётом доступных расходов, рекламы, возвратов и себестоимости.';showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="link-note"><b>Это прогноз, а не уже заработанные деньги.</b><br>Формула по каждому товару: (доступно к продаже + резерв + «На складе») × чистая прибыль на 1 проданную штуку за '+esc(label)+'.<br>'+sourceNote+' Товары без продаж в расчёт не входят.</div><div class="item row"><div class="grow"><b>Итого прогноз</b><div class="muted">'+rows.reduce((n,x)=>n+x.stock,0).toLocaleString('ru-RU',{maximumFractionDigits:0})+' шт. с рассчитанной прибылью</div></div><div class="num" style="margin:0">'+fmt(total)+'</div></div>'+body)}catch(e){showSheet('<h3>Ожидаемая прибыль с остатка</h3><div class="empty">Не удалось построить расчёт: '+esc(String(e.message||e))+'</div>')}}
 function warehouseInventoryCost(){return stockProducts().reduce((sum,p)=>{let left=Math.max(0,Number(p.stock)||0),value=0;for(const lot of fifoLots(p.id)){if(left<=0)break;const take=Math.min(left,Math.max(0,Number(lot.remainingQty)||0)),unit=Math.max(0,Number(lot.landedUnitCost)||Number(lot.unitCost)||0);value+=take*unit;left-=take}if(left>0)value+=left*Math.max(0,Number(p.cost)||0);return sum+value},0)}
 function consumeSellableProduct(p,qty,context=''){qty=Math.max(0,Number(qty)||0);if(!p||!qty)return {totalCost:0,unitCost:0,lots:[],shortage:0};if(!isBundleProduct(p)){const stockBefore=Math.max(0,Number(p.stock)||0),fifo=fifoConsume(p.id,qty),shortage=Math.max(0,qty-stockBefore);p.stock=Math.max(0,stockBefore-qty);refreshProductAverageCost(p);log('продажа',p.id,-Math.min(qty,stockBefore),(context?context+' · ':'')+'FIFO'+(shortage?' · нехватка '+shortage+' шт.':''));return {totalCost:fifo.totalCost,unitCost:fifo.unitCost,lots:fifo.lots,shortage}}let totalCost=0,shortage=0,lots=[];for(const part of bundleComponents(p)){const component=prod(part.productId),need=qty*part.qty;if(!component)continue;const stockBefore=Math.max(0,Number(component.stock)||0),fifo=fifoConsume(component.id,need),partShortage=Math.max(0,need-stockBefore);component.stock=Math.max(0,stockBefore-need);refreshProductAverageCost(component);totalCost+=fifo.totalCost;shortage+=partShortage;lots.push({productId:component.id,qty:need,lots:fifo.lots});log('продажа',component.id,-Math.min(need,stockBefore),(context?context+' · ':'')+'набор «'+p.name+'»'+(partShortage?' · нехватка '+partShortage+' шт.':''))}return {totalCost,unitCost:qty?totalCost/qty:0,lots,shortage}}
 
@@ -1680,7 +1680,7 @@ function productCountedLinks(p,markets){
  return productLinkedMarkets(p).filter(market=>!markets||markets.has(market)).length;
 }
 function activeProductUnlinkedOnly(){
- return productUnlinkedOnly||(globalThis.unifiedWarehouseEnabled&&!selectedStoreIds('products').length);
+ return productUnlinkedOnly;
 }
 function refreshProductLinkControls(){
  productPage=1;
@@ -1689,7 +1689,7 @@ function refreshProductLinkControls(){
 }
 function toggleProductUnlinkedOnly(){
  const active=activeProductUnlinkedOnly();
- if(active&&globalThis.unifiedWarehouseEnabled&&!selectedStoreIds('products').length){
+ if(globalThis.unifiedWarehouseEnabled){
   window.restoreProductStoreSelection();
  }
  productUnlinkedOnly=!active;
@@ -1703,12 +1703,12 @@ function toggleProductLinkSort(){
  productUiFrame(()=>renderProducts(false));
 }
 function syncProductLinkControls(){
- const unlinked=activeProductUnlinkedOnly(),sorting=productRankSort==='links',hint=document.getElementById('productLinkHint');
+ const unlinked=activeProductUnlinkedOnly(),sorting=productRankSort==='links',missing=globalThis.unifiedWarehouseEnabled?window.productMissingStore(): null,hint=document.getElementById('productLinkHint');
  document.getElementById('productUnlinkedOnlyButton')?.setAttribute('aria-pressed',String(Boolean(unlinked)));
  document.getElementById('productLinkSortButton')?.setAttribute('aria-pressed',String(sorting&&productRankDirection==='asc'));
  if(hint){
-  hint.hidden=!unlinked&&!sorting;
-  hint.textContent=unlinked?'Показаны товары без привязок к любому магазину.':'В сортировке учитываются включённые магазины.';
+  hint.hidden=!unlinked&&!sorting&&!missing;
+  hint.textContent=unlinked?'Показаны товары без привязок к любому магазину.':missing?'Без привязки к '+(missing==='WB'?'WB1':missing)+'.':'Сортировка по количеству привязок.';
  }
 }
 function productMatchesStore(p){
@@ -1720,7 +1720,8 @@ function productMatchesStore(p){
  const linked=productStoreCodes(p,productStoreFilter).length>0;return productStoreUnlinked?!linked:linked;
 }
 function productStoreEmptyText(fallback){
- if(globalThis.unifiedWarehouseEnabled||productStoreFilter==='all')return fallback;
+ if(globalThis.unifiedWarehouseEnabled){const m=window.productMissingStore();return m?'Товаров без привязки к '+(m==='WB'?'WB1':m)+' по выбранным фильтрам нет.':fallback;}
+ if(productStoreFilter==='all')return fallback;
  if(productStoreFilter==='unlinked')return 'Товаров без привязок к магазинам по выбранным фильтрам нет.';
  const label={kaspi:'Kaspi',wb:globalThis.WB3_ONLY?'Инферно':'WB 1',wb2:'WB 2',ozon:'Ozon'}[productStoreFilter];
  return productStoreUnlinked?'Товаров без привязки к '+label+' по выбранным фильтрам нет.':'Нет товаров с привязкой к '+label+' по выбранным фильтрам.';
@@ -2445,13 +2446,9 @@ function productMatchesSummaryWarehouse(p){
  return !specificProductWarehouseSelected()||Boolean(p&&warehousePlacementActive(p)&&productMatchesWarehouseFilter(p));
 }
 function productMatchesSummaryInventory(p){
- return specificProductWarehouseSelected()?productMatchesSummaryWarehouse(p)&&productMatchesWarehouseListStore(p):productMatchesSelectedStores(p,'products');
+ return warehousePlacementActive(p)&&productMatchesSummaryWarehouse(p)&&window.isWarehouseCatalogProduct(p);
 }
 function productMatchesWarehouseListStore(p){
- if(globalThis.unifiedWarehouseEnabled&&productWarehouseFilter==='inferno'&&!productUnlinkedOnly&&typeof window.isWarehouseCatalogProduct==='function'){
-  const shops=selectedStoreIds('products');
-  if(shops.length===4&&['Kaspi','WB','WB2','Ozon'].every(m=>shops.includes(m)))return warehousePlacementActive(p)&&window.isWarehouseCatalogProduct(p);
- }
  return productMatchesStore(p);
 }
 function productWarehouseName(key){return productWarehouses().find(w=>w.key===key)?.name||'Другой склад'}
@@ -3777,7 +3774,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261224-compact-header"></script>
-<script src="./store-selection-v1.js?v=20261226-purchase-warehouse"></script>
+<script src="./store-selection-v1.js?v=20261229-product-missing-store"></script>
 <script src="./amantrans-v1.js?v=20261227-aman-main-arrow"></script>
 <script src="./local-backups-v1.js?v=20261223"></script>
 <script>initOwnerAuth();</script>
