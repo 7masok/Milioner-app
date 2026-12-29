@@ -43,9 +43,9 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommen
  ctx.window=ctx;vm.createContext(ctx);
  vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function toggleProductLinkSort('))+'\n'+html.slice(html.indexOf('function productMatchesStore('),html.indexOf('function productStoreEmptyText(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
- vm.runInContext(html.slice(html.indexOf('function createProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function reusableManualProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function marketplaceSkuOwner('),html.indexOf('function applyEditedMarketplaceSku(')),ctx);
- vm.runInContext(html.slice(html.indexOf('function hiddenProductSearchRows('),html.indexOf('function renderProducts(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function showProductSkuConflict('),html.indexOf('function renderProducts(')),ctx);
  vm.runInContext(code,ctx);
  return {ctx,elements,requests,calls,saved};
 }
@@ -579,24 +579,34 @@ test('missing link filters use active aliases, ignore obsolete articles, and res
  ctx.toggleStoreSelection('products','WB');assert.equal(ctx.productMatchesSelectedStores(copy,'products'),true);
 });
 
-test('explicit product search finds an imported WB3 record without adding it to catalog or totals',()=>{
- const f=fixture(),ctx=f.ctx,ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false},owned={id:'inferno:owned-cross',name:'Крест зеленый',wb3:'Крест зеленый',stock:0,warehouseAdded:true},disabled={id:'disabled',name:'Крест архив',stock:0,stockWarehouseDisabled:true};
- ctx.state.products.push(ghost,owned,disabled);ctx.productMatchesCategory=()=>true;
- const stats={products:ctx.state.products,searchMap:new Map(ctx.state.products.map(p=>[p.id,ctx.normalizeName(p.name||'')])),fboMap:new Map()};
- assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'')),[]);
- assert.equal(ctx.productMatchesSelectedStores(ghost,'products'),false);
- assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест'),p=>p.id),[ghost.id]);
- ctx.toggleStoreSelection('products','WB3');assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест')),[]);
- ctx.toggleStoreSelection('products','Kaspi');assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест'),p=>p.id),[ghost.id]);
- ctx.productWarehouseFilter='main';assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест')),[]);
+test('imported WB3 cards stay out of the ordinary list and search until manually added',()=>{
+ const f=fixture(),ctx=f.ctx,ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false},owned={id:'inferno:owned-cross',name:'Крест зеленый',wb3:'Крест зеленый',stock:0,warehouseAdded:true};
+ ctx.state.products.push(ghost,owned);
+ for(const filter of ['', 'WB3','Kaspi']){if(filter)ctx.toggleStoreSelection('products',filter);assert.equal(ctx.productMatchesSelectedStores(ghost,'products'),false);}
  assert.equal(ghost.warehouseAdded,false);assert.equal(ghost.stock,0);assert.equal(f.requests.length,0);
+ const render=html.slice(html.indexOf('function renderProducts('),html.indexOf('function wbRelinkNotice('));
+ assert.doesNotMatch(render,/hiddenProductSearchRows|hiddenProductSearchCard|includeExistingCatalogProduct/);
 });
-test('duplicate WB3 item identifies its owner and can be added explicitly without new product or stock',()=>{
- const f=fixture(),ctx=f.ctx,ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false};
- ctx.state.products.push(ghost);const box={innerHTML:'',scrollIntoView(){}};f.elements.set('sheet',{insertAdjacentHTML(){f.elements.set('productSkuConflict',box);}});
- assert.equal(ctx.validateProductMarketplaceSkus({wb:'Крест стразы'},'',true),false);
- assert.match(box.innerHTML,/Крест стразы · Инферно/);assert.match(box.innerHTML,/Открыть существующий товар/);assert.match(box.innerHTML,/Добавить в Товары/);
- assert.equal(ghost.warehouseAdded,false);let saves=0;ctx.save=()=>saves++;ctx.closeModal=()=>{};ctx.renderProducts=()=>{};ctx.requireWarehouseEditReady=()=>true;
- const before=ctx.state.products.length;ctx.includeExistingCatalogProduct(ghost.id);
- assert.equal(ghost.warehouseAdded,true);assert.equal(ghost.stock,0);assert.equal(ctx.state.products.length,before);assert.equal(ctx.state.purchases.length,0);assert.equal(ctx.state.movements.length,0);assert.equal(saves,1);assert.equal(ctx.productMatchesSelectedStores(ghost,'products'),true);
+test('manual Create adopts an existing hidden WB3 card and applies its opening stock once',()=>{
+ const f=productCreation(['inferno'],{pwb3:'Крест стразы',pn:'Крест стразы',pInfernoStock:'5',pcost:'123'});
+ const ghost={id:'inferno:cross',name:'Старое название',wb3:'Крест стразы',wb3Identity:{nmId:'321',chrtId:456},wbVariant:{market:'WB3',nmId:'321',chrtId:456},stock:0,cost:99,totalProfit:321,warehouseAdded:false};
+ f.ctx.state.products.push(ghost);const before=f.ctx.state.products.length;
+ assert.equal(f.ctx.productMatchesSelectedStores(ghost,'products'),false);
+ f.ctx.createProduct();
+ assert.equal(f.ctx.state.products.length,before);assert.equal(ghost.name,'Крест стразы');assert.equal(ghost.warehouseAdded,true);assert.equal(ghost.stock,5);assert.equal(ghost.totalProfit,321);assert.equal(ghost.wb3Identity.nmId,'321');
+ assert.equal(f.ctx.state.purchases.length,1);assert.equal(f.ctx.state.purchases[0].productId,ghost.id);assert.equal(f.ctx.state.purchases[0].qty,5);assert.equal(f.ctx.state.movements.length,1);assert.equal(f.saves(),1);
+ assert.equal(f.ctx.productMatchesSelectedStores(ghost,'products'),true);
+ assert.throws(()=>f.ctx.createProduct(),/уже привязан/);
+ assert.equal(f.ctx.state.purchases.length,1);assert.equal(f.ctx.state.products.length,before);
+});
+test('manual Create adopts a hidden WB3 record at zero stock without creating lots or a duplicate',()=>{
+ const f=productCreation(['inferno'],{pwb3:'Крест стразы',pn:'Крест стразы',pInfernoStock:'0',pcost:'0'});
+ const ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false,cost:0};f.ctx.state.products.push(ghost);
+ f.ctx.createProduct();assert.equal(ghost.warehouseAdded,true);assert.equal(ghost.stock,0);assert.equal(f.ctx.state.products.length,3);assert.equal(f.ctx.state.purchases.length,0);assert.equal(f.saves(),1);
+});
+test('manual Create adopts a unique hidden WB1 record by article, but does not merge different owners',()=>{
+ const f=productCreation(['main'],{pw:'old-wb',pk:'old-kaspi',pkprice:'500',pstock:'0'});
+ const p={id:'hidden-main',wb:'old-wb',kaspi:'old-kaspi',name:'Old',warehouseAdded:false,stock:0,totalProfit:42};f.ctx.state.products.push(p);f.ctx.createProduct();assert.equal(p.warehouseAdded,true);assert.equal(f.ctx.state.products.length,3);assert.equal(p.totalProfit,42);
+ const g=productCreation(['main'],{pw:'old-wb',pk:'old-kaspi',pkprice:'500',pstock:'0'});const a={id:'a',wb:'old-wb',warehouseAdded:false,stock:0},b={id:'b',kaspi:'old-kaspi',warehouseAdded:false,stock:0};g.ctx.state.products.push(a,b);
+ assert.throws(()=>g.ctx.createProduct(),/уже привязан/);assert.equal(a.warehouseAdded,false);assert.equal(b.warehouseAdded,false);assert.equal(g.saves(),0);
 });

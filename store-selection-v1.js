@@ -137,10 +137,10 @@
   if(p.kind==='bundle')return (p.components||[]).some(row=>isWarehouseCatalogProduct(prod(row.productId),seen));
   return false;
  };
- window.productMatchesSelectedStores=function(p,section,includeHidden=false){
+ window.productMatchesSelectedStores=function(p,section){
   if(section==='purchases')return matchesPurchaseWarehouse(p);
   if(section==='products'){
-   if(!includeHidden&&!isWarehouseCatalogProduct(p))return false;
+   if(!isWarehouseCatalogProduct(p))return false;
    if(!productUnlinkedOnly&&!missingStore)return true;
    // Explicit warehouse copies are one logical product. An independent
    // same-name record or seller code is not evidence of a shared link.
