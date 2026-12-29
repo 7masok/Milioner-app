@@ -439,3 +439,31 @@ test('recount and its history share a search by name, article or barcode without
  f.window.setRecountWarehouse('inferno','recount-history');assert.doesNotMatch(f.sheet,/старое название|удаленный товар/i);assert.match(f.sheet,/id="countSearchEmpty">Товары не найдены/);
  f.window.openStockAlerts('active');assert.doesNotMatch(f.sheet,/id="countSearch"/);
 });
+
+test('history Edit opens current inventory in the recorded scope and returns to the history without altering the old event',()=>{
+ const f=weekFixture(),now=Date.now();f.state.products[0].stock=6;f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.state.settings.warehouseCountHistory={
+  sale:{kind:'inventory',productId:'a',name:'Товар на продаже',at:now-1,warehouseKey:'main',scope:'sale',before:2,after:3},
+  storage:{kind:'inventory',productId:'a',name:'Товар на складе',at:now-2,warehouseKey:'main',scope:'at_warehouse',before:1,after:1},
+  wrong:{kind:'inventory',productId:'a',name:'Другое размещение',at:now-3,warehouseKey:'inferno',scope:'sale',before:1,after:0},
+  deleted:{kind:'inventory',productId:'deleted',name:'Удалённый товар',at:now-4,warehouseKey:'main',scope:'sale',before:1,after:0}
+ };
+ const opened=[],button={isConnected:true},sheet={dataset:{},contains:b=>b===button};
+ const prevGet=f.ctx.document.getElementById;
+ let inventory=false,modalOpen=true;
+ f.ctx.document.getElementById=id=>id==='sheet'?sheet:id==='modal'?{classList:{contains:()=>modalOpen}}:id==='sizeInventorySave'&&inventory?button:prevGet(id);
+ f.ctx.inventoryForm=(pid,scope)=>{opened.push([pid,scope,f.state.products.find(p=>p.id===pid).stock]);inventory=true;return 'Инвентаризация'};
+ f.ctx.render=()=>{};f.ctx.openModal=()=>assert.fail('history must open explicit scope');
+ f.window.openStockAlerts('recount-history');
+ assert.equal((f.sheet.match(/>Изменить<\/button>/g)||[]).length,2);
+ assert.match(f.sheet,/editCountHistory\('sale'\)/);assert.match(f.sheet,/editCountHistory\('storage'\)/);
+ const before=structuredClone(f.state),saves=f.saves;
+ f.window.editCountHistory('sale');assert.deepEqual(opened,[['a','sale',6]]);assert.equal(sheet.dataset.stockAlertInventoryReturn,'recount-history');
+ assert.equal(sheet.dataset.stockAlertPinned,'1');assert.equal(f.window.finishStockAlertInventory(button),true);assert.match(f.sheet,/К пересчёту/);assert.match(f.sheet,/Товар на продаже/);
+ f.window.editCountHistory('storage');assert.deepEqual(opened[1],['a','at_warehouse',6]);assert.equal(sheet.dataset.stockAlertInventoryReturn,'recount-history');
+ modalOpen=false;assert.equal(f.window.finishStockAlertInventory(button),false);
+ assert.equal(f.saves,saves);assert.deepEqual(f.state,before);
+ const errors=[];f.ctx.alert=msg=>errors.push(msg);
+ f.window.editCountHistory('deleted');f.window.editCountHistory('wrong');assert.equal(errors.length,2);assert.equal(opened.length,2);
+ f.ctx.warehouseLastCloudSnapshot={settings:{warehouseCountHistory:{}},movements:[]};f.window.openStockAlerts('recount-history');assert.doesNotMatch(f.sheet,/>Изменить<\/button>/);
+});
