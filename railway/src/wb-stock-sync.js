@@ -104,8 +104,14 @@ export async function validateWbStockLinks(market) {
     await client.query('SELECT pg_advisory_xact_lock($1)',[730021]);
     const current=await client.query('SELECT payload,revision FROM warehouse_state WHERE id=1 FOR UPDATE');
     if(!current.rowCount)return;
-    const state=parse(current.rows[0].payload),now=Date.now();let changed=false,detached=0;
+    const state=parse(current.rows[0].payload),now=Date.now();let changed=false,detached=0,backedUp=false;
     await hydrateWarehouseProducts(client, state);
+    async function backupBeforeLinkChange(){
+      if(backedUp)return;
+      await client.query('INSERT INTO warehouse_backups(label,payload,revision,created_at) VALUES($1,$2,$3,$4)',['Before WB article link change '+id, await legacyCompatibleWarehousePayload(client, current.rows[0].payload), current.rows[0].revision, now]);
+      await pruneWarehouseBackups(client);
+      backedUp=true;
+    }
     for(const product of state.products||[]){
       const marker=product[field+'RelinkRequired'];
       if(product[field]||product.kind==='variant-group'||marker?.reason!=='seller-article-not-found')continue;
@@ -130,15 +136,34 @@ export async function validateWbStockLinks(market) {
       // An absent card is inconclusive. Stock publishing separately checks the
       // current catalog and skips any unresolved article.
       if(observation.result?.reason==='seller-article-not-found')continue;
-      if(!observation.result.valid){
-        if(!detached){
-          await client.query('INSERT INTO warehouse_backups(label,payload,revision,created_at) VALUES($1,$2,$3,$4)',['Before WB article unlink '+id, await legacyCompatibleWarehousePayload(client, current.rows[0].payload), current.rows[0].revision, now]);
-          await pruneWarehouseBackups(client);
+      let result=observation.result;
+      if(result.rename){
+        const {nextSku,oldVendorCode}=result.rename;
+        const otherOwner=(state.products||[]).some(other=>{
+          if(other===product||other.kind==='variant-group')return false;
+          const i=other[field+'Identity']||(other.wbVariant?.market===id?other.wbVariant:null);
+          return wbStockAliases(other,field).includes(nextSku)||
+            (other[field]&&String(i?.nmId||'')===String(result.identity.nmId)&&Number(i?.chrtId||0)===result.identity.chrtId);
+        });
+        // Keep the old relationship only if the new current article is not
+        // already held by another product. Never steal an existing link.
+        await backupBeforeLinkChange();
+        const link=otherOwner?null:await client.query(`INSERT INTO product_links(product_id,market,sku,created_at,updated_at)
+          VALUES($1,$2,$3,$4,$4) ON CONFLICT(market,sku) DO UPDATE SET updated_at=excluded.updated_at
+          WHERE product_links.product_id=excluded.product_id RETURNING product_id`,[observation.id,id,nextSku,now]);
+        if(!link?.rowCount){
+          result={valid:false,oldSku:String(product[field]),currentSku:result.identity.vendorCode,
+            reason:'seller-article-changed',previousIdentity:{...result.identity,vendorCode:oldVendorCode}};
+        }else{
+          if(oldVendorCode!==nextSku)await client.query('DELETE FROM product_links WHERE product_id=$1 AND market=$2 AND sku=$3',[observation.id,id,oldVendorCode]);
         }
+      }
+      if(!result.valid){
+        await backupBeforeLinkChange();
         await client.query('DELETE FROM product_links WHERE product_id=$1 AND market=$2',[observation.id,id]);
         detached++;
       }
-      changed=applyLinkObservation(product,field,observation.result,now)||changed;
+      changed=applyLinkObservation(product,field,result,now)||changed;
     }
     if(changed){
       await persistWarehouseProducts(client, state.products, now);
@@ -285,7 +310,7 @@ async function runStockSync(market,{write=true}={}){
     }
     const sku=String(product[field]).trim(),aliases=wbStockAliases(product,field);
     const validation=validateWbLink(product,field,cards);
-    if(!validation?.valid){unresolved.push({sku,name:String(product.name||''),reason:validation?.reason||'relink-required'});continue}
+    if(!validation?.valid||validation.rename){unresolved.push({sku,name:String(product.name||''),reason:validation?.reason||(validation?.rename?'article-rename-pending':'relink-required')});continue}
     const variant=product?.wbVariant&&String(product.wbVariant.market||'').toUpperCase()===id?product.wbVariant:null;
     let hit=variant?.chrtId?byChrt.get(Number(variant.chrtId)):null;
     if(!hit){
