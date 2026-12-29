@@ -1716,10 +1716,10 @@ function syncProductLinkControls(){
   hint.textContent=unlinked?'Показаны товары без привязок к любому магазину.':missing?'Без привязки к '+(missing==='WB'?'WB1':missing)+'.':'Сортировка по количеству привязок.';
  }
 }
-function productMatchesStore(p){
+function productMatchesStore(p,includeHidden=false){
  if(!warehousePlacementActive(p))return false;
  if(!globalThis.unifiedWarehouseEnabled&&productUnlinkedOnly)return productLinkedMarkets(p).length===0;
- if(globalThis.unifiedWarehouseEnabled)return window.productMatchesSelectedStores(p,'products');
+ if(globalThis.unifiedWarehouseEnabled)return window.productMatchesSelectedStores(p,'products',includeHidden);
  if(productStoreFilter==='all')return true;
  if(productStoreFilter==='unlinked')return !['kaspi','wb','wb2','ozon'].some(field=>productStoreCodes(p,field).length>0);
  const linked=productStoreCodes(p,productStoreFilter).length>0;return productStoreUnlinked?!linked:linked;
@@ -1982,6 +1982,29 @@ function scheduleProductHeavyMetrics(stats){
   const run=()=>{if(productRenderStatsCache!==stats){stats.stockCostLoading=false;return}let value=null;try{value=productStockCostFromSnapshot(stats)}catch(e){console.warn('product stock cost failed',e)}if(productRenderStatsCache!==stats)return;stats.stockCost=Number.isFinite(Number(value))?Number(value):0;stats.stockCostReady=true;stats.stockCostLoading=false;const el=document.getElementById('productStockCost');if(el)el.textContent=fmt(globalThis.unifiedWarehouseEnabled?productStockCostFromSnapshot({...stats,products:stats.products.filter(productMatchesSummaryInventory)}):stats.stockCost)};
   productHeavyMetricTimer=setTimeout(()=>productIdle(run,1800),40);
 }
+function hiddenProductSearchRows(stats,q){
+ if(!q||!globalThis.unifiedWarehouseEnabled||typeof window.isWarehouseCatalogProduct!=='function')return [];
+ return (stats.products||[]).filter(p=>p&&p.kind!=='variant-group'&&!window.isWarehouseCatalogProduct(p)&&warehousePlacementActive(p)&&productMatchesCategory(p)&&productMatchesWarehouseFilter(p)&&productMatchesWarehouseListStore(p,true)&&(!productFboOnly||(Number(stats.fboMap?.get(String(p.id)))||0)>0)&&String(stats.searchMap.get(String(p.id))||'').includes(q)).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ru'));
+}
+function hiddenProductSearchCard(p){
+ return '<div class="item"><div class="name">'+esc(stockProductPickerName(p))+'</div><div class="muted" style="margin:4px 0">Уже есть в базе · не добавлен в Товары</div>'+productStoreLinksHtml(p)+'<div class="row" style="margin-top:8px"><button type="button" class="btn" data-pid="'+esc(p.id)+'" onclick="openProduct(this.dataset.pid)">Открыть</button><button type="button" class="btn dark" data-pid="'+esc(p.id)+'" onclick="includeExistingCatalogProduct(this.dataset.pid)">Добавить в Товары</button></div></div>';
+}
+function includeExistingCatalogProduct(pid){
+ if(!requireWarehouseEditReady())return;
+ const p=prod(pid);if(!p||!warehousePlacementActive(p)||p.kind==='variant-group')return;
+ if(window.isWarehouseCatalogProduct(p))return openProduct(p.id);
+ p.warehouseAdded=true;save();closeModal();renderProducts(true);
+}
+function showProductSkuConflict(market,sku,owner){
+ const label='Артикул '+market+' «'+sku+'» уже привязан к товару «'+stockProductPickerName(owner)+'».';
+ const sheet=document.getElementById('sheet');
+ if(!sheet?.insertAdjacentHTML){alert(label);return;}
+ let box=document.getElementById('productSkuConflict');
+ if(!box){sheet.insertAdjacentHTML('beforeend','<div id="productSkuConflict" class="item" role="alert" style="margin-top:10px"></div>');box=document.getElementById('productSkuConflict');}
+ if(!box){alert(label);return;}
+ box.innerHTML='<div style="color:#a40000">'+esc(label)+'</div><div class="muted">Новый товар не создан, остатки не изменены.</div><button type="button" class="btn full" style="margin-top:8px" data-pid="'+esc(owner.id)+'" onclick="openProduct(this.dataset.pid)">Открыть существующий товар</button>'+(!window.isWarehouseCatalogProduct(owner)?'<button type="button" class="btn dark full" style="margin-top:8px" data-pid="'+esc(owner.id)+'" onclick="includeExistingCatalogProduct(this.dataset.pid)">Добавить в Товары</button>':'');
+ box.scrollIntoView?.({block:'nearest'});
+}
 function renderProducts(rebuildStats=false){
   const didRebuild=rebuildStats||!productRenderStatsCache;if(didRebuild)productRenderStatsCache=buildProductRenderStats();
   const stats=productRenderStatsCache,period=productRankSpec(),periodStats=currentProductPeriodStats(period)||new Map(),periodReady=currentProductPeriodStats(period) instanceof Map,rankSpec=period,rankStats=periodStats,rankReady=periodReady,cardProfitStats=periodStats,cardProfitReady=periodReady,list=document.getElementById('productList'),pager=document.getElementById('productPager');
@@ -2008,11 +2031,13 @@ function renderProducts(rebuildStats=false){
   else rows.sort((a,b)=>String(a?.name||'').localeCompare(String(b?.name||''),'ru'));
   const warehouseCatalog=globalThis.unifiedWarehouseEnabled?warehouseLogicalCatalog():null;
   rows=warehouseDisplayRows(rows,warehouseCatalog);
+  const hiddenRows=typeof hiddenProductSearchRows==='function'?hiddenProductSearchRows(stats,q):[],hiddenIds=new Set(hiddenRows.map(p=>String(p.id)));rows.push(...hiddenRows.filter(p=>!rows.some(row=>String(row.id)===String(p.id))));
   if(!rows.length){productPage=1;rememberProductUi({page:1});const emptyText=productCategoryFilter!=='all'?'В выбранной категории'+(productFboOnly?' на FBO Ozon':'')+(q?' по этому запросу':'')+' товаров нет.':productFboOnly?(q?'На FBO Ozon по этому запросу товаров нет.':'На FBO Ozon товаров нет.'):(q?'По этому запросу товаров нет.':productWarehouseFilter!=='all'?'На выбранном складе по этим фильтрам товаров нет.':'Товаров пока нет.');list.innerHTML='<div class="empty">'+(activeProductUnlinkedOnly()?'Товаров без привязок по этим фильтрам нет.':productHiddenCategories.size?'По этим фильтрам товаров нет.':productStoreEmptyText(emptyText))+'</div>';if(pager)pager.innerHTML='';return}
   const totalPages=Math.max(1,Math.ceil(rows.length/PRODUCT_PAGE_SIZE));productPage=Math.min(Math.max(1,productPage),totalPages);rememberProductUi({page:productPage});
   const pageProducts=rows.slice((productPage-1)*PRODUCT_PAGE_SIZE,productPage*PRODUCT_PAGE_SIZE);
   const forecastCover=purchaseCoverDays(),forecastDemand=homeOrdersSettled?purchaseDemandByProduct(forecastCover):null;
   list.innerHTML=pageProducts.map(p=>{
+    if(hiddenIds.has(String(p.id)))return hiddenProductSearchCard(p);
     const inv=productInventoryRow(stats,p);
     try{return productCard(p,periodStats.get(String(p.id)),period,inv.available,periodReady,inv,periodStats.get(String(p.id)),periodReady,period.label,forecastDemand?purchaseForecast(p,forecastDemand,forecastCover):null)}
     catch(error){
@@ -2453,8 +2478,8 @@ function productMatchesSummaryWarehouse(p){
 function productMatchesSummaryInventory(p){
  return warehousePlacementActive(p)&&productMatchesSummaryWarehouse(p)&&window.isWarehouseCatalogProduct(p);
 }
-function productMatchesWarehouseListStore(p){
- return productMatchesStore(p);
+function productMatchesWarehouseListStore(p,includeHidden=false){
+ return productMatchesStore(p,includeHidden);
 }
 function productWarehouseName(key){return productWarehouses().find(w=>w.key===key)?.name||'Другой склад'}
 function stockProductPickerName(p){return p.name+(window.unifiedWarehouseEnabled?' · '+productWarehouseName(productWarehouseKey(p)):'')}
@@ -3779,7 +3804,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261224-compact-header"></script>
-<script src="./store-selection-v1.js?v=20261229-product-store-touch"></script>
+<script src="./store-selection-v1.js?v=20261229-hidden-product-search"></script>
 <script src="./amantrans-v1.js?v=20261227-aman-main-arrow"></script>
 <script src="./local-backups-v1.js?v=20261223"></script>
 <script>initOwnerAuth();</script>

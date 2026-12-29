@@ -137,10 +137,10 @@
   if(p.kind==='bundle')return (p.components||[]).some(row=>isWarehouseCatalogProduct(prod(row.productId),seen));
   return false;
  };
- window.productMatchesSelectedStores=function(p,section){
+ window.productMatchesSelectedStores=function(p,section,includeHidden=false){
   if(section==='purchases')return matchesPurchaseWarehouse(p);
   if(section==='products'){
-   if(!isWarehouseCatalogProduct(p))return false;
+   if(!includeHidden&&!isWarehouseCatalogProduct(p))return false;
    if(!productUnlinkedOnly&&!missingStore)return true;
    // Explicit warehouse copies are one logical product. An independent
    // same-name record or seller code is not evidence of a shared link.
@@ -342,7 +342,7 @@
  validateProductMarketplaceSkus=function(values,pid='',newInferno=false){
   if(String(pid).startsWith('inferno:')||newInferno){
    if(values.kaspi||values.wb2||values.ozon){alert('Для товара WB3 укажите только артикул WB3.');return false;}
-   const code=String(values.wb||values.wb3||'').trim();if(code&&state.products.some(p=>p.id!==pid&&[p.wb3,...(p.wb3Aliases||[])].map(String).includes(code))){alert('Этот артикул WB3 уже привязан к товару.');return false;}return true;
+   const code=String(values.wb||values.wb3||'').trim(),owner=marketplaceSkuOwner('wb3',code,pid);if(owner){showProductSkuConflict('WB3',code,owner);return false;}return true;
   }
   return originalValidate(values,pid);
  };

@@ -45,6 +45,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommen
  vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function createProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function marketplaceSkuOwner('),html.indexOf('function applyEditedMarketplaceSku(')),ctx);
+ vm.runInContext(html.slice(html.indexOf('function hiddenProductSearchRows('),html.indexOf('function renderProducts(')),ctx);
  vm.runInContext(code,ctx);
  return {ctx,elements,requests,calls,saved};
 }
@@ -284,7 +285,7 @@ test('one or both warehouses create only selected products with independent stoc
  }
 });
 test('nothing is created if no warehouse is selected or Inferno validation fails',()=>{
- for(const [selection,overrides,error] of [[[],{},/Выберите хотя бы один склад/],[['main','inferno'],{pwb3:'CHILD'},/артикул WB3 уже привязан/],[['main','inferno'],{pw:'MAIN'},/WB1 артикул .* уже привязан/],[['main','inferno'],{pInfernoStock:'-1'},/Начальный остаток/]]){
+ for(const [selection,overrides,error] of [[[],{},/Выберите хотя бы один склад/],[['main','inferno'],{pwb3:'CHILD'},/Артикул WB3 «CHILD» уже привязан к товару/],[['main','inferno'],{pw:'MAIN'},/WB1 артикул .* уже привязан/],[['main','inferno'],{pInfernoStock:'-1'},/Начальный остаток/]]){
   const f=productCreation(selection,overrides);
   assert.throws(()=>f.ctx.createProduct(),error);
   assert.equal(f.ctx.state.products.length,2);
@@ -576,4 +577,26 @@ test('missing link filters use active aliases, ignore obsolete articles, and res
  ctx.toggleStoreSelection('products','WB3');assert.equal(ctx.productMatchesSelectedStores(main,'products'),false);assert.equal(ctx.productMatchesSelectedStores(copy,'products'),false);
  ctx.toggleStoreSelection('products','WB2');assert.equal(ctx.productMatchesSelectedStores(obsolete,'products'),true);
  ctx.toggleStoreSelection('products','WB');assert.equal(ctx.productMatchesSelectedStores(copy,'products'),true);
+});
+
+test('explicit product search finds an imported WB3 record without adding it to catalog or totals',()=>{
+ const f=fixture(),ctx=f.ctx,ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false},owned={id:'inferno:owned-cross',name:'Крест зеленый',wb3:'Крест зеленый',stock:0,warehouseAdded:true},disabled={id:'disabled',name:'Крест архив',stock:0,stockWarehouseDisabled:true};
+ ctx.state.products.push(ghost,owned,disabled);ctx.productMatchesCategory=()=>true;
+ const stats={products:ctx.state.products,searchMap:new Map(ctx.state.products.map(p=>[p.id,ctx.normalizeName(p.name||'')])),fboMap:new Map()};
+ assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'')),[]);
+ assert.equal(ctx.productMatchesSelectedStores(ghost,'products'),false);
+ assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест'),p=>p.id),[ghost.id]);
+ ctx.toggleStoreSelection('products','WB3');assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест')),[]);
+ ctx.toggleStoreSelection('products','Kaspi');assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест'),p=>p.id),[ghost.id]);
+ ctx.productWarehouseFilter='main';assert.deepEqual(Array.from(ctx.hiddenProductSearchRows(stats,'крест')),[]);
+ assert.equal(ghost.warehouseAdded,false);assert.equal(ghost.stock,0);assert.equal(f.requests.length,0);
+});
+test('duplicate WB3 item identifies its owner and can be added explicitly without new product or stock',()=>{
+ const f=fixture(),ctx=f.ctx,ghost={id:'inferno:cross',name:'Крест стразы',wb3:'Крест стразы',stock:0,warehouseAdded:false};
+ ctx.state.products.push(ghost);const box={innerHTML:'',scrollIntoView(){}};f.elements.set('sheet',{insertAdjacentHTML(){f.elements.set('productSkuConflict',box);}});
+ assert.equal(ctx.validateProductMarketplaceSkus({wb:'Крест стразы'},'',true),false);
+ assert.match(box.innerHTML,/Крест стразы · Инферно/);assert.match(box.innerHTML,/Открыть существующий товар/);assert.match(box.innerHTML,/Добавить в Товары/);
+ assert.equal(ghost.warehouseAdded,false);let saves=0;ctx.save=()=>saves++;ctx.closeModal=()=>{};ctx.renderProducts=()=>{};ctx.requireWarehouseEditReady=()=>true;
+ const before=ctx.state.products.length;ctx.includeExistingCatalogProduct(ghost.id);
+ assert.equal(ghost.warehouseAdded,true);assert.equal(ghost.stock,0);assert.equal(ctx.state.products.length,before);assert.equal(ctx.state.purchases.length,0);assert.equal(ctx.state.movements.length,0);assert.equal(saves,1);assert.equal(ctx.productMatchesSelectedStores(ghost,'products'),true);
 });
