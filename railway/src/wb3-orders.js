@@ -2,7 +2,7 @@ import {pool} from './db.js';
 import {config} from './config.js';
 import {credentialFor} from './connections.js';
 import {hydrateWarehouseProducts} from './warehouse-products.js';
-import {normalizeHistory,mergeHistory,combineOrders,orderPage} from './wb3-order-model.js';
+import {normalizeHistory,mergeHistory,combineOrders,orderPage,addOrderSellerArticles} from './wb3-order-model.js';
 
 const CADENCE=35*60_000, PAGE_DELAY=65_000;
 function retryDelay(headers) {
@@ -80,13 +80,15 @@ export function startWb3OrderHistoryLoop() {
   void run();const timer=setInterval(run,60_000);timer.unref();return timer;
 }
 export async function readWb3Orders({after=0,before=0,limit=500,cursor=''}={}) {
-  const [native,history,warehouse,status]=await Promise.all([
+  const [native,history,warehouse,status,prices,catalog]=await Promise.all([
     pool.query(`SELECT o.order_id AS "orderId",o.code,o.entry_id AS "entryId",o.status,o.state,o.creation_date AS "creationDate",o.sku,o.product_name AS "productName",o.qty,o.unit_price AS "unitPrice",o.total_price AS "totalPrice",o.updated_at AS "updatedAt",o.raw_json AS "rawJson",'WB' AS market FROM marketplace_order_lines o WHERE o.market='WB' AND o.creation_date >= $1 AND ($2::bigint=0 OR o.creation_date<$2)`,[after,before]),
     pool.query('SELECT payload FROM wb3_order_history WHERE creation_date >= $1 AND ($2::bigint=0 OR creation_date<$2)',[after,before]),
     pool.query('SELECT payload FROM warehouse_state WHERE id=1'),
-    pool.query('SELECT source,last_success_at AS "lastSuccessAt",next_allowed_at AS "nextAt",last_error AS error,cursor FROM wb3_order_history_sync ORDER BY source')
+    pool.query('SELECT source,last_success_at AS "lastSuccessAt",next_allowed_at AS "nextAt",last_error AS error,cursor FROM wb3_order_history_sync ORDER BY source'),
+    pool.query("SELECT payload->'rows' AS rows FROM wb_price_snapshots WHERE market='WB'"),
+    pool.query("SELECT payload->'catalog' AS cards FROM wb3_supply_sync WHERE id=1").catch(error=>{if(error.code==='42P01')return {rows:[]};throw error;})
   ]);
   const raw=warehouse.rows[0]?.payload,state=await hydrateWarehouseProducts(pool,typeof raw==='string'?JSON.parse(raw):raw||{});
-  const rows=combineOrders(native.rows,history.rows.map(x=>x.payload),state.products||[]);
+  const rows=addOrderSellerArticles(combineOrders(native.rows,history.rows.map(x=>x.payload),state.products||[]),prices.rows[0]?.rows||[],catalog.rows[0]?.cards||[]);
   return {ok:true,...orderPage(rows,cursor,limit),sync:status.rows.map(({cursor,...x})=>({...x,more:Boolean(cursor?.more)}))};
 }

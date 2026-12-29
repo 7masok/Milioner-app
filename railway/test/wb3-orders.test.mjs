@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeHistory,mergeHistory,combineOrders,orderPage,wbTime} from '../src/wb3-order-model.js';
+import {normalizeHistory,mergeHistory,combineOrders,orderPage,wbTime,addOrderSellerArticles} from '../src/wb3-order-model.js';
 const raw={srid:'unit-1',nmId:123,chrtId:456,createdAt:'2026-10-14T12:00:00+03:00',updatedAt:'2026-10-15T12:00:00+03:00',isMp:false,status:'buyout',sellerPrice:1500};
 test('FBO and FBS use warehouse model, never warehouse name',()=>{
  assert.equal(normalizeHistory({...raw,warehouseName:'Склад продавца'},'feed','KZT').fulfillment,'FBO');
@@ -46,4 +46,28 @@ test('all available history can be read beyond the old 15,000-row cap',()=>{
  let cursor='',all=[];
  do{const page=orderPage(rows,cursor,1000);all.push(...page.orders);cursor=page.nextCursor;}while(cursor);
  assert.equal(all.length,15002);assert.equal(new Set(all.map(x=>x.orderId)).size,15002);
+});
+
+test('statistics article and barcode survive both feed merge directions even with a blank feed article',()=>{
+ const feed=normalizeHistory(raw,'feed','KZT');
+ const stats=normalizeHistory({...raw,date:raw.createdAt,supplierArticle:'Красный браслет Н',barcode:'2051234567890'},'statistics');
+ for(const merged of [mergeHistory(feed,stats),mergeHistory(stats,feed)]){
+  assert.equal(merged.sku,'Красный браслет Н');assert.equal(merged.barcode,'2051234567890');
+  assert.equal(merged.productName,'Красный браслет Н');assert.equal(merged.orderStatus,'buyout');
+ }
+});
+test('FBO seller article recovered from exact same WB3 card while original sku and links stay untouched',()=>{
+ const row={...normalizeHistory({...raw,nmId:1210377641},'feed','KZT')};
+ const rows=[row,{...row,nmId:'different'},{...row,sku:'Исторический артикул'}];
+ const old=JSON.stringify(rows);
+ const enriched=addOrderSellerArticles(rows,[{remoteId:'1210377641',sku:'Текущий артикул продавца'},{remoteId:'wrong',sku:'Другой товар'}]);
+ assert.equal(enriched[0].sellerArticle,'Текущий артикул продавца');
+ assert.equal(enriched[0].sku,'');assert.equal(enriched[0].productId,undefined);assert.equal(enriched[1].sellerArticle,'');
+ assert.equal(enriched[2].sellerArticle,'Исторический артикул');
+ assert.equal(JSON.stringify(rows),old);
+ const cards=[{nmId:1210377641,vendorCode:'Артикул каталога',sizes:[]}];
+ assert.equal(addOrderSellerArticles([row],[],cards)[0].sellerArticle,'Артикул каталога');
+ assert.equal(addOrderSellerArticles([row],[],[...cards,{...cards[0],vendorCode:'Несовпадение'}])[0].sellerArticle,'');
+ assert.equal(addOrderSellerArticles([row,rows[2]])[0].sellerArticle,'Исторический артикул');
+ assert.equal(addOrderSellerArticles([row,rows[2],{...rows[2],sku:'Другой'}])[0].sellerArticle,'');
 });
