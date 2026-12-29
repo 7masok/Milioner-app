@@ -30,9 +30,9 @@ export function normalizeHistory(row, source, currency = '') {
 export function mergeHistory(previous, next) {
   if (!previous) return next;
   if (next.source === 'statistics' && previous.source === 'feed') {
-    return {...next,...previous,orderStatus:next.orderStatus === 'cancel' && next.updatedAt > previous.updatedAt ? 'cancel' : previous.orderStatus};
+    return {...next,...previous,sku:previous.sku || next.sku,barcode:previous.barcode || next.barcode,productName:previous.sku ? previous.productName : next.sku ? next.productName : previous.productName,orderStatus:next.orderStatus === 'cancel' && next.updatedAt > previous.updatedAt ? 'cancel' : previous.orderStatus};
   }
-  return next.updatedAt >= previous.updatedAt || next.source === 'feed' ? {...previous,...next,sku:next.sku || previous.sku,barcode:next.barcode || previous.barcode} : previous;
+  return next.updatedAt >= previous.updatedAt || next.source === 'feed' ? {...previous,...next,sku:next.sku || previous.sku,barcode:next.barcode || previous.barcode,productName:next.sku ? next.productName : previous.sku ? previous.productName : next.productName} : previous;
 }
 function rawObject(raw) {try{return typeof raw === 'string' ? JSON.parse(raw) : raw || {};}catch{return {};}}
 export function wb3OrderIdentity(row) {
@@ -67,6 +67,30 @@ export function wb3OrderProduct(row,products,{requireActive=true}={}) {
   if(o.chrtId&&i.chrtId&&o.chrtId!==i.chrtId)return null;
   if(o.barcode&&i.barcodes.length&&!o.chrtId&&!i.barcodes.includes(o.barcode))return null;
   return exact[0];
+}
+// Display identity only: nmId identifies the WB card, NOT a specific warehouse
+// variant. Do not use recovered seller articles to create stock links.
+export function addOrderSellerArticles(rows, priceRows = [], catalog = []) {
+  const articleMap=(items,id,article)=>{
+    const map=new Map();
+    for(const item of items){
+      const key=String(id(item)||'').trim(), value=String(article(item)||'').trim();
+      if(!key||!value)continue;
+      if(!map.has(key))map.set(key,new Set());
+      map.get(key).add(value);
+    }
+    return map;
+  };
+  const prices=articleMap(priceRows,x=>x.remoteId,x=>x.sku);
+  const cards=articleMap(catalog,x=>x.nmId,x=>x.vendorCode);
+  const historical=articleMap(rows,x=>x.nmId,x=>x.sku);
+  const unique=(map,key)=>map.get(key)?.size===1?[...map.get(key)][0]:'';
+  return rows.map(row=>{
+    const nmId=String(row.nmId||'').trim();
+    const sku=String(row.sku||'').trim();
+    const sellerArticle=sku||unique(prices,nmId)||unique(cards,nmId)||unique(historical,nmId);
+    return {...row,sellerArticle};
+  });
 }
 export function combineOrders(nativeRows, historyRows, products = []) {
   const history = new Map(historyRows.map(row => [row.srid,row])), out = [];
