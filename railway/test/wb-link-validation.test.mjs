@@ -70,3 +70,13 @@ test('manual order relinking saves current article and retains historical order 
   assert.equal(validateWbLink(p,'wb',cards).valid,true);
   assert.equal(staleWbLinkRestored({products:[{id:'p',wbRelinkRequired:{oldSku:'old'}}]},{products:[p]}),null);
 });
+
+test('verified same-card rename preserves historical finance identity without reactivating the operational link',()=>{
+ const p={id:'p',wb:'old',wbAliases:[],wbIdentity:{vendorCode:'old',nmId:10,chrtId:20}};
+ const observation=validateWbLink(p,'wb',cards);
+ assert.equal(observation.valid,false);assert.deepEqual(observation.previousIdentity,p.wbIdentity);
+ applyLinkObservation(p,'wb',observation,123);
+ assert.equal(p.wb,'');assert.equal(p.wbIdentity,undefined);assert.equal(p.wbRelinkRequired.previousIdentity.nmId,10);
+ const moved={wb:'old',wbIdentity:{vendorCode:'old',nmId:999,chrtId:20}};
+ assert.equal(validateWbLink(moved,'wb',cards).previousIdentity,undefined);
+});

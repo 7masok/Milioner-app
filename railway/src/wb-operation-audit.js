@@ -74,7 +74,7 @@ function normalized(row, market) {
   return result;
 }
 function indexes(links, products, market) {
-  const bySku = new Map(), byArticle = new Map(), catalog = new Map(), nmProducts = new Map();
+  const bySku = new Map(), byArticle = new Map(), catalog = new Map(), nmProducts = new Map(), explicitCards = new Map(), standaloneCards = new Map();
   for (const source of products) { const p = { ...object(source.payload), ...source }; catalog.set(text(p.id), p); }
   for (const link of links) {
     const sku = id(link.sku), pid = text(link.productId ?? link.product_id);
@@ -84,13 +84,23 @@ function indexes(links, products, market) {
   }
   const field = market === 'WB2' ? 'wb2' : 'wb';
   for (const p of catalog.values()) {
-    const identity = p[field + 'Identity'] || (p.wbVariant?.market === market ? p.wbVariant : {});
+    const marker = p[field + 'RelinkRequired'];
+    const renamed = marker?.reason === 'seller-article-changed' ? marker.previousIdentity : null;
+    const variant = p.wbVariant?.market === market ? p.wbVariant : null;
+    const identity = p[field + 'Identity'] || variant || renamed || {};
     const parent = p.variantGroupId ? catalog.get(text(p.variantGroupId)) : null;
     const nm = id(identity.nmId || (parent?.variantMarket === market ? parent.variantNmId : ''));
     if (!nm) continue;
-    const set = nmProducts.get(nm) || new Set(); set.add(text(p.id)); nmProducts.set(nm, set);
+    const pid = text(p.id), set = nmProducts.get(nm) || new Set(); set.add(pid); nmProducts.set(nm, set);
+    explicitCards.set(pid, nm);
+    // A single unsized warehouse product has a permanent WB card ID. A
+    // seller's article and its old barcode links can change or collide.
+    const savedSize = text(identity.size || identity.techSize);
+    if (!p.variantGroupId && p.kind !== 'variant-group' && !variant && !marker?.previousVariant && (!savedSize || savedSize === '0' || savedSize === 'Без размера')) {
+      const standalone = standaloneCards.get(nm) || new Set(); standalone.add(pid); standaloneCards.set(nm, standalone);
+    }
   }
-  return { bySku, byArticle, catalog, nmProducts };
+  return { bySku, byArticle, catalog, nmProducts, explicitCards, standaloneCards };
 }
 // Candidates only. Definitive matching still uses the same barcode, size,
 // order and sticker rules as the full audit.
@@ -103,6 +113,19 @@ export function wbAuditProductCandidates(market, links, products, productId) {
   };
 }
 function linkProduct(row, index) {
+  // A unique, explicitly saved unsized card is stable across seller article
+  // renames. Ignore stale links to products that have a *different* explicit
+  // card. Never use this shortcut for a shared card or an unknown extra size.
+  const standalone = index.standaloneCards.get(row.nmId);
+  const knownCard = index.nmProducts.get(row.nmId);
+  if (standalone?.size === 1 && knownCard &&
+      [...knownCard].every(pid => standalone.has(pid) || (index.explicitCards.has(pid) && index.explicitCards.get(pid) !== row.nmId)) &&
+      (!row.size || row.size === '0' || row.size === 'Без размера')) {
+    const pid = [...standalone][0], barcodeLinks = index.bySku.get(row.barcode);
+    if (!barcodeLinks || [...barcodeLinks].every(other => other === pid || (index.explicitCards.has(other) && index.explicitCards.get(other) !== row.nmId))) {
+      return { productId: pid, linkSource: 'card' };
+    }
+  }
   // A barcode is more specific than the common nmId/article of a card with sizes.
   const precise = row.barcode && index.bySku.get(row.barcode);
   if (precise?.size === 1) return { productId: [...precise][0], linkSource: 'barcode' };
