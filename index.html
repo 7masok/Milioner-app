@@ -194,7 +194,7 @@ details[open]>.report-disclosure-summary .arrow{transform:rotate(180deg)}
 
 .movement-balance{font-size:10px;line-height:1.3;margin-top:4px;white-space:normal;min-width:66px}.movement-stockout{color:#a40000;font-weight:700}
 .warehouse-scope-switch{display:flex;gap:4px;padding:4px;background:#edf0f2;border-radius:14px;margin:0 0 10px}.warehouse-scope-switch[hidden]{display:none}.warehouse-scope-switch button{flex:1;border:0;border-radius:10px;padding:10px 8px;font:inherit;font-size:13px;color:var(--muted);background:transparent;cursor:pointer}.warehouse-scope-switch button.active{background:#fff;color:#17181a;font-weight:750;box-shadow:0 1px 4px #0001}.warehouse-scope-switch button[data-scope="inferno"].active{color:#a33516;background:#fff3ec}
-.store-multi-tabs{display:flex!important;flex-wrap:wrap}.store-multi-tabs>button{flex:1;min-width:56px}.store-multi-tabs>button.active{background:#f1e8ff;color:#6b21a8;font-weight:700}
+.store-multi-tabs{display:flex!important;flex-wrap:wrap}.store-multi-tabs>button{flex:1;min-width:56px}.store-multi-tabs>button.active{background:#f1e8ff;color:#6b21a8;font-weight:700}#productStoreTabs>button{touch-action:manipulation}
 
 #products .product-search-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
 #productStoreCompareButton{font-size:12px;white-space:nowrap}
@@ -1693,6 +1693,7 @@ function toggleProductUnlinkedOnly(){
   window.restoreProductStoreSelection();
  }
  productUnlinkedOnly=!active;
+ if(globalThis.unifiedWarehouseEnabled)window.paintStoreSelection('products',document.getElementById('productStoreTabs'));
  refreshProductLinkControls();
 }
 function toggleProductLinkSort(){
@@ -3774,7 +3775,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261224-compact-header"></script>
-<script src="./store-selection-v1.js?v=20261229-product-missing-store"></script>
+<script src="./store-selection-v1.js?v=20261229-product-store-touch"></script>
 <script src="./amantrans-v1.js?v=20261227-aman-main-arrow"></script>
 <script src="./local-backups-v1.js?v=20261223"></script>
 <script>initOwnerAuth();</script>

@@ -67,7 +67,7 @@
  const defaults=['Kaspi','WB','WB2','Ozon'],selection=new Map();
  // The Products shop buttons are a missing-link filter, not an analytics scope.
  const productMissingKey='sklad_product_missing_store_v1';
- let missingStore=localStorage.getItem(productMissingKey);
+ let missingStore=null;try{missingStore=localStorage.getItem(productMissingKey)}catch{}
  if(missingStore===null){
   let saved;try{saved=JSON.parse(localStorage.getItem('sklad_stores_v2_products')||'null')}catch{}
   missingStore=Array.isArray(saved)&&saved.length===1&&stores.includes(saved[0])?saved[0]:'';
@@ -75,7 +75,13 @@
  if(!stores.includes(missingStore))missingStore='';
  if(productUnlinkedOnly)missingStore='';
  window.productMissingStore=()=>missingStore;
- window.restoreProductStoreSelection=function(){missingStore='';localStorage.setItem(productMissingKey,'');};
+ function persistProductMissingStore(){try{localStorage.setItem(productMissingKey,missingStore)}catch{}}
+ window.restoreProductStoreSelection=function(){missingStore='';persistProductMissingStore();};
+ let productStoreRenderQueued=false;
+ function queueProductStoreRender(){
+  if(productStoreRenderQueued)return;productStoreRenderQueued=true;
+  productUiFrame(()=>{productStoreRenderQueued=false;renderProducts(false);});
+ }
  let purchaseWarehouseFilter=localStorage.getItem('sklad_purchase_warehouse_v1')||'all';
  function purchaseWarehouseOptions(){return [{key:'all',name:'Все склады'},...productWarehouses()];}
  function currentPurchaseWarehouse(){
@@ -153,18 +159,34 @@
  window.paintStoreSelection=function(section,box){
   if(!box)return;box.classList.add('store-multi-tabs');box.setAttribute('role','group');box.setAttribute('aria-label','Магазины');box.title=section==='products'?'Выберите магазин, чтобы увидеть товары без привязки к нему':'';
   const selected=new Set(section==='products'?(missingStore?[missingStore]:[]):selectedStoreIds(section));
+  // A refresh between touch-down and touch-up must never detach the target.
+  // Build these five static controls once; only update their pressed state.
+  if(section==='products'){
+   let buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
+   if(buttons.length!==stores.length||buttons.some((b,i)=>b.dataset.storeSelect!==stores[i])){
+    box.innerHTML=stores.map(m=>'<button type="button" class="market-tab" aria-pressed="false" data-store-select="'+m+'" onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
+    buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
+   }
+   for(const button of buttons){
+    const active=selected.has(button.dataset.storeSelect);
+    if(button.classList.contains('active')!==active)button.classList.toggle('active',active);
+    if(button.getAttribute('aria-pressed')!==String(active))button.setAttribute('aria-pressed',String(active));
+   }
+   return;
+  }
   box.innerHTML=stores.map(m=>'<button type="button" class="market-tab '+(selected.has(m)?'active':'')+'" aria-pressed="'+selected.has(m)+'" data-store-select="'+m+'" '+(section==='home'?'data-market="'+m+'"':section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
  };
  window.toggleStoreSelection=function(section,market){
   if(section==='purchases'||!stores.includes(market))return;
   if(section==='products'){
    missingStore=missingStore===market?'':market;
-   localStorage.setItem(productMissingKey,missingStore);
+   persistProductMissingStore();
    productUnlinkedOnly=false;
    if(missingStore)productFboOnly=false;
    productPage=1;rememberProductUi({unlinkedOnly:false,page:1});
-   renderProducts(false);
    paintStoreSelection(section,document.getElementById('productStoreTabs'));
+   if(typeof syncProductLinkControls==='function')syncProductLinkControls();
+   queueProductStoreRender();
    return;
   }
   selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
