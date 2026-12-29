@@ -28,6 +28,17 @@ export async function findWbOrderLinkRow(db,market,feedKey,profile){
   return orderRow;
 }
 
+// A manual rename can leave only the new local text and no saved identity.
+// Check it against the same fresh WB3 catalog before allowing explicit repair.
+export function checkWb3ExistingSku(value,cards,card,size) {
+  const sku=String(value||'').trim();
+  if(!sku)return {sku,status:'empty'};
+  const matches=cards.flatMap(c=>c.sizes.filter(s=>normalizeWbText(c.vendorCode)===normalizeWbText(sku)||(s.barcodes||[]).map(String).includes(sku)).map(s=>({card:c,size:s})));
+  if(!matches.length)return {sku,status:'absent'};
+  const same=matches.every(x=>String(x.card.nmId)===String(card.nmId)&&Number(x.size.chrtId)===Number(size.chrtId));
+  return {sku,status:same?'same':'conflict'};
+}
+
 wbVariantsRouter.get('/wb-order-link', requireTrustedOrigin, asyncRoute(async(req,res)=>{
   const market=String(req.query.market||'');
   if(!['WB','WB2'].includes(market))return res.status(400).json({ok:false,error:'Invalid market'});
@@ -42,7 +53,7 @@ wbVariantsRouter.get('/wb-order-link', requireTrustedOrigin, asyncRoute(async(re
   const card=matches[0],sizes=chrtId?card.sizes.filter(s=>Number(s.chrtId)===chrtId):barcode?card.sizes.filter(s=>(s.barcodes||[]).includes(barcode)):card.sizes;
   const size=config.storeProfile==='WB3'?(sizes.length===1?sizes[0]:null):card.sizes.find(s=>chrtId&&Number(s.chrtId)===chrtId)||card.sizes.find(s=>(s.barcodes||[]).includes(barcode))||(card.sizes.length===1?card.sizes[0]:null);
   if(!size)return res.status(409).json({ok:false,error:'Не удалось определить вариант WB из заказа.'});
-  return res.json({ok:true,market,vendorCode:card.vendorCode,nmId:card.nmId,chrtId:size.chrtId,barcode:size.barcode||size.barcodes?.[0]||'',size:size.size||'',multipleSizes:card.sizes.length>1});
+  return res.json({ok:true,market,vendorCode:card.vendorCode,nmId:card.nmId,chrtId:size.chrtId,barcode:size.barcode||size.barcodes?.[0]||'',size:size.size||'',multipleSizes:card.sizes.length>1,...(config.storeProfile==='WB3'?{existingSkuCheck:checkWb3ExistingSku(req.query.existingSku,cards,card,size)}:{})});
 }));
 
 async function requestJson(url, options, label) {
