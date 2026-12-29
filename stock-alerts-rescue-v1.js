@@ -128,7 +128,7 @@ function ensureStyle(){if(document.getElementById('stockAlertStyle'))return;cons
 .count-history-head{display:flex;justify-content:space-between;gap:9px;align-items:flex-start}
 .count-history-head b{min-width:0;overflow-wrap:anywhere;font-size:13px}
 .count-history-head span{flex:none;font-size:10px;color:var(--muted,#777)}
-.count-history-card .muted{margin:3px 0;font-size:10px}`;document.head.appendChild(st)}
+.count-history-card .muted{margin:3px 0;font-size:10px}.count-history-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.count-history-foot>span{min-width:0;overflow-wrap:anywhere}.count-history-foot .btn{flex:none;min-height:30px;padding:4px 8px;font-size:11px;line-height:1.2;margin:0}`;document.head.appendChild(st)}
 function ensureBell(){ensureStyle();const head=document.querySelector('header .head-actions')||document.querySelector('header .headrow');if(!head)return null;let btn=document.getElementById('stockAlertBell');if(btn)return btn;btn=document.createElement('button');btn.id='stockAlertBell';btn.type='button';btn.className='btn stock-alert-button';btn.innerHTML='<svg class="stock-alert-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="stockAlertCount" class="stock-alert-count" hidden>0</span>';btn.title='Предупреждения по остаткам';btn.setAttribute('aria-label','Предупреждения по остаткам');btn.onclick=()=>window.openStockAlerts?.();const sync=head.querySelector('button[onclick*="syncNow"]')||head.querySelector('button:last-child');if(sync)head.insertBefore(btn,sync);else head.appendChild(btn);return btn}
 function newestAlerts(rows){
  const key='milioner_alert_first_seen_v1',previous=readLocalMap(key),now=Date.now();
@@ -273,13 +273,25 @@ function countHistoryRows(now=Date.now()){
  }
  return rows.sort((a,b)=>Number(b.at)-Number(a.at)||String(b.key).localeCompare(String(a.key)));
 }
+function countHistoryEditable(r){
+ const p=findProduct(r.productId);
+ return !r.pending&&!!p&&p.kind!=='variant-group'&&!isBundle(p)&&
+  (!r.warehouseKey||recountWarehouseKey(p)===r.warehouseKey)&&
+  (typeof warehousePlacementActive!=='function'||warehousePlacementActive(p))&&
+  !(typeof isLegacyVariantRow==='function'&&isLegacyVariantRow(p));
+}
+window.editCountHistory=function(encodedKey){
+ const key=decodeURIComponent(encodedKey),row=countHistoryRows().find(r=>r.key===key);
+ if(!row||!countHistoryEditable(row))return alert('Запись или товар больше недоступны для изменения.');
+ window.openStockAlertProduct(String(row.productId),'recount-history',row.scope==='at_warehouse'?'at_warehouse':'sale');
+};
 function countHistoryCard(r){
  const at=new Date(Number(r.at)).toLocaleString('ru-RU',{timeZone:'Asia/Almaty',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
  const qty=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('ru-RU');
  const ack=r.kind==='ack',delta=ack?0:(r.before!=null&&r.after!=null?Number(r.after)-Number(r.before):Number(r.delta));
  const label=ack?'Посчитал · без изменения остатка':r.scope==='at_warehouse'?'Инвентаризация · на складе':'Инвентаризация · в продаже';
  const numbers=ack?(r.book!=null?'По учёту '+qty(r.book)+' · на складе '+qty(r.warehouse)+' · резерв '+qty(r.reserve)+' · ':'')+'Свободно '+qty(r.free)+' шт.':(r.before!=null&&r.after!=null?qty(r.before)+' → '+qty(r.after)+' шт.': 'Изменение остатка')+(Number.isFinite(delta)?' · '+(delta>0?'+':'')+qty(delta)+' шт.':'');
- return '<div class="item count-history-card"'+countSearchAttrs(r)+'><div class="count-history-head"><b>'+escText(r.name||findProduct(r.productId)?.name||'Товар больше не в каталоге')+'</b><span>'+escText(at)+'</span></div><div class="muted">'+label+(r.pending?' · ожидает сохранения':'')+'</div><div>'+escText(numbers)+'</div></div>';
+ return '<div class="item count-history-card"'+countSearchAttrs(r)+'><div class="count-history-head"><b>'+escText(r.name||findProduct(r.productId)?.name||'Товар больше не в каталоге')+'</b><span>'+escText(at)+'</span></div><div class="muted">'+label+(r.pending?' · ожидает сохранения':'')+'</div><div class="count-history-foot"><span>'+escText(numbers)+'</span>'+(countHistoryEditable(r)?'<button type="button" class="btn" onclick="editCountHistory(\''+encodedAlertArg(r.key)+'\')">Изменить</button>':'')+'</div></div>';
 }
 
 function recountRows(){
@@ -467,17 +479,18 @@ window.restoreHiddenStockAlert=function(encodedId){
 };
 function focusProduct(pid){const p=findProduct(pid);if(!p)return false;openView('products',true);const q=document.getElementById('q'),filter=document.getElementById('filter');if(q)q.value=String(p.name||'');if(filter)filter.value='all';try{productPage=1}catch{}try{render()}catch{}setTimeout(()=>document.getElementById('productList')?.scrollIntoView({behavior:'smooth',block:'start'}),80);return true}
 function decorateInventory(pid){const p=findProduct(pid),input=document.getElementById('iq');if(!p||!input)return;const expected=Math.max(0,safeNum(p.stock)),reserve=activeReserved(p),available=availableStock(p),warehouse=atWarehouse(pid);let note=document.getElementById('inventoryExpectedNote');if(!note){note=document.createElement('div');note.id='inventoryExpectedNote';note.className='inventory-diff-note';input.closest('.two')?.insertAdjacentElement('afterend',note)}const update=()=>{const actual=Math.max(0,safeNum(input.value)),diff=actual-expected;note.className='inventory-diff-note '+(diff===0?'ok':'bad');note.innerHTML=`<b>Проверка учёта</b><br>По системе: ${expected} шт. · резерв ${reserve} шт. · свободно ${available} шт.${warehouse?` · отдельно на складе ${warehouse} шт.`:''}<br><b>${diff===0?'Совпадает с учётом':`Расхождение: ${diff>0?'+':''}${diff} шт.`}</b>`};input.addEventListener('input',update);update();input.focus();input.select()}
-window.openStockAlertProduct=function(pid,returnView='active'){
+window.openStockAlertProduct=function(pid,returnView='active',scope=''){
  if(!serverReady())return alert('Дождитесь статуса «онлайн», чтобы безопасно начать инвентаризацию.');
  if(typeof requireWarehouseEditReady==='function'&&!requireWarehouseEditReady())return;
  if(!findProduct(pid))return;
  // Replace only the notification sheet; don't navigate to Products.
- openModal('inventory',pid);
+ if(returnView==='recount-history'&&typeof inventoryForm==='function')showSheet(inventoryForm(pid,scope==='at_warehouse'?'at_warehouse':'sale'));
+ else openModal('inventory',pid);
  const sheet=document.getElementById('sheet');
  if(!sheet||!document.getElementById('iq')&&!document.getElementById('sizeInventorySave'))return;
- sheet.dataset.stockAlertInventoryReturn=returnView==='recount'?'recount':'active';
- if(returnView==='recount')sheet.dataset.stockAlertPinned='1';
- decorateInventory(pid);
+ sheet.dataset.stockAlertInventoryReturn=['recount','recount-history'].includes(returnView)?returnView:'active';
+ if(returnView==='recount'||returnView==='recount-history')sheet.dataset.stockAlertPinned='1';
+ if(scope!=='at_warehouse')decorateInventory(pid);
 };
 window.finishStockAlertInventory=function(button){
  const sheet=document.getElementById('sheet'),view=sheet?.dataset?.stockAlertInventoryReturn;
