@@ -7,6 +7,7 @@ import { asyncRoute } from './http.js';
 import { hydrateWarehouseProducts } from './warehouse-products.js';
 import { config } from './config.js';
 import { readWb3Orders } from './wb3-orders.js';
+import { createWbOrderProductResolver } from './wb-order-product.js';
 
 export const ordersRouter = express.Router();
 
@@ -62,7 +63,7 @@ ordersRouter.get('/orders', asyncRoute(async (req, res) => {
   const rows = await pool.query(`SELECT o.market,o.order_id AS "orderId",o.code,o.entry_id AS "entryId",o.status,o.state,
       o.creation_date AS "creationDate",o.sku,o.product_name AS "productName",o.qty,o.unit_price AS "unitPrice",
       o.total_price AS "totalPrice",o.seller_delivery_cost AS "sellerDeliveryCost",o.marketplace_fee AS "marketplaceFee",
-      o.fee_source AS "feeSource",o.updated_at AS "updatedAt",resolved.product_id AS "productId",resolved.link_source AS "linkSource"${before?'':`,CASE WHEN o.market IN ('WB','WB2') AND upper(o.state) IN ('SORTED','ACCEPTED_BY_CARRIER','SENT_TO_CARRIER','READY_FOR_PICKUP') THEN o.raw_json END AS "transitRaw"`}
+      o.fee_source AS "feeSource",o.updated_at AS "updatedAt",resolved.product_id AS "productId",resolved.link_source AS "linkSource",CASE WHEN o.market IN ('WB','WB2') THEN o.raw_json END AS "linkRaw"${before?'':`,CASE WHEN o.market IN ('WB','WB2') AND upper(o.state) IN ('SORTED','ACCEPTED_BY_CARRIER','SENT_TO_CARRIER','READY_FOR_PICKUP') THEN o.raw_json END AS "transitRaw"`}
       FROM marketplace_order_lines o
       LEFT JOIN LATERAL (
         SELECT pl.product_id,'sku-exact' AS link_source
@@ -85,7 +86,13 @@ ordersRouter.get('/orders', asyncRoute(async (req, res) => {
   const kaspiHistory=history?await readKaspiHistory(pool,after,before,selected,limit):null;
   const reportingRows=history?mergeReportingOrders(rows.rows,[...history.rows,...kaspiHistory.rows],limit):rows.rows;
   if(!before)await confirmClosedWbTransit(reportingRows);
-  const out = reportingRows.map(row => {
+  const wbResolvers = Object.fromEntries(['WB','WB2'].map(m=>[m,createWbOrderProductResolver(stateProducts,m)]));
+  const out = reportingRows.map(input => {
+    const {linkRaw,...row}=input;
+    if(wbResolvers[row.market]){
+      const match=wbResolvers[row.market]({...row,rawJson:linkRaw});
+      return {...row,productId:match?.productId||null,linkSource:match?.linkSource||null,wbLinkResolved:true};
+    }
     if (row.productId && visibleLinks.get(`${row.market}\u0000${String(row.sku || '').trim()}`) === String(row.productId)) return row;
     return row.productId ? { ...row, productId: null, linkSource: null } : row;
   });
