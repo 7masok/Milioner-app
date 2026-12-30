@@ -270,7 +270,7 @@ function countHistoryRows(now=Date.now()){
   rows.push({...r,key,pending});
  }
  const seen=new Set();
- for(const m of state.movements||[]){
+ for(const m of (typeof visibleWarehouseMovements==='function'?visibleWarehouseMovements(state.movements):state.movements||[])){
   if(m?.type!=='инвентаризация'||!m.id||!countHistoryVisible({at:m.date},now)||seen.has(String(m.id)))continue;
   seen.add(String(m.id));
   const balance=m.stockBalance,match=String(m.extra||'').match(/было\s+(\d+)\s*,\s*стало\s+(\d+)/i);

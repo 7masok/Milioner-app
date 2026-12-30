@@ -18,7 +18,7 @@ function fixture(){
  const fields={inventoryCountScope:{value:'at_warehouse'},ip:{value:product.id},iq:{value:'8'},icost:{value:'130'}};
  const alerts=[];let seq=0,saves=0,sheet='';
  const ctx={state,window:{},document:{getElementById:key=>fields[key]},prod:key=>state.products.find(p=>p.id===key),stockProducts:()=>state.products,
-  isBundleProduct:p=>p?.kind==='bundle',reserved:()=>0,esc:String,id:()=>String(++seq),alert:s=>alerts.push(s),save:()=>saves++,closeModal(){},render(){},requireWarehouseEditReady:()=>true,
+  isBundleProduct:p=>p?.kind==='bundle',reserved:()=>0,esc:String,id:()=>String(++seq),alert:s=>alerts.push(s),confirm:()=>true,save:()=>saves++,closeModal(){},render(){},requireWarehouseEditReady:()=>true,
   showSheet(html){sheet=html},log(type,productId,qty,extra){const movement={id:ctx.id(),date:Date.now(),type,productId,qty,extra};state.movements.unshift(movement);return movement;}};
  vm.createContext(ctx);
  vm.runInContext(['stockProductPickerName',...lines].map(name=>html.split('\n').find(line=>line.startsWith('function '+name+'('))).join('\n')+'\n'+cost+
@@ -111,4 +111,52 @@ test('explicit sale recount stays in sale even if sellable stock is zero and war
  assert.match(form,/value="sale" selected/);
  assert.match(form,/id="iq"[^>]+value="0"/);
  assert.doesNotMatch(form,/value="at_warehouse" selected/);
+});
+
+test('delete positive correction cancels only its own unused lot and retains both audit entries',()=>{
+ const f=fixture();f.ctx.inventoryForm(f.product.id,'at_warehouse');f.fields.iq.value='11';f.ctx.doInventory();
+ const original=structuredClone(f.state.movements[0]),before=structuredClone(f.state);
+ f.ctx.window.openWarehouseMovementCorrection(original.id);
+ assert.match(f.sheet,/Удалить запись/);
+ f.ctx.window.deleteWarehouseMovementCorrection();
+ assert.equal(f.saves,2);assert.equal(f.state.products[0].stock,0);
+ assert.equal(f.state.purchases[0].warehouseWrittenOffQty,3);
+ assert.deepEqual(structuredClone(f.state.purchases.slice(1)),before.purchases.slice(1));
+ assert.deepEqual(structuredClone(f.state.movements[1]),original);
+ assert.equal(f.state.movements[0].voidsMovementId,original.id);
+ assert.equal(f.state.movements[0].qty,-3);
+ assert.equal(stockLedgerViolation(before,f.state),null);
+ const reserved=structuredClone(before);reserved.reservations.push({id:'reserved',source:'FBO',active:true,productId:f.product.id,warehouseQty:1,warehouseLots:[{purchaseId:before.purchases[0].id,qty:1}]});
+ const reservedNext=structuredClone(f.state);reservedNext.reservations=reserved.reservations;
+ assert.ok(stockLedgerViolation(reserved,reservedNext),'server must reject deleting a lot reserved for FBO');
+ const later=structuredClone(before);later.movements.unshift({id:'newer',productId:f.product.id,stockScope:'at_warehouse',type:'инвентаризация',qty:1,date:Number(original.date)+1});
+ const laterNext=structuredClone(f.state);laterNext.movements.push(later.movements[0]);
+ assert.equal(stockLedgerViolation(later,laterNext).reason,'warehouse-cancellation-later-count');
+ assert.equal(f.ctx.window.canCorrectWarehouseMovement(original),false);
+ const bad=structuredClone(f.state);bad.movements[0].voidsMovementId='wrong';
+ assert.equal(stockLedgerViolation(before,bad).reason,'invalid-warehouse-cancellation');
+});
+test('delete negative warehouse inventory restores its exact quantity at original weighted cost',()=>{
+ const f=fixture();f.ctx.inventoryForm(f.product.id,'at_warehouse');f.fields.iq.value='5';f.ctx.doInventory();
+ const original=structuredClone(f.state.movements[0]),before=structuredClone(f.state);
+ f.ctx.window.openWarehouseMovementCorrection(original.id);f.ctx.window.deleteWarehouseMovementCorrection();
+ assert.equal(f.saves,2);assert.equal(f.state.products[0].stock,0);
+ assert.equal(f.state.purchases[0].qty,3);
+ assert.equal(f.state.purchases[0].unitCost,460/3);
+ assert.equal(f.state.movements[0].qty,3);
+ assert.equal(f.state.movements[0].voidsMovementId,original.id);
+ assert.equal(stockLedgerViolation(before,f.state),null);
+ const bad=structuredClone(f.state);bad.movements[0].warehouseLots[0].unitCost=1;
+ assert.equal(stockLedgerViolation(before,bad).reason,'invalid-warehouse-cancellation-cost');
+ const repeat=structuredClone(f.state);repeat.movements.unshift({...repeat.movements[0],id:'second-undo'});
+ assert.equal(stockLedgerViolation(f.state,repeat).reason,'warehouse-already-cancelled');
+});
+test('cannot delete used/reserved original inventory or an older entry with later count',()=>{
+ const f=fixture();f.ctx.inventoryForm(f.product.id,'at_warehouse');f.fields.iq.value='11';f.ctx.doInventory();
+ const original=f.state.movements[0];f.state.purchases[0].warehouseWrittenOffQty=1;
+ f.ctx.window.openWarehouseMovementCorrection(original.id);f.ctx.window.deleteWarehouseMovementCorrection();
+ assert.equal(f.saves,1);assert.match(f.alerts.at(-1),/уже использована/);
+ f.state.purchases[0].warehouseWrittenOffQty=0;f.state.movements.unshift({id:'later',productId:f.product.id,stockScope:'at_warehouse',type:'инвентаризация',qty:1,date:Number(original.date)+1});
+ f.ctx.window.openWarehouseMovementCorrection(original.id);f.ctx.window.deleteWarehouseMovementCorrection();
+ assert.equal(f.saves,1);assert.match(f.alerts.at(-1),/другая складская инвентаризация/);
 });
