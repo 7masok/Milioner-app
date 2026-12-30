@@ -72,7 +72,7 @@ try{
       const t=document.getElementById('moveType')?.value||'all';
       const q=(document.getElementById('moveQ')?.value||'').toLowerCase();
       const cutoff=movementHistoryDays>0?Date.now()-movementHistoryDays*86400000:0;
-      const a=(Array.isArray(state.movements)?state.movements:[]).filter(m=>
+      const a=visibleWarehouseMovements(state.movements).filter(m=>
         (!cutoff||Number(m?.date||0)>=cutoff)&&movementMatches(m,t,q)
       ).sort((a,b)=>Number(b.date)-Number(a.date));
       const list=document.getElementById('movementList'),pager=document.getElementById('movementPager');

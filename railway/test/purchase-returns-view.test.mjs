@@ -8,7 +8,7 @@ function fixture(){
  const state={products:[{id:'a',name:'Малина'},{id:'b',name:'Лимон'}],purchases:[{id:'buy',productId:'a',status:'received',qty:10,remainingQty:7,batch:'Поставщик'},{id:'wb-return',productId:'a',status:'received',qty:1,remainingQty:1,batch:'WB1 5902118694',returnAdjustment:true},{id:'kaspi-return',productId:'b',status:'received',qty:1,remainingQty:1,batch:'Kaspi 123',returnAdjustment:true},{id:'named-buy',productId:'a',status:'received',qty:2,remainingQty:2,batch:'WB1 поставщик'}],movements:[{id:'wb',type:'возврат',productId:'a',qty:1,date:100,extra:'Возврат WB в продажу · WB1 5902118694'},{id:'defect',type:'возврат',productId:'a',qty:0,date:200,extra:'Брак WB · WB2 888 <товар>'},{id:'sale',type:'продажа',productId:'a',qty:2,date:300},{id:'kaspi',type:'возврат',productId:'b',qty:1,date:400,extra:'Возврат / отмена Kaspi · Kaspi 123'}]};
  const els={moveType:{value:'all'},moveQ:{value:''},movementList:{innerHTML:''},movementPager:{innerHTML:''}};let sheet='';
  const ctx={state,window:{},document:{getElementById:id=>els[id]||null},prod:id=>state.products.find(p=>p.id===id),productNameById:id=>state.products.find(p=>p.id===id)?.name||'—',normalizeName:s=>String(s||'').toLowerCase(),esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),showSheet:s=>sheet=s,save:()=>assert.fail('a view must not save warehouse data')};
- vm.createContext(ctx);vm.runInContext('let movementPage=1;const MOVEMENT_PAGE_SIZE=15;'+['recordedMovementBalance','movementBalanceHtml','purchaseStatus','isRealPurchase','purchaseShipmentStage','purchaseShipmentGroups','movementFilterChanged','showMovementReturns','movementReturnDetails','movementMatches','movementLabel','movementIsStockAdjustment','movementEditActionHtml','movementAdjustmentLabel','renderMovement','openProductReturns'].map(name=>name==='movementMatches'?html.slice(html.indexOf('function movementMatches('),html.indexOf('function movementLabel(')):fn(name)).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext('let movementPage=1;const MOVEMENT_PAGE_SIZE=15;'+['recordedMovementBalance','movementBalanceHtml','purchaseStatus','isRealPurchase','purchaseShipmentStage','purchaseShipmentGroups','movementFilterChanged','showMovementReturns','movementReturnDetails','movementMatches','movementLabel','movementIsStockAdjustment','visibleWarehouseMovements','movementEditActionHtml','movementAdjustmentLabel','renderMovement','openProductReturns'].map(name=>name==='movementMatches'?html.slice(html.indexOf('function movementMatches('),html.indexOf('function movementLabel(')):fn(name)).join('\n'),ctx);
  return{ctx,state,els,get sheet(){return sheet}};
 }
 test('only actual supplier purchases remain in shipment groups; returned FIFO lots and their accounting classification stay intact',()=>{
@@ -61,4 +61,9 @@ test('movement renderers offer warehouse correction and retain ordinary sale inv
  f.ctx.renderMovement();
  assert.match(f.els.movementList.innerHTML,/openWarehouseMovementCorrection\('w'\)/);
  assert.match(f.els.movementList.innerHTML,/openMovementEdit\('s'\)/);
+});
+
+test('deleted warehouse adjustment and audit inverse are hidden from movement, other entries stay visible',()=>{
+ const f=fixture();const now=Date.now();f.state.movements=[{id:'reversal',type:'инвентаризация',stockScope:'at_warehouse',productId:'a',qty:-151,date:now,voidsMovementId:'original'},{id:'original',type:'инвентаризация',stockScope:'at_warehouse',productId:'a',qty:151,date:now-100},{id:'sale',type:'продажа',productId:'a',qty:-1,date:now-200}];
+ f.ctx.renderMovement();assert.doesNotMatch(f.els.movementList.innerHTML,/151/);assert.match(f.els.movementList.innerHTML,/продажа/);assert.equal(f.state.movements.length,3);
 });

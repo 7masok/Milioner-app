@@ -181,7 +181,7 @@ if(typeof inventoryForm==='function'){
     const lots=warehouseCountLots(p),reservedLots=reservedWarehouseLots();
     return JSON.stringify(lots.map(lot=>[lot.id,purchaseWarehouseQty(lot),reservedLots.get(String(lot.id))||0,purchaseDisplayUnitCost(lot)]));
   }
-  function applyWarehouseCount(p,actual,unit,correctsMovementId=''){
+  function applyWarehouseCount(p,actual,unit,correctsMovementId='',voidsMovementId=''){
     const {total,reserved}=warehouseCountFields(p),delta=actual-total;
     if(!delta){window.recordWarehouseCountMatch?.(p,actual);return;}
     if(delta<0&&actual<reserved)throw Error('На складе зарезервировано для FBO '+reserved+' шт. Сначала освободите резерв для недостающего товара.');
@@ -197,8 +197,8 @@ if(typeof inventoryForm==='function'){
       }
       if(need)throw Error('Складские партии изменились. Откройте инвентаризацию заново.');
     }
-    const movement=log('инвентаризация',p.id,delta,'На складе · было '+total+', стало '+actual+' шт.'+(correctsMovementId?' · исправление предыдущей инвентаризации':''));
-    movement.stockScope='at_warehouse';if(correctsMovementId)movement.correctsMovementId=correctsMovementId;movement.countProductName=String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):'');
+    const movement=log('инвентаризация',p.id,delta,'На складе · было '+total+', стало '+actual+' шт.'+(voidsMovementId?' · отмена инвентаризации':correctsMovementId?' · исправление предыдущей инвентаризации':''));
+    movement.stockScope='at_warehouse';if(correctsMovementId)movement.correctsMovementId=correctsMovementId;if(voidsMovementId)movement.voidsMovementId=voidsMovementId;movement.countProductName=String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):'');
     if(delta>0){
       const lot={id:id(),productId:p.id,status:'at_warehouse',qty:delta,remainingQty:0,
         unitCost:unit,landedUnitCost:unit,buyTotal:unit*delta,delivery:0,date:now,warehouseReceivedAt:now,
@@ -219,7 +219,7 @@ if(typeof inventoryForm==='function'){
   // new inventory movement instead of changing a historical lot or sale stock.
   window.canCorrectWarehouseMovement=function(m){
     const product=m&&prod(m.productId);
-    return m?.type==='инвентаризация'&&m.stockScope==='at_warehouse'&&Number(m.qty)!==0&&!!product&&!isBundleProduct(product);
+    return m?.type==='инвентаризация'&&m.stockScope==='at_warehouse'&&Number(m.qty)!==0&&!!product&&!isBundleProduct(product)&&!m.voidsMovementId&&!(state.movements||[]).some(row=>String(row.voidsMovementId||'')===String(m.id));
   };
   window.openWarehouseMovementCorrection=function(encodedId){
     if(!requireWarehouseEditReady())return;
@@ -234,7 +234,41 @@ if(typeof inventoryForm==='function'){
       '<div class="link-note">Исходная операция: '+(Number(m.qty)>0?'+':'')+Number(m.qty)+' шт. · '+esc(new Date(Number(m.date)).toLocaleString('ru-RU'))+'<br>Сейчас на складе: <b>'+f.total+' шт.</b> · резерв FBO: '+f.reserved+' шт.<br>Укажи фактический остаток именно на складе. В продаже ничего не изменится. Исходная запись сохранится, исправление появится отдельно.</div>'+
       '<div class="field"><label>Фактический остаток на складе, шт.</label><input id="warehouseCorrectionQty" type="number" min="0" step="1" value="'+f.total+'"></div>'+
       '<div class="field"><label>Себестоимость восстановленных единиц, ₸/шт.</label><input id="warehouseCorrectionCost" type="number" min="0" step="0.01" value="'+Math.round(originalCost*100)/100+'"></div>'+
-      '<button type="button" class="btn dark full" onclick="saveWarehouseMovementCorrection()">Сохранить исправление</button>');
+      '<button type="button" class="btn dark full" onclick="saveWarehouseMovementCorrection()">Сохранить исправление</button><button type="button" class="btn danger full" onclick="deleteWarehouseMovementCorrection()">Удалить запись</button>');
+  };
+  // Cancel the entry and its entire quantity, keeping an immutable inverse
+  // movement for the server's audit. A positive inventory can only be undone
+  // from its own unused, unreserved lot (never from another purchase).
+  window.deleteWarehouseMovementCorrection=function(){
+    if(!requireWarehouseEditReady())return;
+    const draft=loadedCorrection,m=draft&&(state.movements||[]).find(x=>String(x.id)===draft.movementId);
+    if(!draft||!window.canCorrectWarehouseMovement(m)||String(m.productId)!==String(draft.productId)||Number(m.qty)!==draft.movementQty)return alert('Операция изменилась. Откройте исправление заново.');
+    const p=prod(draft.productId),rows=state.movements||[],qty=Number(m.qty),balance=warehouseCountFields(p);
+    if(typeof warehouseLastCloudSnapshot!=='undefined'&&warehouseLastCloudSnapshot&&!warehouseLastCloudSnapshot.movements?.some(x=>String(x.id)===draft.movementId))return alert('Дождитесь сохранения исходной записи.');
+    if(draft.signature!==warehouseCountSignature(p))return alert('Склад изменился. Откройте исправление заново.');
+    const cancelled=new Set(rows.map(row=>String(row.voidsMovementId||'')).filter(Boolean));
+    if(rows.some(row=>row.stockScope==='at_warehouse'&&row.type==='инвентаризация'&&String(row.productId)===String(p.id)&&String(row.id)!==draft.movementId&&!row.voidsMovementId&&!cancelled.has(String(row.id))&&(Number(row.date)>Number(m.date)||String(row.correctsMovementId||'')===draft.movementId)))return alert('После этой записи была другая складская инвентаризация. Сначала исправьте или удалите более позднюю запись.');
+    const allocations=Array.isArray(m.warehouseLots)?m.warehouseLots:[],total=allocations.reduce((sum,x)=>sum+Number(x.qty),0);
+    if(!Number.isSafeInteger(qty)||!qty||total!==Math.abs(qty)||allocations.some(x=>!Number.isSafeInteger(Number(x.qty))||Number(x.qty)<=0||!Number.isFinite(Number(x.unitCost))||Number(x.unitCost)<0))return alert('Не удалось проверить исходные партии. Используйте исправление фактического остатка.');
+    const next=balance.total-qty;
+    let lot=null;
+    if(qty>0){
+      const entry=allocations[0];lot=(state.purchases||[]).find(x=>String(x.id)===String(entry?.purchaseId));
+      if(allocations.length!==1||!lot||lot.status!=='at_warehouse'||!lot.inventoryAdjustment||String(lot.adjustmentMovementId)!==draft.movementId||String(lot.productId)!==String(p.id)||Number(lot.qty)!==qty||purchaseWarehouseQty(lot)!==qty||reservedWarehouseLots().get(String(lot.id))>0)return alert('Часть товара этой записи уже использована или зарезервирована. Удалять нельзя; исправьте фактический остаток.');
+    }
+    if(next<balance.reserved||!Number.isSafeInteger(next))return alert('После удаления остаток будет меньше резерва FBO.');
+    if(!confirm('Удалить запись и отменить её влияние на склад? Остаток: '+balance.total+' → '+next+' шт. Остаток в продаже не изменится.'))return;
+    if(qty>0){
+      const inverse=log('инвентаризация',p.id,-qty,'На складе · было '+balance.total+', стало '+next+' шт. · отмена инвентаризации');
+      inverse.stockScope='at_warehouse';inverse.voidsMovementId=draft.movementId;inverse.countProductName=String(p.name||'');
+      inverse.warehouseLots=[{purchaseId:String(lot.id),qty,unitCost:Number(allocations[0].unitCost)}];
+      lot.warehouseWrittenOffQty=(Number(lot.warehouseWrittenOffQty)||0)+qty;
+      captureMovementBalance(inverse,next,'at_warehouse');
+    }else{
+      const cost=allocations.reduce((sum,x)=>sum+Number(x.qty)*Number(x.unitCost),0)/total;
+      try{applyWarehouseCount(p,next,cost,'',draft.movementId);}catch(error){return alert(error.message);}
+    }
+    loadedCorrection=null;save();closeModal();render();
   };
   window.saveWarehouseMovementCorrection=function(){
     if(!requireWarehouseEditReady())return;

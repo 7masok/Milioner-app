@@ -13,7 +13,39 @@ function warehouseAllocations(lots) {
 
 function warehouseMovementIdentity(row) {
   return JSON.stringify([row?.stockScope, row?.type, String(row?.productId || ''), Number(row?.qty),
-    String(row?.saleId || ''), warehouseAllocations(row?.warehouseLots)]);
+    String(row?.saleId || ''), String(row?.voidsMovementId || ''), warehouseAllocations(row?.warehouseLots)]);
+}
+
+// A user-visible deletion is an audited inverse, not an erasure. Only an
+// original warehouse inventory may be cancelled, once, by an exact inverse.
+function warehouseCancellationViolation(previous,next,oldMovements,nextMovements) {
+  const cancelled=new Set(),oldLots=new Map(rows(previous.purchases).map(lot=>[String(lot.id),lot]));
+  const nextRows=[...nextMovements.values()];
+  for(const row of nextRows){
+    const before=oldMovements.get(String(row.id)),target=String(row.voidsMovementId||'');
+    if(before&&String(before.voidsMovementId||'')!==target)return {reason:'warehouse-cancellation-edited',movementId:String(row.id)};
+    if(!target)continue;
+    if(cancelled.has(target))return {reason:'warehouse-already-cancelled',movementId:target};
+    cancelled.add(target);
+  }
+  for(const row of nextRows){
+    const target=String(row.voidsMovementId||'');
+    if(!target||oldMovements.has(String(row.id)))continue;
+    const original=oldMovements.get(target),qty=Number(original?.qty),allocations=rows(original?.warehouseLots),inverse=rows(row.warehouseLots),productId=String(row.productId||'');
+    if(!original||original.type!=='инвентаризация'||original.stockScope!=='at_warehouse'||original.voidsMovementId||row.type!=='инвентаризация'||row.stockScope!=='at_warehouse'||String(original.productId)!==productId
+      ||!Number.isSafeInteger(qty)||qty===0||Number(row.qty)!==-qty||Number(row.date)<Number(original.date)||allocations.reduce((sum,lot)=>sum+Number(lot.qty),0)!==Math.abs(qty)
+      ||allocations.some(lot=>!Number.isSafeInteger(Number(lot.qty))||Number(lot.qty)<=0||!Number.isFinite(Number(lot.unitCost))||Number(lot.unitCost)<0))return {reason:'invalid-warehouse-cancellation',movementId:target};
+    if(nextRows.some(other=>String(other.id)!==target&&String(other.productId)===productId&&other.type==='инвентаризация'&&other.stockScope==='at_warehouse'&&!other.voidsMovementId&&!cancelled.has(String(other.id))&&(Number(other.date)>Number(original.date)||String(other.correctsMovementId||'')===target)))return {reason:'warehouse-cancellation-later-count',movementId:target};
+    if(qty>0){
+      const entry=allocations[0],lot=oldLots.get(String(entry?.purchaseId)),reserved=rows(previous.reservations).some(r=>r.active&&r.source==='FBO'&&rows(r.warehouseLots).some(x=>String(x.purchaseId)===String(lot?.id)&&Number(x.qty)>0));
+      if(allocations.length!==1||inverse.length!==1||!lot||lot.status!=='at_warehouse'||lot.inventoryAdjustment!==true||String(lot.adjustmentMovementId)!==target||String(lot.productId)!==productId||Number(lot.qty)!==qty||Number(lot.warehouseWrittenOffQty||0)!==0||reserved
+        ||String(inverse[0].purchaseId)!==String(lot.id)||Number(inverse[0].qty)!==qty||Number(inverse[0].unitCost)!==Number(entry.unitCost))return {reason:'warehouse-cancellation-lot-used',movementId:target};
+    }else{
+      const cost=allocations.reduce((sum,lot)=>sum+Number(lot.qty)*Number(lot.unitCost),0)/-qty;
+      if(inverse.length!==1||Number(inverse[0].qty)!==-qty||Number(inverse[0].unitCost)!==cost)return {reason:'invalid-warehouse-cancellation-cost',movementId:target};
+    }
+  }
+  return null;
 }
 
 function receiptUndoViolation(previous, next) {
@@ -52,6 +84,7 @@ export function stockLedgerViolation(previous, next, now = Date.now()) {
     };
   }
 
+  const cancellationViolation=warehouseCancellationViolation(oldState,nextState,oldMovements,nextMovements);if(cancellationViolation)return cancellationViolation;
   const movementDelta = new Map(), warehouseLots = new Map();
   const oldPurchases = new Map(rows(oldState.purchases).map(row => [String(row.id || ''), row]));
   const nextPurchases = new Map(rows(nextState.purchases).map(row => [String(row.id || ''), row]));
