@@ -928,8 +928,8 @@ test('weekly profit table shows recorded bid next to profit and never copies a l
  await new Promise(setImmediate);
  const cells=[...panel.innerHTML.matchAll(/<small>Ставка<\/small>([\s\S]*?)<\/div>/g)].map(x=>x[1]);
  assert.equal(cells.length,5);
- assert.match(cells[0],/36 ₸.+Зафиксировано/);
- assert.match(cells[1],/33 ₸.+Зафиксировано/);
+ assert.match(cells[0],/title="Ставка за неделю · 16 нояб.">36 ₸<\/span>/);
+ assert.match(cells[1],/title="Ставка за неделю · 9 нояб.">33 ₸<\/span>/);
  assert.doesNotMatch(cells[1],/36 ₸/);
  assert.match(cells[2],/Нет записи/);
 });
@@ -962,9 +962,9 @@ test('Monday shows the confirmed old bid and highlights a higher live bid withou
    assert.match(cells[0],new RegExp(liveBid+' ₸'));
    assert.match(panel.innerHTML,/Нет полных дней/);
    if(expected==='fallback'||expected==='unchanged'){
-     assert.match(cells[1],/36 ₸.*До изменения · 21 дек/);
+     assert.match(cells[1],/title="До изменения · 21 дек.">36 ₸<\/span>/);
    }else if(expected==='history'){
-     assert.match(cells[1],/38 ₸.*Зафиксировано/);
+     assert.match(cells[1],/title="Ставка за неделю · 20 дек.">38 ₸<\/span>/);
      assert.doesNotMatch(cells[1],/36 ₸/);
    }else assert.match(cells[1],/Нет записи/);
    assert.equal(cells[0].includes('class="kaw-change up"'),['fallback','history'].includes(expected));
@@ -976,7 +976,7 @@ test('a week without a rate observation labels only the last known earlier value
  const entries=[{accountId:'42',campaignId:'19',sku:'A',bid:33,at:Date.parse('2026-11-09T10:00:00+05:00')}];
  const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:40}])],{},[],{accountId:'42',bidObservations:entries},{},null);
  await new Promise(setImmediate);
- assert.match(panel.innerHTML,/<small>Ставка<\/small><span[^>]+>33 ₸[^<]+<small[^>]+>Последняя известная/);
+ assert.match(panel.innerHTML,/<small>Ставка<\/small><span title="Последняя известная · 9 нояб.">≈ 33 ₸<\/span>/);
 });
 
 
@@ -1040,4 +1040,64 @@ test('test history uses Almaty dates, merges duplicate runs and omits unstarted 
  assert.match(history,/690 ₸ → 759 ₸/);
  assert.match(history,/Случайный тест: подходящих товаров нет/);
  assert.doesNotMatch(history,/Ставка применена/);
+});
+
+test('weekly table ignores retired campaigns and alternate SKUs when showing the active item bid',async()=>{
+ const observed=(campaignId,sku,bid,date)=>({accountId:'42',campaignId,sku,bid,at:Date.parse(date+'T10:00:00+05:00')});
+ const entries=[
+   observed('19','A',3,'2026-11-09'),observed('20','A',20,'2026-11-09'),observed('19','X',20,'2026-11-09'),
+   observed('19','A',3,'2026-11-16'),observed('20','A',20,'2026-11-16'),observed('19','X',20,'2026-11-16'),
+ ];
+ const item={...product,kaspiAliases:['X']};
+ const batches=[batch(19,2,[{date:'2026-11-17',sku:'A',amount:40,bid:3}]),
+   batch(20,1,[{date:'2026-11-16',sku:'A',amount:10,bid:20}],'2026-11-16')];
+ const calls=[];
+ const panel=mount(batches,{},[],{accountId:'42',bidObservations:entries},{
+   state:{products:[item],kaspiAdExpenses:batches,settings:{}},
+   kaspiAdsMatchProduct:()=>item,
+   adsApi:async(url,options)=>{
+     calls.push(options);
+     return {accountId:'42',campaignId:'19',from:'2026-11-11',to:'2026-11-17',products:[{sku:'A',bid:3}]};
+   },
+ },null);
+ await new Promise(setImmediate);
+ const cells=()=>[...panel.innerHTML.matchAll(/<small>Ставка<\/small>([\s\S]*?)<\/div>/g)].map(x=>x[1]);
+ assert.match(cells()[0],/>3 ₸<\/span>/);assert.match(cells()[1],/>3 ₸<\/span>/);
+ assert.doesNotMatch(cells().join(' '),/20 ₸|Зафиксировано/);
+ assert.equal(calls.length,0);
+ panel.expand({kaProfitItem:'p'});await new Promise(setImmediate);
+ assert.match(cells()[0],/^3 ₸<small[^>]+>сейчас<\/small>$/);
+ assert.doesNotMatch(cells()[0],/20 ₸|Зафиксировано/);assert.deepEqual(calls,[undefined]);
+});
+
+test('weekly table does not invent a single rate for genuinely different active campaign bids',async()=>{
+ const at1=Date.parse('2026-11-17T10:00:00+05:00');
+ const entries=[{accountId:'42',campaignId:'19',sku:'A',bid:3,at:at1},
+   {accountId:'42',campaignId:'20',sku:'A',bid:20,at:at1}];
+ const batches=[batch(19,2,[{date:'2026-11-17',sku:'A',amount:40,bid:3}]),
+   batch(20,1,[{date:'2026-11-17',sku:'A',amount:10,bid:20}])];
+ const panel=mount(batches,{},[],{accountId:'42',bidObservations:entries},{},null);
+ await new Promise(setImmediate);
+ const firstCell=()=>panel.innerHTML.match(/<small>Ставка<\/small>([\s\S]*?)<\/div>/)[1];
+ assert.match(firstCell(),/>Разные ставки<\/small>/);
+ panel.click({kaProfitCampaign:'42:19',kaCampaignName:'Кампания 19'});
+ await new Promise(setImmediate);
+ assert.match(firstCell(),/>3 ₸<\/span>/);
+ assert.doesNotMatch(firstCell(),/20 ₸/);
+});
+
+test('only the last observation for the exact campaign and SKU appears, while price reconciliation is unchanged',async()=>{
+ const first=Date.parse('2026-11-16T10:00:00+05:00');
+ const entries=[{accountId:'42',campaignId:'19',sku:'A',bid:20,at:first},
+   {accountId:'42',campaignId:'19',sku:'A',bid:3,at:first+3600000}];
+ const priceTest={productId:'p',accountId:'42',campaignId:'19',before:2750,after:2500,days:14,
+   startedAt:at-20*day,automatic:true,restoredAt:at-day};
+ const panel=mount([batch(19,1,[{date:'2026-11-17',sku:'A',amount:3,bid:3}])],
+  {p:priceTest},[],{accountId:'42',bidObservations:entries},{},null);
+ await new Promise(setImmediate);
+ const cell=panel.innerHTML.match(/<small>Ставка<\/small>([\s\S]*?)<\/div>/)[1];
+ assert.match(cell,/>3 ₸<\/span>/);
+ assert.doesNotMatch(cell,/20 ₸|Зафиксировано/);
+ assert.match(panel.innerHTML,/Тест · Сверка/);
+ assert.match(panel.innerHTML,/Тест по дням закончен, итог ещё сверяется/);
 });
