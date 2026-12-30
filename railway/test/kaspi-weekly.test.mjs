@@ -289,3 +289,31 @@ test('weekly plans hold only affected products and preserve all existing write p
  assert.ok(buildWeeklyBidPlans({...data,report:{...report,automationIncomplete:true,automationIssues:{globalReasons:['История заказов неполная']}}}).every(row=>row.bid===row.plannedBid));
  assert.ok(buildWeeklyBidPlans({...data,feed:{...data.feed,lastFetchedAt:undefined}}).every(row=>row.bid===row.plannedBid));
 });
+
+test('daily price selection joins verified advertisement product code to seller offer without guessing',async()=>{
+ const {resolveDailyPriceOffer,pickDailyPriceCandidates}=await import('../src/kaspi-weekly.js');
+ const feed=[{sku:'seller-123',productId:'p',stock:10,name:'Товар'}];
+ const campaign={products:new Map([['ad',{sku:'market-456',productId:'p'}]])};
+ const row={sku:'market-456'};
+ const resolved=resolveDailyPriceOffer(row,campaign,feed,new Set());
+ assert.deepEqual(resolved,{offer:feed[0]});
+ assert.equal(resolveDailyPriceOffer(row,campaign,feed,new Set(['seller-123'])).reason,'offer-missing-in-feed');
+ assert.equal(resolveDailyPriceOffer(row,campaign,[...feed,{sku:'another',productId:'p',stock:10}],new Set()).reason,'multiple-seller-offers');
+ assert.equal(resolveDailyPriceOffer(row,campaign,[...feed,{sku:'market-456',productId:'wrong',stock:10}],new Set()).reason,'conflicting-seller-sku');
+ assert.equal(resolveDailyPriceOffer(row,{products:new Map([['ad',{sku:row.sku,productId:''}]])},feed,new Set()).reason,'unlinked-or-conflicting-ad-sku');
+ assert.equal(resolveDailyPriceOffer(row,null,feed,new Set()).reason,'no-seller-offer');
+ const skipped=[];
+ const plan=pickDailyPriceCandidates({entries:[{...resolved.offer,advertisingSku:row.sku,price:990,metrics:{cost:180,automationFeeRate:.12}}],
+   inStock:new Set(),orderCounts:new Map([['p',12]]),mandatory:true,random:true,choose:()=>0,onSkip:(row,reason,orders)=>skipped.push([row.productId,reason,orders])});
+ assert.equal(plan.random.nextPrice,999);
+ assert.deepEqual(skipped,[['p','mandatory-four-or-more-orders',12]]);
+});
+
+test('completed cap tests use own numeric profit despite an unrelated identified ad expense',async()=>{
+ const {bidTestOutcome}=await import('../src/kaspi-weekly.js');
+ const report={incomplete:true,automationIncomplete:false,automationIssues:{unmatchedAdRows:[{sku:'foreign'}]},
+   weeklyTotals:{products:[{productId:'p',profit:123,orderCount:4,orders:2,clicks:10}]}};
+ assert.deepEqual(bidTestOutcome(report,'p','own'),{profit:123,orders:4,adOrders:2,clicks:10});
+ assert.equal(bidTestOutcome(report,'p','foreign'),null);
+ assert.equal(bidTestOutcome({...report,automationIncomplete:true},'p','own'),null);
+});

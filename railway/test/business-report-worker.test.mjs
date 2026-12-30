@@ -332,3 +332,23 @@ test('weekly ad totals with no identifiable SKU remain a global guard',async()=>
  assert.equal(result.automationIncomplete,true);
  assert.equal(result.weeklyTotals.products[0].automationProfit,null);
 });
+
+test('price test settlement isolates unrelated known advertising SKU but keeps unresolved scope blocked',async()=>{
+ const s=state(),baseline=FROM,exposure=FROM+30*DAY;
+ s.kaspiAdExpenses=[{id:'kaspi-auto-11-22-2026-07-01',campaignName:'Брелоки',fromDate:'2026-07-01',toDate:'2026-07-01',importedAt:1,
+   lines:[{date:'2026-07-01',amount:20,sku:'unlinked-foreign',name:'Other card'}]}];
+ const run=async()=>createBusinessReportRuntime({state:s,market:'Kaspi',now:exposure+14*DAY,
+   readApi:async path=>{
+    const q=new URL(path,'http://example.test').searchParams;
+    const start=Number(q.get('after'));
+    return {orders:[{...order,creationDate:start,orderId:String(start),qty:1,totalPrice:1000,sellerDeliveryCost:57}],
+      historyCoverage:[{market:'Kaspi',from:FROM,liveTo:exposure+14*DAY,gaps:[]}]};
+   }}).kaspiAdvertising({from:'2026-07-01',to:'2026-08-13',confirmedDays:[],test:{productId:'p',advertisingSku:'own-ad-code',days:14,
+    baselineStartAt:baseline,exposureStartAt:exposure}});
+ const result=await run();
+ assert.ok(result&&Number.isFinite(result.before)&&Number.isFinite(result.after));
+ s.kaspiAdExpenses[0].lines[0].sku='own-ad-code';
+ assert.equal(await run(),null);
+ s.kaspiAdExpenses[0].lines[0].sku='';
+ assert.equal(await run(),null);
+});

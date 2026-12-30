@@ -33,10 +33,22 @@
     const testProfitFloor = Math.max(100, cost * .5);
     return {testProfitFloor, testPriceFloor:Math.ceil((cost + rates.deliveryUnit + testProfitFloor)/(1-rates.feeRate))};
   }
-  const testEnd = t => Math.min((t.weekly ? Math.ceil((t.startedAt+OFFSET)/DAY)*DAY-OFFSET : t.startedAt)
+  const automaticExposureStart = t => dayStart(iso(t.fetchedAt||t.startedAt))+DAY;
+  const testEnd = t => Math.min((t.automatic?automaticExposureStart(t):t.weekly ? Math.ceil((t.startedAt+OFFSET)/DAY)*DAY-OFFSET : t.startedAt)
     + t.days * DAY, t.stoppedAt || Infinity);
-  const active = (t, at) => !!t && at >= t.startedAt && at < testEnd(t);
-  const baselineStart = t => t.startedAt - Math.ceil(t.days / 7) * 7 * DAY;
+  const active = (t, at) => !!t && at >= t.startedAt && !t.decision && !t.stoppedAt && (t.automatic||at < testEnd(t));
+  const baselineStart = t => t.automatic?(t.cycleBase?.start??t.deliveryBaseline?.start??dayStart(iso(t.startedAt))-t.days*DAY):t.startedAt - Math.ceil(t.days / 7) * 7 * DAY;
+  function experimentWindow(t,at){
+    const baseline=baselineStart(t);
+    if(t.automatic){
+      const start=automaticExposureStart(t);
+      const end=t.exposureTracked&&!t.fetchedAt?start:Math.max(start,Math.min(dayStart(iso(at)),dayStart(iso(testEnd(t)))));
+      return {baseline,start,end,baselineEnd:baseline+end-start,day:Math.min(t.days,(end-start)/DAY)};
+    }
+    const end=Math.min(testEnd(t),at);
+    return {baseline,start:t.startedAt,end,baselineEnd:baseline+end-t.startedAt,
+      day:Math.max(1,Math.min(t.days,Math.floor((Math.max(t.startedAt,end-1)-t.startedAt)/DAY)+1))};
+  }
 
   function coverageIncludes(data, from, to) {
     const c = data?.historyCoverage?.find(row => row.market === 'Kaspi');
@@ -49,9 +61,8 @@
   }
 
   function experiment(t, snapshot, at) {
-    const end = Math.min(testEnd(t), at);
-    const baseline = baselineStart(t);
-    const baselineEnd = baseline + end - t.startedAt;
+    const {baseline,start,end,baselineEnd,day}=experimentWindow(t,at);
+    if(t.automatic&&end<=start)return {before:null,after:null,observedAfter:null,percent:null,day};
     const before = new Set(), after = new Set();
     for (const row of snapshot?.orders || []) {
       if (row.market !== 'Kaspi' || cancelledAdOrder(row) || String(row.orderedProductId || row.productId || '') !== t.productId) continue;
@@ -59,17 +70,17 @@
       const key = String(row.orderId || row.code || '');
       if (!key) continue;
       if (when >= baseline && when < baselineEnd) before.add(key);
-      if (when >= t.startedAt && when < end) after.add(key);
+      if (when >= start && when < end) after.add(key);
     }
     const compare = snapshot?.orders?.length < LIMIT
       && coverageIncludes(snapshot, baseline, baselineEnd);
-    const complete = compare && coverageIncludes(snapshot, t.startedAt, end);
+    const complete = compare && coverageIncludes(snapshot, start, end);
     return {
       before: compare ? before.size : null,
       after: complete || compare && after.size > 0 ? after.size : null,
       observedAfter: after.size || null,
       percent: compare && (complete || after.size > 0) && before.size > 0 ? Math.round((after.size / before.size - 1) * 100) : null,
-      day: Math.max(1, Math.min(t.days, Math.floor((Math.max(t.startedAt, end - 1) - t.startedAt) / DAY) + 1)),
+      day,
     };
   }
 
@@ -564,15 +575,19 @@
   function testProfit(t, at) {
     const snapshot=data?.orders;
     if (!snapshot?.orders || snapshot.orders.length>=LIMIT || typeof window.kaspiAdOrderModel!=='function') return null;
-    const testStart=Math.ceil((t.startedAt+OFFSET)/DAY)*DAY-OFFSET;
-    const end=Math.min(dayStart(iso(at)),t.weekly&&!t.stoppedAt?testStart+t.days*DAY:dayStart(iso(testEnd(t))));
+    const measured=t.automatic?experimentWindow(t,at):null;
+    const testStart=measured?.start??Math.ceil((t.startedAt+OFFSET)/DAY)*DAY-OFFSET;
+    const end=measured?.end??Math.min(dayStart(iso(at)),t.weekly&&!t.stoppedAt?testStart+t.days*DAY:dayStart(iso(testEnd(t))));
     if(end<=testStart)return null;
     const beforeStart=dayStart(iso(baselineStart(t)));
     function profit(from,until){
       if(!coverageIncludes(snapshot,from,until))return null;
       for(let d=from;d<until;d+=DAY)if(!confirmedAdDays.has(iso(d)))return null;
       const model=window.kaspiAdOrderModel(snapshot,{from:iso(from),to:iso(until-DAY)});
-      if(!model||model.incomplete)return null;
+      if(!model||(model.automationIncomplete??model.incomplete))return null;
+      const item=prod(t.productId);
+      const codes=[t.advertisingSku,...(item?kaspiSkus(item):[])].filter(Boolean).map(String);
+      if(model.automationIssues?.unmatchedAdRows?.some(row=>codes.includes(String(row.sku))))return null;
       const row=model.products.find(row=>String(row.productId)===String(t.productId));
       if(row?.unknownCost)return null;
       return {profit:(row?row.profit:0)/((until-from)/DAY),orders:row?.orderCount??0};
@@ -673,12 +688,15 @@
       : t?.automatic && !running && !t.stoppedAt ? 'Ждём подтверждённые данные для сравнения.'
       : t?.weekly && !running && !t.stoppedAt && outcome
       ? (outcome.after>outcome.before?'Оставить '+cash(t.after):'Вернуть '+cash(t.before)) : '';
+    const measured=t?experimentWindow(t,at):null;
+    const testLabel=t?.automatic&&running?(t.exposureTracked&&!t.fetchedAt?'Ждёт прайс':(t.restoredAt||measured.day>=t.days)?'Сверка · '+t.days+'/'+t.days:'Полных дней '+measured.day+'/'+t.days+' · Тест цены'):running?'День '+measured.day+'/'+t.days+' · Тест цены':'Тест завершён';
+    const dates=measured&&measured.end>measured.start?'До: '+iso(measured.baseline)+' — '+iso(measured.baselineEnd-1)+' · После: '+iso(measured.start)+' — '+iso(measured.end-1):'Ожидание первого полного дня';
     const testInfo = t
-      ? '<div class="kaw-note"><b>'+ (running ? 'День '+experiment(t,data?.orders,at).day+'/'+t.days+' · Тест цены' : 'Тест завершён') + ' · '+ cash(t.before) + ' → ' + cash(t.after) + '</b> · ' + esc(experimentLabel(t, at))
-        + ' · все заказы Kaspi, предварительно</div><div class="kaw-note">До: '+iso(baselineStart(t))+' — '+iso(baselineStart(t)+Math.max(0,Math.min(testEnd(t),at)-t.startedAt)-1)+' · После: '+iso(t.startedAt)+' — '+iso(Math.min(testEnd(t),at)-1)+'</div><div class="kaw-note">'+(outcome
+      ? '<div class="kaw-note"><b>'+testLabel+' · '+ cash(t.before) + ' → ' + cash(t.after) + '</b> · ' + esc(experimentLabel(t, at))
+        + ' · все заказы Kaspi, предварительно</div><div class="kaw-note">'+dates+'</div><div class="kaw-note">'+(outcome
           ? 'Прогноз по заказам после рекламы в день · ≈ '+cash(outcome.before)+' → ≈ '+cash(outcome.after)+' (полные дни). Изменение: '+(outcome.after-outcome.before>0?'+':'')+cash(outcome.after-outcome.before)+'/день'
           : 'Сравнение появится после сверки полных дней заказов и расходов.')+'</div>' : '';
-    const priceMismatch=running && number(m.price)>0 && Math.abs(m.price-t.after)>.005
+    const priceMismatch=running && !t.restoredAt && number(m.price)>0 && Math.abs(m.price-t.after)>.005
       ? '<div class="kaw-note" role="status">В прайсе склада '+cash(m.price)+', в тесте '+cash(t.after)+'. Проверь цену в Kaspi. Если она ещё не изменилась, заверши тест и начни заново после применения новой цены.</div>' : '';
     const change=priceChange(row.productId);
     const form = item && !m.costError && forms.has(row.productId) && !running ? '<form class="kaw-form" data-ka-test="'+esc(row.productId)+'">'
@@ -753,7 +771,7 @@
     const bidTest=state.settings.kaspiCapBidTests?.[row.productId]?.at(-1);
     const runningBid=bidTest?.startedAt&&!bidTest.decision&&bidTest.sku===row.sku;
     const bidBadge=runningBid?'<small>Тест ставки · '+cash(bidTest.before)+' → '+cash(bidTest.after)+'</small>':'';
-    const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены · '+Math.min(t.days,1+Math.floor((at-t.startedAt)/DAY))+'/'+t.days+'</small>' : m.weeklyPrice ? '<small>Тест на 14 дней</small>' : '';
+    const testBadge = m.costError ? '' : kind==='test' ? '<small>Тест цены · '+(t.automatic?tablePriceTest(t,at)?.label||'Сверка':Math.min(t.days,1+Math.floor((at-t.startedAt)/DAY))+'/'+t.days)+'</small>' : m.weeklyPrice ? '<small>Тест на 14 дней</small>' : '';
     const editor = bidForms.has(key) && bidInput ? '<form class="kaw-form kaw-bid-form" data-ka-bid-form="'+esc(key)+'">'
       +'<label>Ставка за клик, ₸<input name="bid" type="number" min="3" step="0.01" required value="'+(m.weeklyBid?.bid ?? bidInput.bid ?? '')+'"></label>'
       +'<button class="btn dark" type="submit">Применить</button><button class="btn" type="button" data-ka-bid-cancel="'+esc(key)+'">Отмена</button>'
@@ -1389,7 +1407,7 @@
     const days=Math.trunc(test.days);
     if(days<1||!test.automatic&&at>=testEnd(test))return null;
     if(test.exposureTracked&&!test.fetchedAt)return {fill:0,label:'Ждёт прайс',detail:'Kaspi ещё не забрал новый прайс'};
-    const start=test.automatic?dayStart(iso(test.fetchedAt||test.startedAt))+DAY:
+    const start=test.automatic?automaticExposureStart(test):
       test.weekly?Math.ceil((test.startedAt+OFFSET)/DAY)*DAY-OFFSET:dayStart(iso(test.startedAt))+DAY;
     const passed=Math.max(0,Math.min(days,Math.floor((dayStart(iso(at))-start)/DAY)));
     const left=days-passed;
@@ -1599,9 +1617,29 @@
     document.getElementById('adsKaspiPanel')?.classList.toggle('kaw-profit-full',mode==='profit'&&profitTableFull);
   }
 
-  function draw(refresh = true) {
+  // Background responses may arrive during a touch, select popup, or editing.
+  // Wait for the interaction to finish instead of replacing a pressed node.
+  let pointerActive=false, selecting=false, quietUntil=0, queuedDraw=null, drawTimer=null;
+  function flushDraw(){
+    if(queuedDraw===null||drawTimer!==null||pointerActive||selecting)return;
+    if(typeof setTimeout!=='function')return;
+    drawTimer=setTimeout(()=>{
+      drawTimer=null;
+      if(queuedDraw!==null)draw(queuedDraw);
+    },Math.max(0,quietUntil-Date.now()));
+  }
+  function draw(refresh = true, immediate = false) {
     const panel = root();
     if (!panel || panel.closest('[hidden]')) return;
+    const focused=document.activeElement;
+    if(!immediate&&(pointerActive||selecting||Date.now()<quietUntil||
+      (focused&&panel.contains(focused)&&focused.closest?.('form, .kaw-search')))){
+      queuedDraw=Boolean(queuedDraw||refresh);
+      if(!focused||!panel.contains(focused)||!focused.closest?.('form, .kaw-search'))flushDraw();
+      return;
+    }
+    refresh=Boolean(refresh||queuedDraw);
+    queuedDraw=null;
     applyKaspiFullscreen();
     if(mode==='profit'){
       const at=Date.now(),weeks=profitTablePeriods(at);
@@ -1616,7 +1654,7 @@
       panel.innerHTML=viewControls(false)+(weeklyProduct?weeklyProductHtml(weeklyProduct):weeklyReportHtml());
       return;
     }
-    if (panel.contains(document.activeElement) && document.activeElement.closest('form, .kaw-search')) return;
+    if (!immediate&&panel.contains(document.activeElement) && document.activeElement.closest('form, .kaw-search')) return;
     const at = Date.now(), windowDays = mode==='tests' ? 7 : days;
     const from = iso(at - windowDays * DAY), to = iso(at - DAY), list = tests();
     const report = reportFor(from,to);
@@ -1799,6 +1837,20 @@
     }
     if (!rendered) {
       rendered = true;
+      panel.addEventListener('pointerdown',event=>{
+        pointerActive=true;
+        selecting=Boolean(event.target.closest?.('select'));
+      },true);
+      const release=()=>{
+        if(!pointerActive)return;
+        pointerActive=false;quietUntil=Date.now()+200;flushDraw();
+      };
+      document.addEventListener?.('pointerup',release,true);
+      document.addEventListener?.('pointercancel',()=>{selecting=false;release();flushDraw();},true);
+      panel.addEventListener('focusout',event=>{
+        if(event.target.closest?.('select')){selecting=false;pointerActive=false;}
+        flushDraw();
+      },true);
       panel.addEventListener('toggle', event => {
         if(event.target.dataset?.kaTestHistory!==undefined&&panel.contains(event.target)){testHistoryOpen=event.target.open;return;}
         if(event.target.dataset?.kaTestPast!==undefined&&panel.contains(event.target)){testHistoryPastOpen=event.target.open;return;}
@@ -1826,7 +1878,8 @@
       }, true);
       panel.addEventListener('scroll',event=>{const key=event.target.dataset?.kaProfitScroll;if(key)profitTableHorizontal.set(key,event.target.scrollLeft);},true);
       panel.addEventListener('keydown', event => {
-        if(mode==='profit'&&profitTableFull&&event.key==='Escape'){profitTableFull=false;draw(false);return;}
+        if(event.key==='Escape'){selecting=false;flushDraw();}
+        if(mode==='profit'&&profitTableFull&&event.key==='Escape'){profitTableFull=false;draw(false,true);return;}
         if (event.key==='Enter' && event.target.matches('[data-ka-link-search]')) event.preventDefault();
       });
       panel.addEventListener('input', event => {
@@ -1850,19 +1903,20 @@
         panel.querySelector('[data-ka-content]').innerHTML = paint();
       });
       panel.addEventListener('change', event => {
+        selecting=false;pointerActive=false;
         const kind=event.target.dataset?.kaChoice, value=event.target.value;
         let refresh=false;
         const campaign=event.target.dataset?.kaCampaignProduct;
         if(mode==='campaigns'&&!history&&campaign){
           if(value)campaignProductSelection.set(campaign,value);
           else campaignProductSelection.delete(campaign);
-          draw(false);
+          draw(false,true);
           return;
         }
         if (kind==='view' && Object.hasOwn(views,value)) refresh=selectView(value);
         else if (kind==='days' && ['7','14','30'].includes(value)) {days=Number(value); refresh=true;}
         else return;
-        draw(refresh);
+        draw(refresh,true);
         panel.querySelector('[data-ka-choice="'+kind+'"]')?.focus?.();
       });
       panel.addEventListener('click', event => {
@@ -1872,10 +1926,10 @@
         if(k.kaProfitCampaign){
           const campaign=k.kaProfitCampaign,name=k.kaCampaignName||'Кампания';
           selectView('profit');profitCampaign=campaign;profitCampaignName=name;
-          profitTableSearch='';draw(true);return;
+          profitTableSearch='';draw(true,true);return;
         }
-        if(k.kaProfitCampaignClear){profitCampaign='';profitCampaignName='';draw(false);return;}
-        if(k.kaProfitFull){profitTableFull=!profitTableFull;draw(false);return;}
+        if(k.kaProfitCampaignClear){profitCampaign='';profitCampaignName='';draw(false,true);return;}
+        if(k.kaProfitFull){profitTableFull=!profitTableFull;draw(false,true);return;}
         if(k.kaAutoKey){void toggleAutoCampaign(k.kaAutoKey,b);return;}
 
         if (k.kaWeeklyProduct) {
@@ -1886,7 +1940,7 @@
         if (k.kaWeeklyBack) {
           mode=weeklyProduct?.previousMode || 'weekly';
           weeklyProduct=null;
-          draw(false);
+          draw(false,true);
           return;
         }
         if (k.kaLinkPick) {
@@ -1902,14 +1956,14 @@
           if (k.kaPriceCancel) priceForms.delete(key);
           else if (priceRows.has(key)) {priceForms.add(key);bidForms.delete(key);}
           document.activeElement?.blur();
-          draw(false);
+          draw(false,true);
           return;
         }
         if (k.kaSort && Object.hasOwn(sortLabels,k.kaSort)) {
           event.preventDefault();
           if (sortKey===k.kaSort) sortDirection=sortDirection==='desc'?'asc':'desc';
           else { sortKey=k.kaSort; sortDirection='desc'; }
-          draw(false);
+          draw(false,true);
           return;
         }
         if (k.kaBid || k.kaBidCancel) {
@@ -1918,7 +1972,7 @@
           if (k.kaBidCancel) bidForms.delete(key);
           else if (bidRows.has(key)) {bidForms.add(key);priceForms.delete(key);}
           document.activeElement?.blur();
-          draw(false);
+          draw(false,true);
           return;
         }
         if (k.kaMore !== undefined) {
@@ -1937,7 +1991,7 @@
           const t = tests()[k.kaFinish];
           if (active(t,Date.now())) { t.stoppedAt = Date.now(); reportCache = null; save(); }
         } else return;
-        draw(refresh);
+        draw(refresh,true);
       });
       panel.addEventListener('submit', async event => {
         if ('kaLimitForm' in event.target.dataset) {
@@ -1948,7 +2002,7 @@
           state.settings.kaspiWeeklyBidLimit=limit;
           save();
           document.activeElement?.blur();
-          draw(false);
+          draw(false,true);
           return;
         }
         const linkKey = event.target.dataset.kaLinkForm;
@@ -1968,7 +2022,7 @@
           data = null;
           document.activeElement?.blur();
           save();
-          draw();
+          draw(true,true);
           return;
         }
         const priceKey=event.target.dataset.kaPriceForm;
@@ -2003,7 +2057,7 @@
             forms.add(row.productId);
             statsVersion++;
             document.activeElement?.blur();
-            draw(false);
+            draw(false,true);
           } catch (error) {status.textContent=error.message || 'Цена не подтверждена сервером.';}
           finally {delete form.dataset.saving;buttons.forEach(button=>button.disabled=false);}
           return;
@@ -2035,7 +2089,7 @@
             statsVersion++;
             bidForms.delete(bidKey);
             document.activeElement?.blur();
-            draw(false);
+            draw(false,true);
           } catch (error) {
             status.textContent=error.message || 'Проверьте ставку в Kaspi перед повтором.';
           } finally {
@@ -2077,7 +2131,7 @@
         reportCache = null;
         document.activeElement?.blur();
         save();
-        draw();
+        draw(true,true);
       });
     }
     draw();

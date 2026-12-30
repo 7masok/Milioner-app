@@ -41,7 +41,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
  };
  ctx.window=ctx;vm.createContext(ctx,{codeGeneration:{strings:false,wasm:false}});
  const defs=new Map(calculationDefinitions());
- const adsNames=new Set(['DAY','OFFSET','LIMIT','countKeys','iso','dayStart','number','sum','format','value','cash','hasActivity','kaspiSkus','warehouseUnitCost','testPriceTerms','testEnd','active','baselineStart','coverageIncludes','campaignRows','campaignMetrics','productTotal','targetCpc','bidHistory','weeklyBid','minBid','tests','bidLimit','testProfit']);
+ const adsNames=new Set(['DAY','OFFSET','LIMIT','countKeys','iso','dayStart','number','sum','format','value','cash','hasActivity','kaspiSkus','warehouseUnitCost','testPriceTerms','automaticExposureStart','testEnd','active','baselineStart','experimentWindow','coverageIncludes','campaignRows','campaignMetrics','productTotal','targetCpc','bidHistory','weeklyBid','minBid','tests','bidLimit','testProfit']);
  function loadAdsCalculations(){
   const adsSource=readFileSync(new URL('kaspi-campaign-workbench.js',root),'utf8');
   const body=parse(adsSource,{ecmaVersion:'latest'}).body[0].expression.callee.body.body;
@@ -85,7 +85,10 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     const compare=async start=>{
      const orders=await readOrders(start,start+test.days*86400000);
      const result=ctx.kaspiAdOrderModel(orders,{from:ctx.iso(start),to:ctx.iso(start+(test.days-1)*86400000)});
-     if(result.incomplete)return null;
+     if(result.automationIncomplete??result.incomplete)return null;
+     const item=ctx.prod(test.productId);
+     const knownCodes=[test.advertisingSku,item?.kaspi,...(Array.isArray(item?.kaspiAliases)?item.kaspiAliases:[])].filter(Boolean).map(String);
+     if(result.automationIssues?.unmatchedAdRows?.some(row=>knownCodes.includes(String(row.sku))))return null;
      const row=result.products.find(row=>String(row.productId)===String(test.productId));
      if(row?.unknownCost)return null;
      return {profit:row?.profit??0,orders:row?.orderCount??0};
