@@ -664,3 +664,64 @@ test('fast count detects a changed stock or new batch, keeps the stale card unco
   assert.ok(t.forecasts>initial);
  }
 });
+
+function recountSettingsFixture(){
+ const f=weekFixture();
+ f.ctx.productWarehouses=()=>[{key:'main',name:'Основной'},{key:'inferno',name:'Инферно'},{key:'loc-bay',name:'Байстор'}];
+ f.state.products=[{id:'a',name:'Основной товар',stock:1},{id:'b',name:'Инферно товар',stock:1,stockWarehouseKey:'inferno'},{id:'c',name:'Байстор товар',stock:0,stockWarehouseKey:'loc-bay'}];
+ f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ const setting=(key,checked,original)=>({dataset:{recountSetting:key},checked,defaultChecked:original});
+ const submit=(...boxes)=>f.window.saveRecountWarehouseSettings({querySelectorAll:()=>boxes});
+ return {f,setting,submit};
+}
+test('recount gear lets users independently disable warehouses, keeping other alerts and stock unchanged',()=>{
+ const {f,setting,submit}=recountSettingsFixture();
+ f.state.purchases=[{id:'available',productId:'c',status:'at_warehouse',qty:5}];
+ const physical=JSON.stringify([f.state.products,f.state.purchases,f.state.movements,f.state.reservations]);
+ const bell={style:{},setAttribute(){}},badge={hidden:true,textContent:''},get=f.ctx.document.getElementById;
+ f.ctx.document.querySelector=()=>({});f.ctx.document.getElementById=id=>id==='stockAlertBell'?bell:id==='stockAlertCount'?badge:get(id);
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 3/);assert.match(f.sheet,/Активные · 1/);assert.match(f.sheet,/aria-label="Настройки пересчёта"/);
+ f.window.openRecountWarehouseSettings();
+ assert.equal((f.sheet.match(/data-recount-setting="[^"]+" checked/g)||[]).length,3);
+ submit(setting('inferno',false,true),setting('loc-bay',false,true),setting('main',true,true));
+ assert.match(f.sheet,/Пересчёт · 1/);assert.match(f.sheet,/Активные · 1/);assert.match(bell.title,/Уведомления: 2,/);
+ assert.doesNotMatch(f.sheet,/data-recount-id="[bc]"/);
+ assert.equal(f.state.settings.warehouseRecountNotifications.inferno,false);
+ assert.equal(f.state.settings.warehouseRecountNotifications['loc-bay'],false);
+ f.window.openRecountWarehouseSettings();
+ assert.match(f.sheet,/data-recount-setting="main" checked/);
+ assert.match(f.sheet,/data-recount-setting="loc-bay"><span/);
+ f.window.openStockAlerts('active');assert.match(f.sheet,/Байстор товар/);
+ assert.equal(JSON.stringify([f.state.products,f.state.purchases,f.state.movements,f.state.reservations]),physical);
+});
+test('disabled warehouses preserve history, checked cycles, and re-enabled uncounted deficits; new warehouses default on',()=>{
+ const {f,setting,submit}=recountSettingsFixture();
+ f.window.confirmWeekCount('b',1,0,0);
+ const before=JSON.stringify(f.state.settings.warehouseWeekCounts),history=JSON.stringify(f.state.settings.warehouseCountHistory);
+ f.window.setRecountWarehouse('inferno');
+ f.window.openRecountWarehouseSettings();submit(setting('inferno',false,true),setting('loc-bay',false,true));
+ assert.match(f.sheet,/Все склады · 1/);
+ f.window.openStockAlerts('recount-history');assert.match(f.sheet,/Инферно товар/);assert.match(f.sheet,/Посчитал · без изменения остатка/);
+ assert.equal(JSON.stringify(f.state.settings.warehouseWeekCounts),before);assert.equal(JSON.stringify(f.state.settings.warehouseCountHistory),history);
+ f.window.openRecountWarehouseSettings();submit(setting('inferno',true,false),setting('loc-bay',true,false));
+ assert.match(f.sheet,/Пересчёт · 2/);assert.doesNotMatch(f.sheet,/data-recount-id="b"/);assert.match(f.sheet,/data-recount-id="c"/);
+ f.state.movements=[{id:'new',productId:'b',type:'приход',qty:10,date:Date.now()+1000}];const now=Date.now();
+ f.ctx.Date=class extends Date{static now(){return now+2000}};
+ f.window.openStockAlerts('recount');assert.match(f.sheet,/data-recount-id="b"/);
+ f.ctx.productWarehouses=()=>[{key:'main',name:'Основной'},{key:'inferno',name:'Инферно'},{key:'loc-bay',name:'Байстор'},{key:'loc-new',name:'Новый'}];
+ f.state.products.push({id:'d',name:'Новый товар',stock:0,stockWarehouseKey:'loc-new'});
+ f.window.openStockAlerts('recount');assert.match(f.sheet,/data-recount-id="d"/);
+});
+test('all warehouses can be disabled and settings restored from shared snapshot; stale untouched checkboxes do not override another device',()=>{
+ const {f,setting,submit}=recountSettingsFixture();
+ f.window.openRecountWarehouseSettings();
+ submit(setting('main',false,true),setting('inferno',false,true),setting('loc-bay',false,true));
+ assert.match(f.sheet,/Пересчёт · 0/);assert.match(f.sheet,/отключены для всех складов/);
+ const second=recountSettingsFixture();second.f.state.settings=structuredClone(f.state.settings);
+ second.f.window.openStockAlerts('recount');assert.match(second.f.sheet,/Пересчёт · 0/);
+ second.f.window.openRecountWarehouseSettings();
+ second.f.state.settings.warehouseRecountNotifications.main=true;
+ second.submit(second.setting('main',false,false),second.setting('inferno',true,false));
+ assert.equal(second.f.state.settings.warehouseRecountNotifications.main,true);assert.match(second.f.sheet,/Пересчёт · 2/);
+});

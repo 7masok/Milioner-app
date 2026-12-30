@@ -121,7 +121,7 @@ function ensureStyle(){if(document.getElementById('stockAlertStyle'))return;cons
 .stock-alert-card>.row:first-of-type{padding-right:38px}
 .count-warehouse-tools{display:flex;gap:6px;overflow-x:auto;margin:0 0 8px;scrollbar-width:none}.count-warehouse-tools .btn{flex:none;padding:6px 10px;white-space:nowrap;font-size:12px;min-height:36px}
 .count-history-nav{margin:0 0 8px;min-height:36px;font-size:12px;color:var(--accent,#111)}
-.count-recount-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 8px}.count-recount-tools .btn{margin:0;min-width:0;min-height:36px;font-size:12px}
+.count-recount-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:0 0 8px}.count-recount-tools .btn{margin:0;min-width:0;min-height:36px;font-size:12px}
 .count-sort-tools{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:6px;margin:0 0 8px}.count-sort-tools select,.count-sort-tools .btn{min-width:0;width:100%;margin:0;min-height:36px;font-size:12px}.count-sort-tools select{padding:5px 9px}.count-sort-tools .btn{font-size:18px;padding:2px}
 .count-search-tools{position:relative;margin:0 0 9px}.count-search-tools input{width:100%;min-height:40px;padding:8px 43px 8px 11px;border:2px solid #14965c;border-radius:11px;background:#effaf3;color:#125a37;box-shadow:0 0 0 2px #d7f3e2;font-size:14px}.count-search-tools input::-webkit-search-cancel-button{display:none}.count-search-tools input::placeholder{color:#0d7045;opacity:1}.count-search-tools input:focus{outline:none;border-color:#087443;box-shadow:0 0 0 3px #c4efd4}.count-search-tools button{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:#d7f3e2;color:#087443;font-size:22px;padding:0}.count-search-tools input:placeholder-shown+button{visibility:hidden}#sheet [data-count-search][hidden],#sheet #countSearchEmpty[hidden]{display:none!important}
 .count-history-card{padding:9px 10px;margin:0 0 6px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:12px;line-height:1.4}
@@ -142,6 +142,7 @@ function newestAlerts(rows){
  return rows.slice().sort((a,b)=>times[alertIdentity(b)]-times[alertIdentity(a)]);
 }
 const COUNTED_KEY='warehouseWeekCounts';
+const RECOUNT_WAREHOUSE_SETTINGS_KEY='warehouseRecountNotifications';
 const COUNT_RESET_KEY='warehouseWeekCountsResetAt';
 const COUNT_HISTORY_KEY='warehouseCountHistory';
 const COUNT_HISTORY_RESET_KEY='warehouseCountHistoryResetAt';
@@ -213,10 +214,38 @@ window.toggleRecountSortDirection=function(){
 function recountWarehouseKey(p){if(!p)return '';return typeof productWarehouseKey==='function'?productWarehouseKey(p):String(p?.stockWarehouseKey||(String(p?.id||'').startsWith('inferno:')?'inferno':'main'))}
 function recountCandidates(){return (state.products||[]).filter(p=>p&&p.kind!=='variant-group'&&!isBundle(p)&&(typeof warehousePlacementActive!=='function'||warehousePlacementActive(p))&&!(typeof isLegacyVariantRow==='function'&&isLegacyVariantRow(p)))}
 function recountWarehouses(){return typeof productWarehouses==='function'?productWarehouses():[{key:'main',name:'Основной'},{key:'inferno',name:'Инферно'}]}
+function recountWarehouseEnabled(key){return readSharedMap(RECOUNT_WAREHOUSE_SETTINGS_KEY)[key]!==false}
+window.openRecountWarehouseSettings=function(){
+ const warehouses=recountWarehouses();
+ showSheet('<h3>Настройки пересчёта</h3><div class="muted" style="margin-bottom:12px">Уведомлять о пересчёте на выбранных складах. История и остатки не изменятся.</div><form onsubmit="event.preventDefault();saveRecountWarehouseSettings(this)">'+
+ warehouses.map(w=>'<label class="item row" style="gap:12px;min-height:44px;cursor:pointer"><input type="checkbox" style="width:22px;height:22px;flex:none" data-recount-setting="'+escText(w.key)+'"'+(recountWarehouseEnabled(w.key)?' checked':'')+'><span class="grow">'+escText(w.name)+'</span></label>').join('')+
+ `<div class="actions"><button type="button" class="btn" onclick="openStockAlerts('recount')">Назад</button><button type="submit" class="btn dark">Сохранить</button></div></form>`);
+ const sheet=document.getElementById('sheet');if(sheet?.dataset)sheet.dataset.stockAlertPinned='1';
+ recountSheetSnapshot=null;
+};
+window.saveRecountWarehouseSettings=function(form){
+ if(!serverReady()||typeof requireWarehouseEditReady==='function'&&!requireWarehouseEditReady())return;
+ const settings=sharedSettings();if(!settings)return;
+ const current=readSharedMap(RECOUNT_WAREHOUSE_SETTINGS_KEY),next={...current},keys=new Set(recountWarehouses().map(w=>String(w.key)));
+ let changed=false;
+ for(const box of form.querySelectorAll('[data-recount-setting]')){
+  const key=box.dataset.recountSetting;
+  if(!keys.has(key)||box.checked===box.defaultChecked)continue;
+  if(recountWarehouseEnabled(key)!==box.checked){next[key]=box.checked;changed=true}
+ }
+ if(changed){
+  settings[RECOUNT_WAREHOUSE_SETTINGS_KEY]=next;
+  if(typeof markWarehouseDirty==='function'&&typeof scheduleWarehouseSave==='function'){
+   if(markWarehouseDirty()===false){settings[RECOUNT_WAREHOUSE_SETTINGS_KEY]=current;alert('Настройки не удалось сохранить. Повторите после подключения.');return;}
+   scheduleWarehouseSave();
+  }else save();
+ }
+ window.openStockAlerts('recount');
+};
 function recountWarehouseLabel(key){return recountWarehouses().find(w=>w.key===key)?.name||'Другой склад'}
 function recountWarehouseMatches(key){return recountWarehouse==='all'||key===recountWarehouse}
 function recountWarehouseTools(rows,history,view){
- const opts=[{key:'all',name:'Все склады'},...recountWarehouses()];
+ const opts=[{key:'all',name:'Все склады'},...recountWarehouses().filter(w=>view==='recount-history'||recountWarehouseEnabled(w.key))];
  if(!opts.some(w=>w.key===recountWarehouse))recountWarehouse='all';
  return '<div class="count-warehouse-tools">'+opts.map(w=>{
   const count=(view==='recount-history'?history:rows).filter(r=>w.key==='all'||(r.warehouseKey||recountWarehouseKey(r.p||findProduct(r.productId)))===w.key).length;
@@ -390,12 +419,14 @@ function recountRows(){
   if(safeNum(record?.at)<=resetAt&&safeNum(record?.resetAt)<resetAt){delete next[id];changed=true}
  }
  for(const p of recountCandidates()){
+  const warehouseKey=recountWarehouseKey(p);
+  if(!recountWarehouseEnabled(warehouseKey))continue;
   const id=String(p.id),forecast=purchaseForecast(p,demand,cover);
   if(!forecast)continue;
   const qty=forecast.required(RECOUNT_HORIZON_DAYS);
   const book=Math.max(0,safeNum(p.stock)),warehouse=supplies.get(id)||0,reserve=held.get(id)||0;
   const free=recountSaleFree(book,reserve);
-  const warehouseKey=recountWarehouseKey(p),record=next[id],candidate=restored.get(id);
+  const record=next[id],candidate=restored.get(id);
   const lastPurchase=safeNum(receipts.get(JSON.stringify([id,warehouseKey])));
   let valid=validRecountConfirmation(record,warehouseKey,lastPurchase);
   if(!valid&&validRecountConfirmation(candidate,warehouseKey,lastPurchase)){
@@ -465,6 +496,7 @@ function fastRecountConfirmation(id,book,reserve,button){
  if(!row)return true; // a repeated tap cannot create another history row
  const now=Date.now(),resetAt=safeNum(sharedSettings()?.[COUNT_RESET_KEY]),p=(state.products||[]).find(item=>String(item?.id)===id);
  const warehouseKey=recountWarehouseKey(p),lastPurchase=safeNum(recountPurchaseReceipts(now).get(JSON.stringify([id,warehouseKey])));
+ if(!recountWarehouseEnabled(warehouseKey)){window.openStockAlerts('recount');return true;}
  const record=readSharedMap(COUNTED_KEY)[id];
  if(validRecountConfirmation(record,warehouseKey,lastPurchase)&&(safeNum(record.at)>resetAt||safeNum(record.resetAt)>=resetAt)){
   updateRecountSheetAfterCount(id,card,false);return true;
@@ -597,10 +629,10 @@ window.openStockAlerts=function(view='active'){
  const visibleCounts=isCount?sortedRecountRows(counts.filter(r=>recountWarehouseMatches(r.warehouseKey))):[];
  const visibleHistory=history.filter(r=>recountWarehouseMatches(r.warehouseKey||recountWarehouseKey(findProduct(r.productId))));
  const historyButton=isCount||isHistory?'<button type="button" class="btn full count-history-nav" onclick="openStockAlerts(\''+(isHistory?'recount':'recount-history')+'\')">'+(isHistory?'← К пересчёту':'История за 7 дней · '+visibleHistory.length)+'</button>':'';
- const historyNav=isCount?'<div class="count-recount-tools">'+historyButton+'<button type="button" class="btn" onclick="resetWeekCounts()">Сброс'+(recountWarehouse==='all'?'':' всех')+'</button></div>':historyButton;
+ const historyNav=isCount?'<div class="count-recount-tools">'+historyButton+'<button type="button" class="btn" onclick="resetWeekCounts()">Сброс'+(recountWarehouse==='all'?'':' всех')+'</button><button type="button" class="btn" aria-label="Настройки пересчёта" title="Настройки пересчёта" onclick="openRecountWarehouseSettings()">⚙</button></div>':historyButton;
  const body=isPackaging?(window.packagingAlertPanel?.()||''):isHistory?visibleHistory.map(countHistoryCard).join(''):isCount?visibleCounts.map(recountCard).join(''):isHidden?hidden.map(x=>`<div class="item row" style="margin-top:8px"><div class="grow"><b>${escText(x.name)}</b><div class="muted">${x.kind==='purchase-realized'?'Поставка полностью продана':x.kind==='reserve-restock'?'Товар поступил · есть заказы в резерве':'Выставить со склада'}${x.current?'':' · сейчас не требуется'}</div></div><button type="button" class="btn" onclick="restoreHiddenStockAlert('${encodedAlertArg(x.id)}')">Вернуть</button></div>`).join(''):alerts.map(alertCard).join('')+(alerts.some(x=>!x.kind)?releaseToolbar():'');
  const searchable=isCount||isHistory,searchRows=isCount?visibleCounts:visibleHistory;
- const searchResults=(isCount||searchable&&searchRows.length)?'<div class="empty" id="countSearchEmpty"'+(searchRows.some(row=>countSearchMatches(countSearchHay(row)))?' hidden':'')+'>'+(isCount&&!searchRows.length?'Нет товаров для пересчёта.':'Товары не найдены.')+'</div>':'';
+ const searchResults=(isCount||searchable&&searchRows.length)?'<div class="empty" id="countSearchEmpty"'+(searchRows.some(row=>countSearchMatches(countSearchHay(row)))?' hidden':'')+'>'+(isCount&&!searchRows.length?(recountWarehouses().every(w=>!recountWarehouseEnabled(w.key))?'Уведомления пересчёта отключены для всех складов.':'Нет товаров для пересчёта.'):'Товары не найдены.')+'</div>':'';
  showSheet('<h3>Уведомления</h3>'+tabs+warehouseTools+historyNav+(isCount?recountSortTools():'')+(searchable?countSearchTools():'')+(isCount?body:body||`<div class="empty">${isHistory?'За последние 7 дней нет сохранённых пересчётов.':isHidden?'Скрытых предупреждений нет.':'Сейчас нет активных предупреждений.'}</div>`)+searchResults);
  const sheet=document.getElementById('sheet');if(sheet?.dataset){if(isCount||isHistory)sheet.dataset.stockAlertPinned='1';else delete sheet.dataset.stockAlertPinned;}
  recountSheetSnapshot=isCount&&sheet?{sheet,rows:counts.slice(),history:history.slice(),resetAt:safeNum(sharedSettings()?.[COUNT_RESET_KEY])}:null;
