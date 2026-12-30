@@ -1,7 +1,8 @@
 import {sendLargeJson} from './large-json.js';
 import {preparedOverviewRange} from './business-report-overview.js';
-import {composeBusinessSelection,readPreparedOverviewPart,preparedOverviewResponse} from './business-dashboard-cache.js';
+import {composeBusinessSelection,readPreparedOverviewPart,preparedOverviewResponse,readHomePacePart} from './business-dashboard-cache.js';
 import express from 'express';
+import {paceMidnight,paceMarkets,paceCurve} from './home-order-pace.js';
 import crypto from 'node:crypto';
 import {infernoSession} from './warehouse-scope.js';
 import {combinedRevision,mergeWarehouses,splitWarehouses,scopeValue,scopeApiValue,stable,LISTS,applyUnifiedPatch,warehouseDelta} from './unified-warehouse-model.js';
@@ -72,6 +73,14 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
  }catch(e){next(e);}});
  router.get('/market-status',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/market-status'),call(req,true,'/api/market-status').catch(()=>({markets:[{market:'WB',configured:null,unavailable:true}]}))]);res.json({...main,markets:[...(main.markets||[]),...scopeValue(child.markets||[])]});}catch(e){next(e);}});
  router.get('/connections',async(req,res,next)=>{try{const [main,child]=await Promise.all([call(req,false,'/api/connections'),call(req,true,'/api/connections').catch(()=>({connections:[]}))]);res.json({...main,connections:[...(main.connections||[]),...(child.connections||[]).filter(x=>x.id==='WB').map(x=>({...x,id:'WB3',label:'WB3 · Инферно'}))]});}catch(e){next(e);}});
+ router.get('/home-order-pace',async(req,res,next)=>{try{
+  const markets=paceMarkets(req.query.markets,['Kaspi','WB','WB2','WB3','Ozon']),today=paceMidnight(Date.now());
+  if(!markets)return res.status(400).json({ok:false,error:'Некорректные магазины'});
+  const parts=await Promise.all(markets.map(async m=>{try{
+   return m==='WB3'?await call(req,true,'/api/home-order-pace-part?market=WB'):await readHomePacePart(m,today);
+  }catch{return null}}));
+  res.json(paceCurve(parts,markets,today));
+ }catch(e){next(e)}});
  router.get('/business-dashboard-overview',async(req,res,next)=>{try{
   const markets=String(req.query.markets||req.query.market||'').split(',').filter(Boolean),allowed=['Kaspi','WB','WB2','WB3','Ozon'];
   const period=req.query.period,start=Number(req.query.start),range=preparedOverviewRange(period,start);
