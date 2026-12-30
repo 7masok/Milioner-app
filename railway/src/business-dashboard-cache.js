@@ -1,4 +1,5 @@
 import {config} from './config.js';
+import {paceMidnight,paceMarkets,paceDayPart,paceCurve,PACE_DAY,PACE_DAYS} from './home-order-pace.js';
 import {queueBusinessReports,readBusinessPreparation} from './business-report-jobs.js';
 import {kaspiHistoryRepairAt,kaspiHistoryHasGap,kaspiHistoryStatus} from './kaspi-order-history.js';
 import crypto from 'node:crypto';
@@ -210,7 +211,34 @@ export function startPreparedCalendars(){
  setTimeout(prepare,20000).unref();
  setInterval(prepare,300000).unref();
 }
+// Keep a small disposable projection; use only persisted prepared order days.
+const homePaceParts=new Map(),homePacePending=new Map();
+export async function readHomePacePart(market,today=paceMidnight(Date.now())){
+ const key=market+':'+today,old=homePaceParts.get(key);
+ if(old&&Date.now()-old.at<10*60000)return old.value;
+ if(homePacePending.has(key))return homePacePending.get(key);
+ const work=(async()=>{
+  const part=await readPreparedOverviewPart(market,today-PACE_DAYS*PACE_DAY,today);
+  // WB3 historic aggregates do not preserve confirmed currency per order.
+  const value=paceDayPart(part,market,today,{amountComparable:config.storeProfile!=='WB3'});
+  memoPut(homePaceParts,key,{at:Date.now(),value},12);return value;
+ })().finally(()=>homePacePending.delete(key));
+ homePacePending.set(key,work);return work;
+}
 export function registerBusinessDashboardCache(router){
+ router.get('/home-order-pace-part',asyncRoute(async(req,res)=>{
+  const markets=paceMarkets(req.query.market,config.storeProfile==='WB3'?['WB']:MARKETS);
+  const today=paceMidnight(Date.now());
+  if(!markets||markets.length!==1)return res.status(400).json({ok:false,error:'Некорректный магазин'});
+  res.json(await readHomePacePart(markets[0],today));
+ }));
+ router.get('/home-order-pace',asyncRoute(async(req,res)=>{
+  const markets=paceMarkets(req.query.markets,config.storeProfile==='WB3'?['WB']:MARKETS),today=paceMidnight(Date.now());
+  if(!markets)return res.status(400).json({ok:false,error:'Некорректные магазины'});
+  const parts=await Promise.all(markets.map(m=>readHomePacePart(m,today).catch(()=>null)));
+  res.json(paceCurve(parts,markets,today));
+ }));
+
  router.get('/business-calendar-stores',asyncRoute(async(req,res)=>{
   const period=req.query.period,start=Number(req.query.start);
   if(config.storeProfile==='WB3'||!preparedOverviewRange(period,start))return res.status(400).json({ok:false});
