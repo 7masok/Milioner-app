@@ -226,3 +226,23 @@ test('healthy warehouse hides redundant verification line but cached data still 
  assert.match(html,/id="warehouseSnapshotNote"[^>]*hidden/);
  assert.match(html,/cloud-sync-v3\.js\?v=20261224-ad-setup-snapshot/);
 });
+
+test('Home shares Bordeaux theme and compact controls without changing order actions or hiding statuses',()=>{
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ const style=css.slice(css.indexOf('/* Home: same compact Bordeaux theme'));
+ assert.match(css,/body:has\(#home\.active\),body:has\(#reports\.active\)[^{]*\{\s*--bg:#faf4f2/);
+ assert.match(style,/body:has\(#home\.active\) nav button\[data-view="home"\]\.active\{background:var\(--ad-soft\)/);
+ assert.match(style,/#home\.active \.order-period-btn\.active\{background:var\(--ad-gradient\)/);
+ assert.match(style,/#home\.active #orderStoreSelection\{display:grid!important;grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
+ assert.match(style,/#home\.active #orderStoreSelection \.market-tab\.active\{background:var\(--ad-gradient\)/);
+ assert.match(style,/#home\.active \.order-search\{[^}]*border:2px solid #14965c/);
+ assert.match(style,/#home\.active \.home-order-metrics \.num\{[^}]*padding:0;[^}]*overflow-wrap:anywhere/);
+ assert.match(style,/#home\.active \.home-order-metrics \.card:after\{display:none\}/);
+ assert.doesNotMatch(style,/\.badge\.(?:ok|warn|bad)\s*\{/);
+ const home=html.slice(html.indexOf('<section id="home"'),html.indexOf('<section id="products"'));
+ assert.equal((home.match(/data-order-period=/g)||[]).length,5);
+ assert.equal((home.match(/data-store-select=/g)||[]).length,5);
+ for(const id of ['koQty','koAmount','koUnmatched','orderCountBadge','orderSearch','kaspiOrderList','orderPager'])assert.match(home,new RegExp('id="'+id+'"'));
+ assert.match(home,/onclick="toggleUnmatchedOrderFilter\(\)"/);
+ assert.match(home,/oninput="setOrderSearch\(this.value\)"/);
+});
