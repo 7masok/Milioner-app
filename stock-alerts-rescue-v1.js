@@ -230,7 +230,7 @@ function countAckKey(pid,at){return 'ack:'+encodeURIComponent(String(pid))+':'+N
 function legacyCountHistory(snapshot,now=Date.now()){
  const out={};
  for(const [pid,record] of Object.entries(snapshot||{})){
-  if(!record||!countHistoryInRange(record.at,now))continue;
+  if(!record||record.kind==='inventory'||!countHistoryInRange(record.at,now))continue;
   out[countAckKey(pid,record.at)]={kind:'ack',productId:pid,name:String(record.name||findProduct(pid)?.name||'Товар больше не в каталоге'),at:Number(record.at),historyResetAt:record.resetAt,warehouseKey:record.warehouseKey,free:record.free,book:record.book,warehouse:record.warehouse,reserve:record.reserve};
  }
  return out;
@@ -296,14 +296,24 @@ function countHistoryCard(r){
 
 // The recount is an inventory check of goods already on sale, not of unreleased receipts.
 function recountSaleFree(book,reserve){return Math.max(0,book-reserve)}
-function countedSaleFree(record){
- if(!record)return null;
- // Existing acknowledgements stored the total including unreleased warehouse stock.
- // Recover the sale-only snapshot from original fields without rewriting the audit history.
- if(record.book!=null&&record.reserve!=null&&Number.isFinite(Number(record.book))&&Number.isFinite(Number(record.reserve)))return recountSaleFree(Number(record.book),Number(record.reserve));
- // Older incomplete records cannot establish a different historical balance.
- return record.free!=null&&Number.isFinite(Number(record.free))?Number(record.free):null;
+function validRecountConfirmation(record,warehouseKey){
+ return !!record&&Number.isFinite(Number(record.at))&&Number(record.at)>0
+  &&(!record.warehouseKey||record.warehouseKey===warehouseKey);
 }
+// The real inventory movement already records history. Save its recount
+// acknowledgement in the same warehouse transaction, not a duplicate event.
+window.recordCompletedSaleRecount=function(p,at){
+ const view=document.getElementById('sheet')?.dataset?.stockAlertInventoryReturn;
+ if(!['recount','recount-history'].includes(view)||!p)return;
+ const settings=sharedSettings();if(!settings)return;
+ const done=readSharedMap(COUNTED_KEY),now=Number(at)||Date.now(),pid=String(p.id);
+ const history={...legacyCountHistory(done,now),...readSharedMap(COUNT_HISTORY_KEY)};
+ settings[COUNT_HISTORY_KEY]=Object.fromEntries(Object.entries(history).filter(([,r])=>countHistoryInRange(r?.at,now)));
+ const book=Math.max(0,safeNum(p.stock)),reserve=activeReserved(p);
+ settings[COUNTED_KEY]={...done,[pid]:{kind:'inventory',at:now,resetAt:safeNum(settings[COUNT_RESET_KEY]),
+  name:String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):''),book,warehouse:atWarehouse(pid),
+  reserve,free:recountSaleFree(book,reserve),warehouseKey:recountWarehouseKey(p)}};
+};
 function recountRows(){
  const now=Date.now();
  if(!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return [];
@@ -332,9 +342,9 @@ function recountRows(){
    if(next[id]){delete next[id];changed=true}
    continue;
   }
-  const record=next[id];
-  const countedFree=countedSaleFree(record);
-  if(countedFree!==null&&free>=countedFree&&!(Number.isFinite(Number(record.qty))&&qty>Number(record.qty)))continue;
+  // One physical count covers the entire uninterrupted shortage. Sales,
+  // reservations, a changing demand forecast, or reaching zero do not reset it.
+  if(validRecountConfirmation(next[id],recountWarehouseKey(p)))continue;
   rows.push({p,warehouseKey:recountWarehouseKey(p),qty,free,book,warehouse,reserve,days:forecast.stockDays(free),alertId:'recount:'+id+':'+(free?'low':'zero')});
  }
  if(changed)updateCountSettings(next,now);
