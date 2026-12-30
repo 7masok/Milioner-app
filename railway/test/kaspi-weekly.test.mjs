@@ -270,3 +270,22 @@ test('a successful 999 test can anchor the next comparison; an unprofitable cros
  assert.deepEqual(writes,[[1199,999,undefined]]);
  assert.equal(reloaded.decision.reason,'net-profit-restored');
 });
+
+test('weekly plans hold only affected products and preserve all existing write protections',async()=>{
+ const {buildWeeklyBidPlans}=await import('../src/kaspi-weekly.js');
+ const now=Date.parse('2027-01-04T10:00:00+05:00');
+ const rows=['good','bad','out','price','feed','ambiguous'].map(productId=>({productId,sku:productId,metrics:{bid:39},stock:productId==='out'?0:10,price:990}));
+ const report={incomplete:true,automationIncomplete:false,weeklyTotals:{products:rows.map(({productId})=>({productId,automationProfit:productId==='bad'?null:200,automationHold:productId==='bad'?'Нет себестоимости':null}))}};
+ const comparison={...report,weeklyTotals:{products:rows.map(({productId})=>({productId,automationProfit:100}))}};
+ const data={entries:rows,campaignsByProduct:new Map(rows.map(({productId})=>[productId,productId==='ambiguous'?2:1])),
+  report,comparison,feed:{ready:true,lastFetchedAt:now,missingOffers:[{productId:'feed'}]},priceChanges:[{productId:'price'}],settings:{},now};
+ const plans=buildWeeklyBidPlans(data);
+ assert.deepEqual(plans.map(({productId,plannedBid})=>[productId,plannedBid]),[['good',42],['bad',39],['out',39],['price',39],['feed',39]]);
+ assert.equal(plans[1].reason,'Нет себестоимости');
+ assert.match(plans[2].reason,/остатка/);
+ assert.match(plans[3].reason,/Цена менялась/);
+ assert.match(plans[4].reason,/выгрузке/);
+ assert.ok(buildWeeklyBidPlans({...data,comparison:null}).every(row=>row.bid===row.plannedBid));
+ assert.ok(buildWeeklyBidPlans({...data,report:{...report,automationIncomplete:true,automationIssues:{globalReasons:['История заказов неполная']}}}).every(row=>row.bid===row.plannedBid));
+ assert.ok(buildWeeklyBidPlans({...data,feed:{...data.feed,lastFetchedAt:undefined}}).every(row=>row.bid===row.plannedBid));
+});

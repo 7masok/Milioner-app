@@ -285,3 +285,50 @@ test('follow-up price test compares the original price window, never the interve
  assert.ok(result.after<result.before-500);
  assert.equal(await run(true),null);
 });
+
+test('weekly bids isolate a dated unlinked advertising SKU while retaining its cost in the account total',async()=>{
+ const s=state();
+ s.kaspiAdExpenses=[{id:'kaspi-auto-11-22-2026-07-01',campaignName:'Брелоки',fromDate:'2026-07-01',toDate:'2026-07-01',importedAt:1,
+  lines:[{date:'2026-07-01',amount:20,sku:'s',productId:'p',views:600,clicks:35,orders:1,orderCodes:['a'],bid:39},
+   {date:'2026-07-01',amount:10,sku:'193373779',name:'Красное сердце',views:34,clicks:1,orders:0},
+   {date:'2026-07-01',amount:10,sku:'193373779',name:'Красное сердце',views:2,clicks:1,orders:0}]}];
+ const calculate=async({gaps=[],extraOrders=[]}={})=>createBusinessReportRuntime({state:s,market:'Kaspi',now:FROM+DAY,
+  readApi:async()=>({orders:[order,...extraOrders],historyCoverage:[{market:'Kaspi',from:FROM-31*DAY,liveTo:FROM+DAY,gaps}]})
+ }).kaspiAdvertising({from:'2026-07-01',to:'2026-07-01',confirmedDays:['2026-07-01'],bidChanges:[]});
+ const report=await calculate(),row=report.weeklyTotals.products.find(row=>row.productId==='p');
+ assert.equal(report.incomplete,true);
+ assert.equal(report.automationIncomplete,false);
+ assert.equal(report.weeklyTotals.spend,40);
+ assert.equal(report.automationIssues.unmatchedAds,20);
+ assert.equal(report.automationIssues.unmatchedAdRows[0].sku,'193373779');
+ assert.equal(report.automationIssues.unmatchedAdRows[0].amount,20);
+ assert.equal(row.automationHold,null);
+ assert.equal(row.automationProfit,row.profit);
+ assert.ok(Math.abs(report.weeklyTotals.profit-row.profit+20)<1e-8);
+ const {buildWeeklyBidPlans}=await import('../src/kaspi-weekly.js');
+ const entry={productId:'p',sku:'s',accountId:'11',campaignId:'22',metrics:{bid:39},stock:110,price:990};
+ const plan=buildWeeklyBidPlans({entries:[entry],campaignsByProduct:new Map([['p',1]]),report,
+   comparison:{...report,weeklyTotals:{products:[{productId:'p',automationProfit:row.profit-100}]}},
+   feed:{ready:true,lastFetchedAt:FROM+DAY,missingOffers:[]},priceChanges:[],settings:{},now:FROM+DAY});
+ assert.equal(plan[0].plannedBid,42);
+ const gap=await calculate({gaps:[{from:FROM,to:FROM+DAY}]});
+ assert.equal(gap.automationIncomplete,true);
+ assert.equal(gap.weeklyTotals.products.find(row=>row.productId==='p').automationProfit,null);
+ const unknownOrder=await calculate({extraOrders:[{...order,orderId:'unknown',productId:null,merchantCode:'unknown'}]});
+ assert.equal(unknownOrder.automationIncomplete,true);
+ s.kaspiAdExpenses[0].lines[1].orders=1;
+ const unknownClaim=await calculate();
+ assert.equal(unknownClaim.automationIncomplete,true);
+ assert.match(unknownClaim.automationIssues.globalReasons.join(';'),/заказы непривязанной рекламы/);
+});
+
+test('weekly ad totals with no identifiable SKU remain a global guard',async()=>{
+ const s=state();
+ s.kaspiAdExpenses=[{id:'kaspi-auto-11-22-2026-07-01',fromDate:'2026-07-01',toDate:'2026-07-01',importedAt:1,
+  lines:[{date:'2026-07-01',amount:20,sku:'s',productId:'p'},{date:'2026-07-01',amount:10,name:'Без артикула'}]}];
+ const result=await createBusinessReportRuntime({state:s,market:'Kaspi',now:FROM+DAY,
+  readApi:async()=>({orders:[order],historyCoverage:[{market:'Kaspi',from:FROM-31*DAY,liveTo:FROM+DAY}]})
+ }).kaspiAdvertising({from:'2026-07-01',to:'2026-07-01',confirmedDays:['2026-07-01'],bidChanges:[]});
+ assert.equal(result.automationIncomplete,true);
+ assert.equal(result.weeklyTotals.products[0].automationProfit,null);
+});
