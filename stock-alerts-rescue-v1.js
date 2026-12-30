@@ -296,8 +296,8 @@ function countHistoryCard(r){
 
 // The recount is an inventory check of goods already on sale, not of unreleased receipts.
 function recountSaleFree(book,reserve){return Math.max(0,book-reserve)}
-function validRecountConfirmation(record,warehouseKey){
- return !!record&&Number.isFinite(Number(record.at))&&Number(record.at)>0
+function validRecountConfirmation(record,warehouseKey,lastPurchase=0){
+ return !!record&&Number.isFinite(Number(record.at))&&Number(record.at)>lastPurchase
   &&(!record.warehouseKey||record.warehouseKey===warehouseKey);
 }
 // The real inventory movement already records history. Save its recount
@@ -316,7 +316,8 @@ window.recordCompletedSaleRecount=function(p,at){
 };
 // Recover already performed counts after the last explicit reset for the
 // entire catalog. History display can be limited to 7 days; acknowledgement
-// itself must not expire or depend on a later stock/demand change.
+// itself does not expire with time or forecast changes. A real new purchase
+// in sale stock starts a separate count cycle.
 function recoverableRecountHistory(now,resetAt){
  const restored=new Map(),historyResetAt=safeNum(sharedSettings()?.[COUNT_HISTORY_RESET_KEY]),cutoff=resetAt||historyResetAt;
  const add=(id,record)=>{
@@ -342,6 +343,25 @@ function recoverableRecountHistory(now,resetAt){
  }
  return restored;
 }
+// The existing physical ledger is the durable boundary of a new batch.
+// An arrival on the unreleased warehouse, a customer return, a count
+// correction, a reservation change or a virtual FBO-in entry is not a new
+// purchase in this sale inventory. The movement date works even if the app
+// was not opened between receiving the batch and its later depletion.
+function recountPurchaseReceipts(now){
+ const latest=new Map(),productsById=new Map((state.products||[]).filter(Boolean).map(p=>[String(p.id),p]));
+ for(const m of state.movements||[]){
+  if(String(m?.type||'').toLowerCase()!=='приход'||!m.productId||!(Number(m.qty)>0))continue;
+  if(m.stockScope==='at_warehouse'||m.stockBalance?.scope==='at_warehouse')continue;
+  if(String(m.id||'').startsWith('fbo-in-')||/со склада для отправки/i.test(String(m.extra||'')))continue;
+  const at=Number(m.date);if(!Number.isFinite(at)||at<=0||at>now)continue;
+  const pid=String(m.productId),p=productsById.get(pid);
+  if(!p)continue;
+  const key=JSON.stringify([pid,m.warehouseKey||recountWarehouseKey(p)]);
+  if(at>safeNum(latest.get(key)))latest.set(key,at);
+ }
+ return latest;
+}
 function recountRows(){
  const now=Date.now();
  if(!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return [];
@@ -356,7 +376,7 @@ function recountRows(){
  for(const r of state.reservations||[])if(r.active)units(held,r.productId,safeNum(r.qty));
  for(const lot of state.purchases||[])add(supplies,lot.productId,purchaseWarehouseQty(lot));
  const done=readSharedMap(COUNTED_KEY),resetAt=safeNum(sharedSettings()?.[COUNT_RESET_KEY]),next={...done};
- const restored=recoverableRecountHistory(now,resetAt);
+ const restored=recoverableRecountHistory(now,resetAt),receipts=recountPurchaseReceipts(now);
  let changed=false;
  // A count restored from an older device must not undo a newer explicit reset.
  if(resetAt>0)for(const [id,record] of Object.entries(done)){
@@ -369,8 +389,9 @@ function recountRows(){
   const book=Math.max(0,safeNum(p.stock)),warehouse=supplies.get(id)||0,reserve=held.get(id)||0;
   const free=recountSaleFree(book,reserve);
   const warehouseKey=recountWarehouseKey(p),record=next[id],candidate=restored.get(id);
-  let valid=validRecountConfirmation(record,warehouseKey);
-  if(!valid&&validRecountConfirmation(candidate,warehouseKey)){
+  const lastPurchase=safeNum(receipts.get(JSON.stringify([id,warehouseKey])));
+  let valid=validRecountConfirmation(record,warehouseKey,lastPurchase);
+  if(!valid&&validRecountConfirmation(candidate,warehouseKey,lastPurchase)){
    // Restore the original timestamp and existing identity; do not create
    // another count event, movement or stock adjustment.
    next[id]={...candidate,warehouseKey};valid=true;changed=true;
