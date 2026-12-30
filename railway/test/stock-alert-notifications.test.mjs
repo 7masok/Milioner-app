@@ -609,3 +609,57 @@ test('warehouse receipt, return, FBO pseudo-arrival, inventory correction and an
  f.state.products[0].stock=0;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);
  f.window.openStockAlerts('recount-history');assert.equal((f.sheet.match(/Посчитал · без изменения остатка/g)||[]).length,1);
 });
+
+function fastRecountFixture(){
+ const f=weekFixture();
+ f.state.products=[{id:'a',name:'А',stock:2},{id:'b',name:'Б',stock:2}];
+ f.state.reservations=[];f.state.purchases=[];f.state.kaspiOrderFeed=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ const cards=new Map(),total={textContent:''},history={textContent:''},empty={textContent:'',hidden:true},
+  warehouseButtons=['all','main','inferno'].map(key=>({dataset:{recountWarehouse:key},textContent:''}));
+ for(const p of f.state.products){
+  const card={dataset:{recountId:p.id},hidden:false,remove(){cards.delete(p.id);button.isConnected=false}};
+  const button={isConnected:true,closest:()=>card};card.button=button;cards.set(p.id,card);
+ }
+ const sheet={dataset:{},contains:card=>[...cards.values()].includes(card),
+  querySelector:sel=>sel==='[data-recount-total]'?total:sel==='.count-history-nav'?history:sel==='#countSearchEmpty'?empty:null,
+  querySelectorAll:sel=>sel==='[data-recount-warehouse]'?warehouseButtons:sel==='[data-count-search]'?[...cards.values()]:[]};
+ const get=f.ctx.document.getElementById;
+ f.ctx.document.getElementById=id=>id==='sheet'?sheet:get(id);
+ let dirty=0,queued=0,forecasts=0,timer=0;
+ f.ctx.markWarehouseDirty=()=>{dirty++;return true};f.ctx.scheduleWarehouseSave=()=>queued++;
+ const demand=f.ctx.purchaseDemandByProduct;
+ f.ctx.purchaseDemandByProduct=(...args)=>{forecasts++;return demand(...args)};
+ f.ctx.setTimeout=()=>++timer;f.ctx.clearTimeout=()=>{};
+ f.window.openStockAlerts('recount');
+ return {f,cards,total,history,empty,warehouseButtons,get dirty(){return dirty},get queued(){return queued},get forecasts(){return forecasts}};
+}
+test('one tap removes only its rendered card and updates counts without another global forecast or full save',()=>{
+ const t=fastRecountFixture(),{f,cards}=t,initial=t.forecasts,saves=f.saves,markup=f.sheet;
+ const stocks=JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]);
+ const button=cards.get('a').button;
+ f.window.confirmWeekCount('a',2,0,0,button);
+ assert.equal(cards.size,1);assert.equal(cards.has('a'),false);
+ assert.equal(t.total.textContent,'Пересчёт · 1');assert.equal(t.history.textContent,'История за 7 дней · 1');
+ assert.equal(t.warehouseButtons[0].textContent,'Все склады · 1');assert.equal(t.warehouseButtons[1].textContent,'Основной · 1');
+ assert.equal(t.forecasts,initial);assert.equal(f.saves,saves);assert.equal(f.sheet,markup);
+ assert.equal(t.dirty,1);assert.equal(t.queued,1);
+ f.window.confirmWeekCount('a',2,0,0,button);assert.equal(t.queued,1);
+ f.window.confirmWeekCount('b',2,0,0,cards.get('b').button);
+ assert.equal(t.total.textContent,'Пересчёт · 0');assert.equal(t.history.textContent,'История за 7 дней · 2');
+ assert.equal(t.empty.textContent,'Нет товаров для пересчёта.');assert.equal(t.empty.hidden,false);
+ assert.equal(t.forecasts,initial);assert.equal(t.queued,2);
+ assert.equal(Object.keys(f.state.settings.warehouseCountHistory).length,2);
+ assert.equal(JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]),stocks);
+});
+test('fast count detects a changed stock or new batch, keeps the stale card unconfirmed and refreshes normally',()=>{
+ for(const change of [f=>f.state.products[0].stock=1,
+  f=>{f.state.movements=[{id:'new',productId:'a',type:'приход',date:Date.now(),qty:3,extra:'в продажу · поставка'}]},
+  f=>f.state.reservations=[{productId:'a',qty:1,active:true}]]){
+  const t=fastRecountFixture(),{f,cards}=t,initial=t.forecasts;
+  const messages=[];f.ctx.alert=msg=>messages.push(msg);change(f);
+  f.window.confirmWeekCount('a',2,0,0,cards.get('a').button);
+  assert.equal(messages.length,1);assert.match(messages[0],/Остаток изменился/);
+  assert.equal(f.state.settings.warehouseWeekCounts?.a,undefined);assert.equal(t.queued,0);
+  assert.ok(t.forecasts>initial);
+ }
+});
