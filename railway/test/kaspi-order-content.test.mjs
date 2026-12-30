@@ -135,3 +135,23 @@ for(const market of ['WB','WB2'])for(const action of ['Возврат WB в пр
   });
  });
 }
+
+test('WB2 rename reconciles a confirmed old order by card and characteristic and not by a reused seller article',async()=>{
+ const f=fixture(false),market='WB2';f.state.reservations=[];f.state.products[0].wb2='new';f.state.products[0].wb2Identity={vendorCode:'new',nmId:'333',chrtId:444};f.state.products[1].wb2='old';f.state.products[1].wb2Identity={vendorCode:'old',nmId:'999',chrtId:888};
+ Object.assign(f.row,{market,sku:'old',product_id:'b',status:'complete',state:'sorted',raw_json:{identity:{nmId:'333',chrtId:444}}});
+ await fakeDb(f.state,[f.row],async queries=>{
+  const result=await reconcileMarketplaceSales(market);assert.equal(result.sold,2);
+  const products=JSON.parse(queries.find(q=>q.sql.includes('INSERT INTO warehouse_products')).args[0]);assert.equal(products.find(x=>x.id==='a').stock,6);assert.equal(products.find(x=>x.id==='b').stock,10);
+  const sales=JSON.parse(queries.find(q=>q.sql.includes('INSERT INTO warehouse_sales')).args[0]);assert.equal(sales[0].productId,'a');
+ });
+});
+test('WB2 rename restores only the active reservation for a verified order; no warehouse stock write',async()=>{
+ const {reconcileWbReservations}=await import('../src/reservation-reconcile.js');
+ const f=fixture(false);f.state.reservations=[];f.state.products[0].wb2='new';f.state.products[0].wb2Identity={vendorCode:'new',nmId:'333',chrtId:444};f.state.settings.wbReservationCompleteRestoreV1={at};
+ Object.assign(f.row,{market:'WB2',sku:'old',product_id:null,status:'new',state:'waiting',raw_json:{identity:{nmId:'333',chrtId:444}}});
+ await fakeDb(f.state,[f.row],async queries=>{
+  const result=await reconcileWbReservations('WB2',at);assert.equal(result.activeOrders,1);assert.equal(result.created,1);
+  assert.ok(!queries.some(q=>q.sql.includes('INSERT INTO warehouse_products')));
+  const reservations=JSON.parse(queries.find(q=>q.sql.includes('INSERT INTO warehouse_reservations')).args[0]);assert.equal(reservations[0].productId,'a');
+ });
+});

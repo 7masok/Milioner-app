@@ -34,7 +34,7 @@ export function extendWbOrderHistory(input,now){
  return state;
 }
 function compactOrder(raw){
- return Object.fromEntries(['id','orderUid','article','nmId','techSize','skus','createdAt','price','finalPrice','convertedPrice','convertedFinalPrice','currencyCode','convertedCurrencyCode'].map(k=>[k,raw[k]]).filter(([,v])=>v!==undefined));
+ return Object.fromEntries(['id','orderUid','article','nmId','chrtId','techSize','skus','createdAt','price','finalPrice','convertedPrice','convertedFinalPrice','currencyCode','convertedCurrencyCode'].map(k=>[k,raw[k]]).filter(([,v])=>v!==undefined));
 }
 export function historicalWbOrder(market,order,status){
  const id=text(order.id),at=Date.parse(order.createdAt),size=text(order.techSize),article=text(order.article),barcode=text(order.skus?.[0]);
@@ -47,6 +47,7 @@ export function historicalWbOrder(market,order,status){
  if(!sku)throw Error('WB не вернул артикул исторического заказа');
  return {market,orderId:id,code:id,entryId:id,status:text(status.supplierStatus),state:text(status.wbStatus),creationDate:at,
   sku,productName:[article||text(order.nmId),size?'размер '+size:''].filter(Boolean).join(' · '),qty:1,unitPrice:Number(cents)/100,totalPrice:Number(cents)/100,
+  nmId:text(order.nmId),chrtId:Number(order.chrtId)||0,barcode,
   sellerDeliveryCost:null,marketplaceFee:null,feeSource:'',historyOnly:true,currency:'KZT'};
 }
 function finishWindow(state,now){
