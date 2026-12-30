@@ -11,11 +11,13 @@ class Clock extends Date { static now() { return at; } }
 const product = {id:'p',name:'Брелок',kaspi:'A',cost:120};
 const other = {id:'q',name:'Без рекламы',kaspi:'B',cost:120};
 function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, startView = 'campaigns', viewNode = null) {
-  const handlers = {};
+  const handlers = {}, docHandlers={};
   let hidden = Boolean(startView);
   const panel = Object.assign(viewNode||{},{innerHTML:'',closest:()=>hidden ? {} : null,contains:node=>!!node,querySelectorAll:()=>[],
     addEventListener(type,handler){handlers[type]=handler},
     input(target){handlers.input({target})},
+    pointer(type,target){handlers[type]({target})},
+    browserEvent(type){docHandlers[type]?.({})},
     pick(campaign,sku){handlers.change({target:{dataset:{kaCampaignProduct:campaign},value:'sku:'+sku}})},
     inspect(campaign='42:19',sku='A'){this.pick(campaign,sku);return this.expand({kaCampaign:campaign})},
     change(kaChoice,value){handlers.change({target:{dataset:{kaChoice},value}})},
@@ -30,7 +32,7 @@ function mount(batches, tests = {}, orders = [], connection = {}, extra = {}, st
   });
   const c = {
     Date:Clock, URLSearchParams, window:{}, MILLIONER_API:'', requireWarehouseEditReady:()=>true,
-    document:{head:{append(){}},createElement:()=>({}),getElementById:id=>id==='kaspiCampaignWorkbench'?panel:null},
+    document:{head:{append(){}},createElement:()=>({}),getElementById:id=>id==='kaspiCampaignWorkbench'?panel:null,addEventListener(type,handler){docHandlers[type]=handler}},
     state:{settings:{kaspiPriceTests:tests},kaspiAdExpenses:batches,products:[product,other]}, esc:String,
     prod:id=>[product,other].find(item=>item.id===id), kaspiAdsMatchProduct:line=>line.sku==='A'?product:null,
     apiJson:async()=>({orders,historyCoverage:[{market:'Kaspi',from:at-40*day,to:at-4*3600000}]}),
@@ -1100,4 +1102,45 @@ test('only the last observation for the exact campaign and SKU appears, while pr
  assert.doesNotMatch(cell,/20 ₸|Зафиксировано/);
  assert.match(panel.innerHTML,/Тест · Сверка/);
  assert.match(panel.innerHTML,/Тест по дням закончен, итог ещё сверяется/);
+});
+
+test('automatic price card measures exact completed server windows after confirmed feed uptake',async()=>{
+  const start=Date.parse('2026-11-10T09:00:00+05:00');
+  const fetched=Date.parse('2026-11-12T14:00:00+05:00');
+  const original=Date.parse('2026-10-20T00:00:00+05:00');
+  const t={productId:'p',startedAt:start,fetchedAt:fetched,days:14,before:999,after:899,
+    automatic:true,weekly:true,exposureTracked:true,cycleBase:{price:999,start:original}};
+  const orders=[
+    {market:'Kaspi',productId:'p',orderId:'baseline',creationDate:original+day},
+    {market:'Kaspi',productId:'p',orderId:'not-yet-applied',creationDate:fetched-3600000},
+    {market:'Kaspi',productId:'p',orderId:'applied',creationDate:fetched+day},
+    {market:'Kaspi',productId:'p',orderId:'today-not-full',creationDate:at-3600000},
+  ];
+  const panel=mount([], {p:t},orders,{}, {},'tests');
+  await new Promise(setImmediate);
+  const body=panel.expand({kaProduct:JSON.stringify(['tests','','p',product.name])});
+  assert.match(body,/Полных дней 5\/14/);
+  assert.match(body,/До: 2026-10-20 — 2026-10-24 · После: 2026-11-13 — 2026-11-17/);
+  assert.match(body,/Заказы: 1 → 1/);
+  delete t.fetchedAt;panel.redraw();
+  assert.match(panel.expand({kaProduct:JSON.stringify(['tests','','p',product.name])}),/Ждёт прайс.*Ожидание первого полного дня/);
+});
+
+test('background Kaspi redraw does not replace a pressed control and resumes after release',async()=>{
+  let time=at, paints=0, current='', callbacks=[];
+  const node={get innerHTML(){return current},set innerHTML(value){current=value;paints++}};
+  const panel=mount([],{},[],{},{
+    Date:class extends Date{static now(){return time}},
+    setTimeout(fn){callbacks.push(fn);return callbacks.length}
+  },null,node);
+  await new Promise(setImmediate);
+  panel.pointer('pointerdown',{closest:()=>null});
+  const previous=paints;
+  panel.redraw();panel.redraw();
+  assert.equal(paints,previous);
+  panel.browserEvent('pointerup');
+  assert.equal(paints,previous);
+  time+=201;
+  assert.ok(callbacks.length);callbacks.shift()();
+  assert.equal(paints,previous+1);
 });

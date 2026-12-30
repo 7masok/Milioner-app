@@ -79,32 +79,36 @@ export function allocateAssisted(campaigns, orders) {
 }
 
 // The mandatory route uses actual orders, independent of ad traffic.
-export function mandatoryPricePlan(row, orderCount, inStockDays) {
+export function mandatoryPricePlan(row, orderCount, inStockDays, reject=()=>{}) {
   const {price,stock,metrics:{cost,automationFeeRate:fee}}=row;
-  if(!Number.isSafeInteger(orderCount)||orderCount<0||orderCount>=4||inStockDays!==28
-     ||!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
+  if(!Number.isSafeInteger(orderCount)||orderCount<0||orderCount>=4){reject('mandatory-order-count');return null;}
+  if(inStockDays!==28){reject('mandatory-stock-history');return null;}
+  if(!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1)){reject('mandatory-price-cost-or-fee-missing');return null;}
   const minProfit=Math.max(100,cost/2);
   for(const [low,high] of [[1,999],[1000,2999],[3000,4999]]){
     const nextPrice=Math.max(low,Math.ceil((cost+minProfit+kaspiDelivery2026(low))/(1-fee)-1e-9));
     if(nextPrice>high)continue;
-    return nextPrice<price?{...row,nextPrice,discount:true,orderCount,minProfit}:null;
+    if(nextPrice>=price){reject('mandatory-price-already-at-floor');return null;}
+    return {...row,nextPrice,discount:true,orderCount,minProfit};
   }
-  return null;
+  reject('mandatory-no-safe-price-band');return null;
 }
 
-export function randomPricePlan(row, orderCount) {
+export function randomPricePlan(row, orderCount, reject=()=>{}) {
   const {price,stock,metrics:{cost,automationFeeRate:fee}}=row;
-  if(!Number.isSafeInteger(orderCount)||orderCount<4
-    ||!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1))return null;
+  if(!Number.isSafeInteger(orderCount)||orderCount<4){reject('random-order-count');return null;}
+  if(!(stock>0&&price>0&&cost>0&&Number.isFinite(fee)&&fee>=0&&fee<1)){reject('random-price-cost-or-fee-missing');return null;}
   const discount=orderCount<=10;
   const raised=Math.floor(price*1.1+1e-9);
   const crossesDelivery=!discount&&price===999;
   const nextPrice=discount?Math.ceil(price*.9-1e-9)
     :crossesDelivery?Math.round(price*1.2):price<999?Math.min(raised,999):raised;
   const delivery=kaspiDelivery2026(nextPrice), previousDelivery=kaspiDelivery2026(price);
-  if(nextPrice===price||delivery===null||previousDelivery===null)return null;
+  if(nextPrice===price){reject('random-price-unchanged');return null;}
+  if(delivery===null||previousDelivery===null){reject('random-unverified-delivery-band');return null;}
   const margin=nextPrice*(1-fee)-cost-delivery, minProfit=Math.max(100,cost/2);
-  if(margin<minProfit-1e-8||(!discount&&margin<=price*(1-fee)-cost-previousDelivery))return null;
+  if(margin<minProfit-1e-8){reject('random-insufficient-margin');return null;}
+  if(!discount&&margin<=price*(1-fee)-cost-previousDelivery){reject('random-raise-does-not-increase-margin');return null;}
   return {...row,nextPrice,discount,orderCount,priceTestKind:'random',...(crossesDelivery?{crossesDelivery:true}:{})};
 }
 

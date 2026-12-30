@@ -164,6 +164,8 @@ async function finishTests(settings, connection, now, db) {
     }
     const outcome=comparable
       ?await calculate(now,{from,to,...connection,test:{...test,exposureStartAt:exposureStart,baselineStartAt:baseline}}):null;
+    if(!outcome)console.info('KASPI_PRICE_TEST_DATA_ISSUE',JSON.stringify({productId:test.productId,
+      sku:test.advertisingSku||null,from,to,reason:comparable?'unresolved-product-profit':'unconfirmed-price-or-comparison-window'}));
 
     await warehouseEdit(async (latest,client) => {
       const current = latest.kaspiPriceTests?.[test.productId];
@@ -374,6 +376,7 @@ export async function startDailyTest(settings,price,accountId,now,applyPrice) {
   const test={productId:id,name:price.name,before:price.price,after:price.nextPrice??price.metrics.testPriceFloor,
     days:14,startedAt:now,...(price.minProfit?{mandatory:true,priceTestKind:'mandatory'}:price.priceTestKind?{priceTestKind:price.priceTestKind}:{}),daily:true,weekly:true,automatic:true,accountId,...(price.campaignId?{campaignId:price.campaignId,exposureTracked:true}:{})};
   if(Number.isSafeInteger(price.orderCount))test.selectionOrders=price.orderCount;
+  if(price.advertisingSku)test.advertisingSku=String(price.advertisingSku);
   if(price.crossesDelivery){
     test.crossesDelivery=true;
     const prior=settings.kaspiPriceTests?.[id];
@@ -405,16 +408,45 @@ export async function samplePriceStock(db,now) {
   await db.query('DELETE FROM kaspi_price_test_stock_days WHERE day<$1::date',[iso(midnight(now)-35*DAY)]);
   return true;
 }
-export function pickDailyPriceCandidates({entries, inStock, orderCounts, mandatory, random, choose=Math.random}){
+// Marketing uses the product-code SKU, while the price feed uses the seller SKU.
+// The report already resolves the exact confirmed alias/manual link by campaign.
+// Never infer a product from its name or choose between multiple price offers.
+export function resolveDailyPriceOffer(row,campaign,feed,missing){
+  const sku=String(row.sku||'');
+  if(!sku)return {reason:'empty-ad-sku'};
+  const recorded=[...(campaign?.products?.values()||[])].filter(entry=>String(entry.sku)===sku);
+  const ids=new Set(recorded.map(entry=>entry.productId||''));
+  if(recorded.length&&(ids.size!==1||ids.has('')))return {reason:'unlinked-or-conflicting-ad-sku'};
+  const id=recorded.length?[...ids][0]:null;
+  const exact=feed.filter(offer=>offer.sku===sku);
+  if(exact.length>1||id&&exact.some(offer=>offer.productId!==id))return {reason:'conflicting-seller-sku'};
+  const offers=exact.length?exact:id?feed.filter(offer=>offer.productId===id):[];
+  if(offers.length!==1)return {reason:offers.length?'multiple-seller-offers':'no-seller-offer'};
+  const offer=offers[0];
+  if(missing.has(offer.sku))return {reason:'offer-missing-in-feed'};
+  if(!(offer.stock>0))return {reason:'no-stock'};
+  return {offer};
+}
+
+export function pickDailyPriceCandidates({entries, inStock, orderCounts, mandatory, random, choose=Math.random, onSkip=()=>{},mandatoryExcluded=new Set()}){
   const discounts=[], experiments=[];
   for(const row of entries){
     const orders=orderCounts.get(row.productId)??0;
     if(orders<4){
-      const plan=mandatory&&inStock.has(row.productId)&&mandatoryPricePlan(row,orders,28);
-      if(plan) discounts.push({...plan,priceTestKind:'mandatory'});
-    }else if(random){
-      const plan=randomPricePlan(row,orders);
-      if(plan) experiments.push(plan);
+      if(mandatory){
+        if(mandatoryExcluded.has(row.productId))onSkip(row,'mandatory-already-tested',orders);
+        else {
+          const plan=mandatoryPricePlan(row,orders,inStock.has(row.productId)?28:0,reason=>onSkip(row,reason,orders));
+          if(plan)discounts.push({...plan,priceTestKind:'mandatory'});
+        }
+      }
+      if(random)onSkip(row,'random-fewer-than-four-orders',orders);
+    }else {
+      if(mandatory)onSkip(row,'mandatory-four-or-more-orders',orders);
+      if(random){
+        const plan=randomPricePlan(row,orders,reason=>onSkip(row,reason,orders));
+        if(plan) experiments.push(plan);
+      }
     }
   }
   discounts.sort((a,b)=>a.orderCount-b.orderCount||a.productId.localeCompare(b.productId));
@@ -451,7 +483,14 @@ async function runDailyPrice(settings,connection,now,db) {
     if(!report.priceOrderCounts)return pending('orders-28-days');
     const [feed,prices]=await Promise.all([kaspiFeedRows(),listKaspiPrices()]);
     const missing=new Set(feedStatus.missingOffers.map(row=>row.sku));
-    const offers=new Map(feed.filter(row=>row.stock>0&&!missing.has(row.sku)).map(row=>[row.sku,row]));
+    const skips=[];
+    const skip=(row,reason,orders)=>skips.push({sku:row.advertisingSku||row.sku,productId:row.productId||null,campaignId:row.campaignId,reason,...(Number.isFinite(orders)?{orders}:{} )});
+    const logSkips=()=>{
+      const counts={};
+      for(const row of skips)counts[row.reason]=(counts[row.reason]||0)+1;
+      console.info('KASPI_DAILY_PRICE_DIAGNOSTICS',JSON.stringify({day,kinds:claimed,counts}));
+      for(let i=0;i<skips.length;i+=25)console.info('KASPI_DAILY_PRICE_SKIPS',JSON.stringify({day,rows:skips.slice(i,i+25)}));
+    };
     const priced=new Map(prices.rows.map(row=>[row.productId,row.price]));
     const byProduct=new Map(), historical=new Map();
     for(const campaign of report.allCampaigns){
@@ -464,11 +503,12 @@ async function runDailyPrice(settings,connection,now,db) {
     // 28 completed days as orders. No Kaspi Pay or overall click dependency.
     for(const campaignId of campaignIds){
       const stats=await kaspiMarketingService.products({accountId:connection.accountId,campaignId,from,to});
+      const campaign=report.allCampaigns.find(value=>value.key===connection.accountId+':'+campaignId);
       for(const row of stats.products){
-        const offer=offers.get(row.sku);
-        if(!offer)continue;
+        const {offer,reason}=resolveDailyPriceOffer(row,campaign,feed,missing);
+        if(!offer){skip({...row,campaignId},reason);continue;}
         const id=offer.productId, group=byProduct.get(id)||[];
-        group.push({...offer,campaignId,price:priced.get(id),metrics:{...row,...report.priceTerms(id)}});
+        group.push({...offer,advertisingSku:String(row.sku),campaignId,price:priced.get(id),metrics:{...row,...report.priceTerms(id)}});
         byProduct.set(id,group);
       }
     }
@@ -478,14 +518,22 @@ async function runDailyPrice(settings,connection,now,db) {
       const prior=latest.kaspiPriceTests?.[row.productId];
       return !(prior?.nextPriceTestAt>now)&&!priceCycleRetestBlocked(prior,row,report.priceOrderCounts.get(row.productId)??0,start-28*DAY);
     };
-    const entries=[...byProduct.values()].filter(group=>group.length===1).map(group=>group[0]).filter(row=>
-      !blocked(settings,row.productId)&&canRetest(settings,row)
-      &&![...(historical.get(row.productId)||[])].some(key=>key!==connection.accountId+':'+row.campaignId));
+    const entries=[];
+    for(const group of byProduct.values()){
+      if(group.length!==1){for(const row of group)skip(row,'multiple-ad-offers');continue;}
+      const row=group[0],id=row.productId,orders=report.priceOrderCounts.get(id)??0;
+      const reason=blocked(settings,id)?'active-test-or-weekly-bid':!canRetest(settings,row)?'retest-guard'
+        :[...(historical.get(id)||[])].some(key=>key!==connection.accountId+':'+row.campaignId)?'multiple-historical-campaigns':null;
+      if(reason){skip(row,reason,orders);continue;}
+      entries.push(row);
+    }
     const low=entries.filter(row=>(report.priceOrderCounts.get(row.productId)??0)<4
       &&!settings.kaspiPriceTests?.[row.productId]?.mandatory);
     const inStock=claimed.includes('mandatory')?await readPriceStockHistory(db,low.map(row=>row.productId),from,day,start,now):new Set();
     const plans=pickDailyPriceCandidates({entries,inStock,orderCounts:report.priceOrderCounts,
-      mandatory:claimed.includes('mandatory'),random:claimed.includes('random')});
+      mandatory:claimed.includes('mandatory'),random:claimed.includes('random'),onSkip:skip,
+      mandatoryExcluded:new Set(entries.filter(row=>settings.kaspiPriceTests?.[row.productId]?.mandatory).map(row=>row.productId))});
+    logSkips();
 
     for(const kind of claimed){
       const price=plans[kind];
@@ -558,8 +606,9 @@ async function updateCapBidTest(test, update) {
   });
 }
 
-function bidTestOutcome(report,productId) {
-  if(report.incomplete)return null;
+export function bidTestOutcome(report,productId,sku) {
+  if(report.automationIncomplete??report.incomplete)return null;
+  if(sku&&report.automationIssues?.unmatchedAdRows?.some(row=>String(row.sku)===String(sku)))return null;
   const row=report.weeklyTotals.products.find(row=>String(row.productId)===String(productId));
   if(!row)return {profit:0,orders:0,adOrders:0,clicks:0};
   if(!Number.isFinite(row.profit)||!Number.isFinite(row.orderCount))return null;
@@ -624,7 +673,10 @@ async function advanceCapBidTest(test,connection,now,outcomes,client) {
   }
   const observed=outcomes.get(key);
   const outcome=observed&&!observed.priceChanges.some(change=>change.productId===test.productId)
-    ? bidTestOutcome(observed.report,test.productId):null;
+    ? bidTestOutcome(observed.report,test.productId,test.sku):null;
+  if(!outcome)console.info('KASPI_CAP_TEST_DATA_ISSUE',JSON.stringify({productId:test.productId,sku:test.sku,from:dates.from,to:dates.to,
+    reason:!observed?'missing-confirmed-days':observed.priceChanges.some(change=>change.productId===test.productId)?'price-changed':'unresolved-product-profit',
+    globalReasons:observed?.report.automationIssues?.globalReasons||[]}));
   const bid=capBidWinner(test,outcome);
   const decision={at:now,bid,reason:bid===test.after?'kept':'restored',outcome};
   if(bid!==live){
