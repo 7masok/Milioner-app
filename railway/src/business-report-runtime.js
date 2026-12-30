@@ -132,14 +132,29 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
     Object.assign(products.get(productId),funnel(lines),bids.length?{bids}:{});
    }
    const {adjustment,unknown}=allocateAssisted(campaigns,model.byCode);
+   const automationIssues={...model.automationIssues,globalReasons:[...model.automationIssues.globalReasons]};
+   // If an unlinked advertiser claims an order whose composition cannot be
+   // identified, assisted profit cannot be isolated to the affected products.
+   for(const campaign of campaigns)for(const row of campaign.products.values()){
+    if(row.productId)continue;
+    const codes=[...new Set(row.lines.flatMap(line=>line.orderCodes||[]).map(String))];
+    const canonical=new Set(codes.filter(code=>model.byCode.has(code)&&model.byCode.get(code)).map(code=>model.byCode.get(code)));
+    const cancelled=codes.filter(code=>model.byCode.has(code)&&!model.byCode.get(code)).length;
+    if(codes.some(code=>!model.byCode.has(code))||row.lines.reduce((n,line)=>n+(Number(line.orders)||0),0)>canonical.size+cancelled){
+     if(!automationIssues.globalReasons.includes('Не определены заказы непривязанной рекламы'))
+       automationIssues.globalReasons.push('Не определены заказы непривязанной рекламы');
+    }
+   }
+   const automationIncomplete=automationIssues.globalReasons.length>0;
    for(const [id,row] of products){
     const adjustmentValue=adjustment.get(id)||0;
     row.assistedProfitAdjustment=adjustmentValue;
-    row.automationProfit=totals.incomplete||unknown.has(id)||!Number.isFinite(row.profit)?null:row.profit+adjustmentValue;
+    row.automationHold=automationIncomplete?automationIssues.globalReasons.join('; '):unknown.has(id)?'Не определена прибыль рекламного заказа':!Number.isFinite(row.profit)?'Не определена себестоимость или прибыль товара':null;
+    row.automationProfit=row.automationHold?null:row.profit+adjustmentValue;
    }
    const weeklyTotals={
     basis:'orders',orderCount:model.orderCount,qty:model.qty,revenue:model.revenue,spend:model.adsDateMissing?null:model.spend,
-    profit:model.profit,...funnel(adLines),products:[...products.values()]
+    profit:model.profit,...funnel(adLines),products:[...products.values()],automationIssues
    };
    if(fullWeek){
     weeklyTotals.averageHistory=[];
@@ -153,7 +168,7 @@ export function createBusinessReportRuntime({state,market,readApi,now=Date.now()
        .map(row=>[String(row.productId),row.profit])});
     }
    }
-   return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,priceOrderCounts,incomplete:totals.incomplete,
+   return {campaigns:campaigns.filter(campaign=>campaign.latest),allCampaigns:campaigns,weeklyTotals,priceOrderCounts,incomplete:totals.incomplete,automationIncomplete,automationIssues,
     priceTerms(productId){
      const item=ctx.prod(productId),cost=ctx.warehouseUnitCost(item);
      if(!item||!(cost>0))return {};

@@ -253,8 +253,26 @@ async function saveReport(period, patch, {unfinishedOnly=false, skipCache=false}
   if(changed&&patch.status)console.info('KASPI_WEEKLY_REPORT',JSON.stringify({
     from:period.from,to:period.to,status:patch.status,reason:patch.reason||'',
     confirmedBids:patch.actions?.filter(row=>row.status==='applied').length,
-    hasPriceTest:Boolean(patch.priceTest), retryAttempts:patch.retryAttempts, retryAt:patch.retryAt
+    hasPriceTest:Boolean(patch.priceTest), retryAttempts:patch.retryAttempts, retryAt:patch.retryAt,
+    plannedBids:patch.plans?.filter(row=>row.plannedBid!==row.bid).length,
+    blockedProducts:patch.plans?.filter(row=>row.delta===null).length
   }));
+  if(changed&&patch.status&&['waiting','done','missed'].includes(patch.status)){
+    for(const [scope,issues] of [['current',patch.totals?.automationIssues],['comparison',patch.decisionComparisonIssues]]){
+      if(issues&&(issues.globalReasons.length||issues.unmatchedAds>0)){
+        console.warn('KASPI_WEEKLY_DATA_ISSUE',JSON.stringify({from:period.from,to:period.to,scope,status:patch.status,
+          globalReasons:issues.globalReasons,unmatchedAds:issues.unmatchedAds,
+          unmatchedAdRows:issues.unmatchedAdRows.slice(0,30).map(({sku,date,amount,campaign})=>({sku,date,amount,campaign})),
+          unmatchedRowCount:issues.unmatchedAdRows.length}));
+      }
+    }
+    if(patch.plans){
+      const holds=patch.plans.filter(row=>row.delta===null);
+      if(holds.length)console.warn('KASPI_WEEKLY_PRODUCT_HOLDS',JSON.stringify({from:period.from,to:period.to,
+        count:holds.length,byReason:Object.fromEntries([...new Set(holds.map(row=>row.reason))].map(reason=>[reason,holds.filter(row=>row.reason===reason).length])),
+        products:holds.slice(0,100).map(({sku,reason})=>({sku,reason}))}));
+    }
+  }
   if(changed&&patch.comparison)console.info('KASPI_WEEKLY_COMPARISON',JSON.stringify({
     from:period.from,to:period.to,previousFrom:patch.comparison.from,previousTo:patch.comparison.to
   }));
@@ -679,6 +697,33 @@ async function recordWeeklyFailure(period,now,previous,error) {
   await saveReport(period,failure,{unfinishedOnly:true,skipCache:true});
 }
 
+// Keep reporting completeness distinct from the safety of each product's
+// decision. Preserve the existing stock, price, experiment and campaign guards.
+export function buildWeeklyBidPlans({entries,campaignsByProduct,report,comparison,feed,priceChanges,settings,now}){
+  const productMap=result=>new Map((result?.weeklyTotals.products||[]).map(row=>[String(row.productId),row]));
+  const before=productMap(comparison),after=productMap(report);
+  return entries.filter(row=>campaignsByProduct.get(row.productId)===1).map(row=>{
+    const {productId,sku,accountId,campaignId,metrics,stock,price}=row;
+    const previous=before.get(productId),current=after.get(productId);
+    const profitBefore=previous?.automationProfit,profitAfter=current?.automationProfit;
+    const hold=report.automationIncomplete?report.automationIssues.globalReasons.join('; ')
+      :!comparison?'Нет подтверждённых данных предыдущей недели'
+      :comparison.automationIncomplete?comparison.automationIssues.globalReasons.join('; ')
+      :current?.automationHold||previous?.automationHold
+      ||(!Number.isFinite(profitBefore)||!Number.isFinite(profitAfter)?'Нет подтверждённой прибыли товара за обе недели'
+      :!feed?.ready||!(feed.lastFetchedAt>=now-DAY)?'Остатки Kaspi не подтверждены'
+      :!(stock>0)?'Нет остатка в продаже'
+      :feed.missingOffers.some(offer=>String(offer.productId)===productId)?'Товар отсутствует в выгрузке остатков'
+      :hasOpenBidTest(settings,productId)?'Активен тест ставки'
+      :settings.kaspiWeeklyPriceDraft?.productId===productId?'Есть черновик изменения цены'
+      :priceChanges.some(change=>String(change.productId)===productId)?'Цена менялась в сравнительном периоде':null);
+    const verdict=weeklyDecision(hold?null:profitBefore,hold?null:profitAfter,metrics.bid);
+    const reason=hold||verdict.reason;
+    return {productId,sku,accountId,campaignId,bid:metrics.bid,plannedBid:verdict.bid,profitBefore,profitAfter,delta:verdict.delta,
+      hold:reason,reason,red:profitAfter<0,score:metrics.score,stock,price,name:row.name};
+  });
+}
+
 async function runWeeklyReport(client,now,period,settings,previous,connection) {
   const {week,from,to}=period;
   const canRun=kaspiWeeklyAttemptState(week,now,previous).status==='ready';
@@ -734,7 +779,7 @@ async function runWeeklyReport(client,now,period,settings,previous,connection) {
 
   if (previous?.reason==='finance' && now < week+18*3600000 && now-previous.updatedAt<15*60000) return;
   const report=await calculate(now,{from,to,...connection});
-  const complete=!report.incomplete;
+  const complete=!report.automationIncomplete;
   if (!complete && now < week + 18*3600000 && settings.kaspiWeeklyRun?.week!==week) {
     await saveReport(period,{
       status:'waiting',reason:'finance',missing:[],retryAt:null,totals:report.weeklyTotals,preliminary:true
@@ -743,26 +788,14 @@ async function runWeeklyReport(client,now,period,settings,previous,connection) {
     return;
   }
   if (previous?.status!=='running' || !previous.totals) await saveReport(period,{
-    status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:!complete
+    status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:report.incomplete
   });
   const {entries,campaignsByProduct}=await campaignEntries(report,connection,from,to,settings,now);
   const comparison=confirmed(days,week-14*DAY,week-7*DAY)&&complete && entries.length
     ?await calculate(now,{from:iso(week-14*DAY),to:iso(week-8*DAY),...connection}):null;
   const feed=entries.length?await kaspiStockFeedStatus():null;
   const priceChanges=comparison?await readKaspiWeekPriceChanges(client,week-14*DAY,now):[];
-  const profitMap=result=>new Map((result?.weeklyTotals.products||[]).map(row=>[String(row.productId),row.automationProfit]));
-  const before=profitMap(comparison), after=profitMap(report);
-  const plans=entries.filter(row=>campaignsByProduct.get(row.productId)===1).map(row=>{
-    const {productId,sku,accountId,campaignId,metrics,stock,price}=row;
-    const profitBefore=before.get(productId),profitAfter=after.get(productId);
-    const comparable=!comparison?.incomplete&&feed?.ready&&feed.lastFetchedAt>=now-DAY&&stock>0
-      &&!feed.missingOffers.some(offer=>String(offer.productId)===productId)
-      &&!hasOpenBidTest(settings,productId)&&settings.kaspiWeeklyPriceDraft?.productId!==productId
-      &&!priceChanges.some(change=>String(change.productId)===productId);
-    const verdict=weeklyDecision(comparable?profitBefore:null,comparable?profitAfter:null,metrics.bid);
-    return {productId,sku,accountId,campaignId,bid:metrics.bid,plannedBid:verdict.bid,profitBefore,profitAfter,delta:verdict.delta,
-      hold:verdict.reason,reason:verdict.reason,red:profitAfter<0,score:metrics.score,stock,price,name:row.name};
-  });
+  const plans=buildWeeklyBidPlans({entries,campaignsByProduct,report,comparison,feed,priceChanges,settings,now});
   let run=settings.kaspiWeeklyRun;
   if(run?.week!==week || run.version!==2){
     run={week,version:2,completed:false,bids:plans.filter(row=>row.plannedBid!==row.bid).map(row=>({
@@ -778,8 +811,8 @@ async function runWeeklyReport(client,now,period,settings,previous,connection) {
   const live=new Map(plans.map(row=>[key(row),row.bid]));
   const receipts=new Map((connection.bidChanges || []).filter(row=>row.weekStart===week).map(row=>[key(row),row]));
   const actions=run.bids.map(row=>({...row,status:'pending'}));
-  const reportState={status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:!complete,
-    priceTest:run.priceTest || null,plans,
+  const reportState={status:'running',reason:'',missing:[],totals:report.weeklyTotals,preliminary:report.incomplete,
+    priceTest:run.priceTest || null,plans,decisionComparisonIssues:comparison?.automationIssues||null,
     weekBidChanges:observedBids(report,connection,week-7*DAY,week)};
   for (const row of actions) {
     const receipt=receipts.get(key(row));

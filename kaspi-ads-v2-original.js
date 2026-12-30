@@ -204,6 +204,7 @@
     const campaignTotals = new Map();
     let total = 0;
     let unmatched = 0;
+    const unmatchedRows = [];
 
     for (const row of effective.rows) {
       const amount = Math.max(0, Number(row.amount) || 0);
@@ -217,6 +218,8 @@
         byProduct.set(String(product.id), (byProduct.get(String(product.id)) || 0) + amount);
       } else {
         unmatched += amount;
+        unmatchedRows.push({sku:String(row.sku||'').trim(),name:String(row.name||''),date:row.date,
+          campaign:row.campaignName,amount,legacy:Boolean(row.legacy)});
       }
     }
 
@@ -224,6 +227,7 @@
       total,
       byProduct,
       unmatched,
+      unmatchedRows,
       campaignTotals,
       activeRows: effective.rows.length,
       replacedRows: effective.replacedRows,
