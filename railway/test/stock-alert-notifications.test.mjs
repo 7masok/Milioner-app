@@ -169,11 +169,11 @@ test('stock of 0 through 3 requires recount even without recent orders; reservat
  assert.match(f.sheet,/Не хватает <b>0 шт/);
  f.window.confirmWeekCount('three',4,0,1);
  assert.match(f.sheet,/Пересчёт · 4/);
- // Restocking above the minimum clears the previous acknowledgement; crossing 3 again returns it.
+ // Even replenishment does not erase the confirmation in the current reset cycle.
  f.state.products[3].stock=5;
  f.window.openStockAlerts('recount');
  f.state.products[3].stock=4;f.window.openStockAlerts('recount');
- assert.match(f.sheet,/Пересчёт · 5/);
+ assert.match(f.sheet,/Пересчёт · 4/);
 });
 test('all physical warehouse placements are eligible independently of visible catalog and store filters',()=>{
  const f=weekFixture();f.state.products=[{id:'a',name:'Товар А',stock:1},{id:'inferno:b',name:'Товар Б',stock:2},{id:'c',name:'Товар В',stock:3,stockWarehouseKey:'loc-extra'},{id:'group',name:'Группа размеров',stock:0,kind:'variant-group'},{id:'disabled',name:'Отключён',stock:0,stockWarehouseDisabled:true}];
@@ -215,7 +215,7 @@ test('the screenshot case stays counted after two further sales with the same re
  f.state.products[0].stock=11;f.ctx.Date=class extends Date{static now(){return now+86400000}};
  f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);assert.match(f.sheet,/История за 7 дней · 1/);
 });
-test('a new shortage after verified stock replenishment requires a new count, but stockout in that episode does not',()=>{
+test('a counted item remains confirmed after replenishment or stockout until manual reset',()=>{
  const f=weekFixture();
  f.state.products[0].stock=2;
  const physical=()=>JSON.stringify([f.state.products,f.state.purchases,f.state.reservations]);
@@ -225,15 +225,16 @@ test('a new shortage after verified stock replenishment requires a new count, bu
  assert.match(f.sheet,/Пересчёт · 0/);
  f.state.products[0].stock=5;
  f.window.openStockAlerts('recount');
- assert.equal(f.state.settings.warehouseWeekCounts.a,undefined);
+ assert.ok(f.state.settings.warehouseWeekCounts.a);
  f.state.products[0].stock=2;
  f.window.openStockAlerts('recount');
- assert.match(f.sheet,/Пересчёт · 1/);
- f.window.confirmWeekCount('a',2,2,1);
+ assert.match(f.sheet,/Пересчёт · 0/);
  f.state.products[0].stock=0;
  f.state.purchases=[];
  f.window.openStockAlerts('recount');
  assert.match(f.sheet,/Пересчёт · 0/);
+ f.window.resetWeekCounts();
+ assert.match(f.sheet,/Пересчёт · 1/);
 });
 test('reset restores all current zero/low-stock checks and restarts visible history without deleting inventory or other notifications',()=>{
  const f=weekFixture(),now=Date.now();
@@ -324,7 +325,7 @@ test('week history retains acknowledgement after recovery, does not change stock
  assert.equal(Object.keys(f.state.settings.warehouseCountHistory).length,1);
  f.window.openStockAlerts('recount');assert.match(f.sheet,/История за 7 дней · 1/);
  f.state.products[0].stock=8;f.window.openStockAlerts('recount');
- assert.equal(f.state.settings.warehouseWeekCounts.a,undefined);
+ assert.ok(f.state.settings.warehouseWeekCounts.a);
  f.window.openStockAlerts('recount-history');
  assert.match(f.sheet,/Посчитал · без изменения остатка/);
  assert.match(f.sheet,/Товар &#39;А&#39;/);
@@ -491,7 +492,8 @@ test('warehouse receipts never hide or reopen a sale recount; old acknowledgemen
  f.state.products[0].stock=1;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);
  assert.equal(f.state.settings.warehouseWeekCounts.a.free,101);
  f.state.products[0].stock=10;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);
- f.state.products[0].stock=3;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 1/);
+ f.state.products[0].stock=3;f.window.openStockAlerts('recount');assert.match(f.sheet,/Пересчёт · 0/);
+ f.window.resetWeekCounts();assert.match(f.sheet,/Пересчёт · 1/);
  // A warehouse-only change between render and acknowledgement is irrelevant.
  f.state.purchases[0].qty=201;f.window.confirmWeekCount('a',3,200,1);
  assert.match(f.sheet,/Пересчёт · 0/);assert.equal(f.state.settings.warehouseWeekCounts.a.free,2);
@@ -520,4 +522,36 @@ test('sale inventory from recount closes that episode in the same save without d
  f.window.recordCompletedSaleRecount(p,now);
  assert.equal(f.state.settings.warehouseWeekCounts.a,undefined);
  assert.match(html,/window\.recordCompletedSaleRecount\?\.\(p,now\)/);
+});
+
+test('restores every already-counted product after last reset without recounting or changing stock',()=>{
+ const f=weekFixture(),now=Date.now(),cutoff=now-2*86400000,at=now-86400000;
+ f.state.products=[{id:'a',name:'Две отвертки черный',stock:11},{id:'b',name:'Другой посчитанный',stock:0},
+  {id:'c',name:'Инвентаризация продажи',stock:2},{id:'old',name:'До сброса',stock:0},
+  {id:'inferno:a',name:'Две отвертки черный',stock:0},{id:'wh',name:'Только на складе',stock:0}];
+ f.state.reservations=[{productId:'a',qty:2,active:true}];f.state.purchases=[];f.state.wbOrderFeed=[];f.state.ozonOrderFeed=[];
+ f.state.kaspiOrderFeed=[{productId:'a',qty:60,creationDate:now-1000}];
+ f.state.settings.warehouseWeekCountsResetAt=cutoff;f.state.settings.warehouseCountHistoryResetAt=cutoff;
+ f.state.settings.warehouseCountHistory={
+  ['ack:a:'+at]:{kind:'ack',productId:'a',name:'Две отвертки черный',at,book:13,reserve:2,free:11,warehouseKey:'main',historyResetAt:cutoff},
+  ['ack:b:'+at]:{kind:'ack',productId:'b',name:'Другой посчитанный',at,book:0,free:0,warehouseKey:'main',historyResetAt:cutoff},
+  ['ack:old:'+(cutoff-100)]:{kind:'ack',productId:'old',at:cutoff-100,book:0,warehouseKey:'main'}
+ };
+ f.state.movements=[{id:'ship1',type:'Отгрузка WB',productId:'a',qty:-1,date:at+1000},
+  {id:'ship2',type:'Отгрузка WB',productId:'a',qty:-1,date:at+2000},
+  {id:'inventory-c',type:'инвентаризация',productId:'c',date:at,qty:-1,extra:'было 3, стало 2'},
+  {id:'old-inventory',type:'инвентаризация',productId:'old',date:cutoff-50,qty:0,extra:'было 0, стало 0'},
+  {id:'physical-warehouse',type:'инвентаризация',productId:'wh',date:at,qty:0,stockScope:'at_warehouse'}];
+ const before=JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]);
+ f.window.openStockAlerts('recount');
+ assert.match(f.sheet,/Пересчёт · 3/);assert.match(f.sheet,/До сброса/);assert.match(f.sheet,/Только на складе/);
+ assert.equal((f.sheet.match(/Две отвертки черный/g)||[]).length>0,true); // separate Inferno placement remains
+ assert.deepEqual(Object.keys(f.state.settings.warehouseWeekCounts).sort(),['a','b','c']);
+ assert.equal(f.state.settings.warehouseWeekCounts.a.at,at);
+ assert.equal(f.state.settings.warehouseWeekCounts.c.kind,'inventory');
+ assert.equal(JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]),before);
+ f.window.openStockAlerts('recount-history');assert.match(f.sheet,/Посчитал · без изменения остатка/);
+ f.window.resetWeekCounts();assert.match(f.sheet,/Пересчёт · 6/);
+ assert.deepEqual(Object.keys(f.state.settings.warehouseWeekCounts),[]);
+ assert.equal(JSON.stringify([f.state.products,f.state.purchases,f.state.reservations,f.state.movements]),before);
 });

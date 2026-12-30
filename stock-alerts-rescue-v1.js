@@ -231,7 +231,7 @@ function legacyCountHistory(snapshot,now=Date.now()){
  const out={};
  for(const [pid,record] of Object.entries(snapshot||{})){
   if(!record||record.kind==='inventory'||!countHistoryInRange(record.at,now))continue;
-  out[countAckKey(pid,record.at)]={kind:'ack',productId:pid,name:String(record.name||findProduct(pid)?.name||'Товар больше не в каталоге'),at:Number(record.at),historyResetAt:record.resetAt,warehouseKey:record.warehouseKey,free:record.free,book:record.book,warehouse:record.warehouse,reserve:record.reserve};
+  out[countAckKey(pid,record.at)]={kind:'ack',productId:pid,name:String(record.name||findProduct(pid)?.name||'Товар больше не в каталоге'),at:Number(record.at),historyResetAt:record.resetAt,warehouseKey:record.warehouseKey,free:record.free,book:record.book,warehouse:record.warehouse,reserve:record.reserve,qty:record.qty};
  }
  return out;
 }
@@ -314,6 +314,34 @@ window.recordCompletedSaleRecount=function(p,at){
   name:String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):''),book,warehouse:atWarehouse(pid),
   reserve,free:recountSaleFree(book,reserve),warehouseKey:recountWarehouseKey(p)}};
 };
+// Recover already performed counts after the last explicit reset for the
+// entire catalog. History display can be limited to 7 days; acknowledgement
+// itself must not expire or depend on a later stock/demand change.
+function recoverableRecountHistory(now,resetAt){
+ const restored=new Map(),historyResetAt=safeNum(sharedSettings()?.[COUNT_HISTORY_RESET_KEY]),cutoff=resetAt||historyResetAt;
+ const add=(id,record)=>{
+  if(!id||!Number.isFinite(Number(record.at))||Number(record.at)<=0||Number(record.at)>now)return;
+  if(cutoff&&Number(record.at)<=cutoff&&safeNum(record.resetAt)<cutoff)return;
+  if(Number(record.at)>Number(restored.get(id)?.at||0))restored.set(id,record);
+ };
+ for(const row of Object.values(readSharedMap(COUNT_HISTORY_KEY))){
+  if(row?.kind!=='ack'||!row.productId)continue;
+  add(String(row.productId),{at:Number(row.at),resetAt:safeNum(row.historyResetAt),name:row.name,
+   book:row.book,warehouse:row.warehouse,reserve:row.reserve,free:row.free,qty:row.qty,warehouseKey:row.warehouseKey});
+ }
+ for(const movement of state.movements||[]){
+  if(movement?.type!=='инвентаризация'||!movement.productId||movement.stockScope==='at_warehouse'||movement.stockBalance?.scope==='at_warehouse')continue;
+  const at=Number(movement.date);
+  // If there has never been a recorded reset, do not treat years of
+  // unrelated archived inventory as this review session.
+  if(cutoff?at<=cutoff:at<now-COUNT_HISTORY_MS)continue;
+  const id=String(movement.productId),p=findProduct(id);
+  if(!p)continue;
+  add(id,{kind:'inventory',at,resetAt:cutoff,name:String(movement.countProductName||p.name||''),
+   warehouseKey:movement.warehouseKey||recountWarehouseKey(p)});
+ }
+ return restored;
+}
 function recountRows(){
  const now=Date.now();
  if(!serverReady()||typeof homeOrdersSettled!=='undefined'&&!homeOrdersSettled)return [];
@@ -327,7 +355,9 @@ function recountRows(){
  }
  for(const r of state.reservations||[])if(r.active)units(held,r.productId,safeNum(r.qty));
  for(const lot of state.purchases||[])add(supplies,lot.productId,purchaseWarehouseQty(lot));
- const done=readSharedMap(COUNTED_KEY),resetAt=safeNum(sharedSettings()?.[COUNT_RESET_KEY]),next={...done};let changed=false;
+ const done=readSharedMap(COUNTED_KEY),resetAt=safeNum(sharedSettings()?.[COUNT_RESET_KEY]),next={...done};
+ const restored=recoverableRecountHistory(now,resetAt);
+ let changed=false;
  // A count restored from an older device must not undo a newer explicit reset.
  if(resetAt>0)for(const [id,record] of Object.entries(done)){
   if(safeNum(record?.at)<=resetAt&&safeNum(record?.resetAt)<resetAt){delete next[id];changed=true}
@@ -338,14 +368,16 @@ function recountRows(){
   const qty=forecast.required(RECOUNT_HORIZON_DAYS);
   const book=Math.max(0,safeNum(p.stock)),warehouse=supplies.get(id)||0,reserve=held.get(id)||0;
   const free=recountSaleFree(book,reserve);
-  if(free>RECOUNT_MIN_STOCK&&free>=qty){
-   if(next[id]){delete next[id];changed=true}
-   continue;
+  const warehouseKey=recountWarehouseKey(p),record=next[id],candidate=restored.get(id);
+  let valid=validRecountConfirmation(record,warehouseKey);
+  if(!valid&&validRecountConfirmation(candidate,warehouseKey)){
+   // Restore the original timestamp and existing identity; do not create
+   // another count event, movement or stock adjustment.
+   next[id]={...candidate,warehouseKey};valid=true;changed=true;
   }
-  // One physical count covers the entire uninterrupted shortage. Sales,
-  // reservations, a changing demand forecast, or reaching zero do not reset it.
-  if(validRecountConfirmation(next[id],recountWarehouseKey(p)))continue;
-  rows.push({p,warehouseKey:recountWarehouseKey(p),qty,free,book,warehouse,reserve,days:forecast.stockDays(free),alertId:'recount:'+id+':'+(free?'low':'zero')});
+  if(free>RECOUNT_MIN_STOCK&&free>=qty)continue;
+  if(valid)continue;
+  rows.push({p,warehouseKey,qty,free,book,warehouse,reserve,days:forecast.stockDays(free),alertId:'recount:'+id+':'+(free?'low':'zero')});
  }
  if(changed)updateCountSettings(next,now);
  return recountFirstSeen(rows,now).sort((a,b)=>a.days-b.days||b.qty-a.qty||a.free-b.free);
