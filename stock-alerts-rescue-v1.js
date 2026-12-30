@@ -621,7 +621,7 @@ window.openStockAlertProduct=function(pid,returnView='active',scope=''){
  if(typeof requireWarehouseEditReady==='function'&&!requireWarehouseEditReady())return;
  if(!findProduct(pid))return;
  // Replace only the notification sheet; don't navigate to Products.
- if(returnView==='recount-history'&&typeof inventoryForm==='function')showSheet(inventoryForm(pid,scope==='at_warehouse'?'at_warehouse':'sale'));
+ if(typeof inventoryForm==='function')showSheet(inventoryForm(pid,returnView==='recount-history'&&scope==='at_warehouse'?'at_warehouse':'sale'));
  else openModal('inventory',pid);
  const sheet=document.getElementById('sheet');
  if(!sheet||!document.getElementById('iq')&&!document.getElementById('sizeInventorySave'))return;

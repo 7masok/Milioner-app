@@ -151,7 +151,7 @@ sortPurchaseGroups=function(groups){
 if(typeof inventoryForm==='function'){
   const baseInventoryForm=inventoryForm,baseSizeForm=sizeInventoryForm,baseSync=syncInventoryFields,baseCount=applyInventoryCount,baseSave=doInventory;
   const editableMovement=movementIsStockAdjustment;
-  let countScope='sale',loadedCount=null;
+  let countScope='sale',loadedCount=null,loadedCorrection=null;
   function warehouseCountLots(p){
     return (state.purchases||[]).filter(lot=>String(lot.productId)===String(p.id)&&purchaseWarehouseQty(lot)>0)
       .sort((a,b)=>Number(a.warehouseReceivedAt||a.date||0)-Number(b.warehouseReceivedAt||b.date||0));
@@ -181,7 +181,7 @@ if(typeof inventoryForm==='function'){
     const lots=warehouseCountLots(p),reservedLots=reservedWarehouseLots();
     return JSON.stringify(lots.map(lot=>[lot.id,purchaseWarehouseQty(lot),reservedLots.get(String(lot.id))||0,purchaseDisplayUnitCost(lot)]));
   }
-  function applyWarehouseCount(p,actual,unit){
+  function applyWarehouseCount(p,actual,unit,correctsMovementId=''){
     const {total,reserved}=warehouseCountFields(p),delta=actual-total;
     if(!delta){window.recordWarehouseCountMatch?.(p,actual);return;}
     if(delta<0&&actual<reserved)throw Error('На складе зарезервировано для FBO '+reserved+' шт. Сначала освободите резерв для недостающего товара.');
@@ -197,8 +197,8 @@ if(typeof inventoryForm==='function'){
       }
       if(need)throw Error('Складские партии изменились. Откройте инвентаризацию заново.');
     }
-    const movement=log('инвентаризация',p.id,delta,'На складе · было '+total+', стало '+actual+' шт.');
-    movement.stockScope='at_warehouse';movement.countProductName=String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):'');
+    const movement=log('инвентаризация',p.id,delta,'На складе · было '+total+', стало '+actual+' шт.'+(correctsMovementId?' · исправление предыдущей инвентаризации':''));
+    movement.stockScope='at_warehouse';if(correctsMovementId)movement.correctsMovementId=correctsMovementId;movement.countProductName=String(p.name||'')+(p.variantLabel?' · '+String(p.variantLabel):'');
     if(delta>0){
       const lot={id:id(),productId:p.id,status:'at_warehouse',qty:delta,remainingQty:0,
         unitCost:unit,landedUnitCost:unit,buyTotal:unit*delta,delivery:0,date:now,warehouseReceivedAt:now,
@@ -214,6 +214,40 @@ if(typeof inventoryForm==='function'){
     captureMovementBalance(movement,actual,'at_warehouse');
   }
   movementIsStockAdjustment=function(m){return m?.stockScope!=='at_warehouse'&&editableMovement(m);};
+  // Warehouse write-offs are immutable because their exact FIFO lot allocations
+  // are part of the audit trail. Correct the current warehouse quantity by a
+  // new inventory movement instead of changing a historical lot or sale stock.
+  window.canCorrectWarehouseMovement=function(m){
+    const product=m&&prod(m.productId);
+    return m?.type==='инвентаризация'&&m.stockScope==='at_warehouse'&&Number(m.qty)!==0&&!!product&&!isBundleProduct(product);
+  };
+  window.openWarehouseMovementCorrection=function(encodedId){
+    if(!requireWarehouseEditReady())return;
+    const movementId=decodeURIComponent(String(encodedId||'')),m=(state.movements||[]).find(x=>String(x.id)===movementId);
+    if(!window.canCorrectWarehouseMovement(m))return alert('Складская инвентаризация не найдена.');
+    const p=prod(m.productId),f=warehouseCountFields(p),allocations=Array.isArray(m.warehouseLots)?m.warehouseLots:[],
+      originalQty=allocations.reduce((sum,x)=>sum+Math.max(0,Number(x.qty)||0),0),
+      originalCost=originalQty?allocations.reduce((sum,x)=>sum+Math.max(0,Number(x.qty)||0)*Math.max(0,Number(x.unitCost)||0),0)/originalQty:f.cost;
+    loadedCorrection={movementId,productId:p.id,signature:warehouseCountSignature(p),movementQty:Number(m.qty)};
+    const title=Number(m.qty)<0?'Исправить списание':'Исправить инвентаризацию';
+    showSheet('<h3>'+title+'</h3><div class="field"><label>Товар</label><input value="'+esc(p.name)+'" disabled></div>'+
+      '<div class="link-note">Исходная операция: '+(Number(m.qty)>0?'+':'')+Number(m.qty)+' шт. · '+esc(new Date(Number(m.date)).toLocaleString('ru-RU'))+'<br>Сейчас на складе: <b>'+f.total+' шт.</b> · резерв FBO: '+f.reserved+' шт.<br>Укажи фактический остаток именно на складе. В продаже ничего не изменится. Исходная запись сохранится, исправление появится отдельно.</div>'+
+      '<div class="field"><label>Фактический остаток на складе, шт.</label><input id="warehouseCorrectionQty" type="number" min="0" step="1" value="'+f.total+'"></div>'+
+      '<div class="field"><label>Себестоимость восстановленных единиц, ₸/шт.</label><input id="warehouseCorrectionCost" type="number" min="0" step="0.01" value="'+Math.round(originalCost*100)/100+'"></div>'+
+      '<button type="button" class="btn dark full" onclick="saveWarehouseMovementCorrection()">Сохранить исправление</button>');
+  };
+  window.saveWarehouseMovementCorrection=function(){
+    if(!requireWarehouseEditReady())return;
+    const draft=loadedCorrection,m=draft&&(state.movements||[]).find(x=>String(x.id)===draft.movementId);
+    if(!draft||!window.canCorrectWarehouseMovement(m)||String(m.productId)!==String(draft.productId)||Number(m.qty)!==draft.movementQty)return alert('Операция изменилась. Откройте исправление заново.');
+    const p=prod(draft.productId),qty=document.getElementById('warehouseCorrectionQty')?.value,cost=document.getElementById('warehouseCorrectionCost')?.value,actual=Number(qty),unit=Number(cost);
+    if(!String(qty??'').trim()||!Number.isSafeInteger(actual)||actual<0||!String(cost??'').trim()||!Number.isFinite(unit)||unit<0||!Number.isFinite(actual*unit))return alert('Укажите целый фактический остаток от 0 и себестоимость от 0.');
+    if(draft.signature!==warehouseCountSignature(p))return alert('Склад изменился. Откройте исправление заново.');
+    if(actual===warehouseCountFields(p).total){loadedCorrection=null;closeModal();return;}
+    try{applyWarehouseCount(p,actual,unit,draft.movementId);}catch(error){return alert(error.message);}
+    loadedCorrection=null;save();closeModal();render();
+  };
+
   applyInventoryCount=function(p,actual,unit){
     if(document.getElementById('inventoryCountScope')?.value==='at_warehouse')return applyWarehouseCount(p,actual,unit);
     return baseCount(p,actual,unit);
