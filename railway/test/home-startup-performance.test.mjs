@@ -224,7 +224,7 @@ test('healthy warehouse hides redundant verification line but cached data still 
  ctx.setReadOnlyCache(true);cache={};ctx.setReadOnlyCache(true);assert.match(note.textContent,/время неизвестно/);
  ctx.setReadOnlyCache(false);assert.equal(note.hidden,true);
  assert.match(html,/id="warehouseSnapshotNote"[^>]*hidden/);
- assert.match(html,/cloud-sync-v3\.js\?v=20261224-ad-setup-snapshot/);
+ assert.match(html,/cloud-sync-v3\.js\?v=20261231-home-periods-pace/);
 });
 
 test('Home shares Bordeaux theme and compact controls without changing order actions or hiding statuses',()=>{
@@ -240,7 +240,7 @@ test('Home shares Bordeaux theme and compact controls without changing order act
  assert.match(style,/#home\.active \.home-order-metrics \.card:after\{display:none\}/);
  assert.doesNotMatch(style,/\.badge\.(?:ok|warn|bad)\s*\{/);
  const home=html.slice(html.indexOf('<section id="home"'),html.indexOf('<section id="products"'));
- assert.equal((home.match(/data-order-period=/g)||[]).length,5);
+ assert.equal((home.match(/data-order-period=/g)||[]).length,6);
  assert.equal((home.match(/data-store-select=/g)||[]).length,5);
  for(const id of ['koQty','koAmount','koUnmatched','orderCountBadge','orderSearch','kaspiOrderList','orderPager'])assert.match(home,new RegExp('id="'+id+'"'));
  assert.match(home,/onclick="toggleUnmatchedOrderFilter\(\)"/);

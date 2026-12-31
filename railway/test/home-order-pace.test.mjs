@@ -43,20 +43,46 @@ test('Home badges use actual difference and no unsupported percentage when avera
  assert.equal(scope.homePaceDelta(3,null,'₸'),null);
  assert.match(html,/id="koQtyPace"/);assert.match(html,/id="koAmountPace"/);
  assert.match(html,/renderHomeOrderPace\(allOrderTotals\)/);
- assert.match(html,/orderPeriodMode==='today'&&document\.getElementById\('home'\)/);
+ assert.match(html,/homePacePeriod\(orderPeriodMode\)/);
 });
 
 test('Home paints real annual baseline, reacts to selected stores/period and excludes stale current orders',async()=>{
  const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
  const source=html.slice(html.indexOf('const homePaceCache='),html.indexOf('function renderMarketplaceOrders(){'));
  const nodes={home:{classList:{contains:()=>true}},koQtyPace:{},koAmountPace:{}},now=today+24*60000,market=['Kaspi'];
- const ctx=vm.createContext({Date:class extends Date{static now(){return now}},window:{},document:{getElementById:id=>nodes[id]},selectedStoreIds:()=>market,orderPeriodMode:'today',homeCacheVerifiedAt:now,unifiedWarehouseEnabled:true,MILLIONER_API:'https://example.test',AbortSignal,fetch:async()=>({ok:true,json:async()=>({ok:true,today,markets:['Kaspi'],days:365,qty:Array(1440).fill(2),amount:Array(1440).fill(1000)})})});
+ const ctx=vm.createContext({Date:class extends Date{static now(){return now}},window:{},document:{getElementById:id=>nodes[id]},selectedStoreIds:()=>market,orderPeriodMode:'today',homeCacheVerifiedAt:now,unifiedWarehouseEnabled:true,MILLIONER_API:'https://example.test',AbortSignal,fetch:async()=>({ok:true,json:async()=>({ok:true,today,markets:['Kaspi'],days:365,year:{days:364,qty:728,amount:364000,amountPartial:false},qty:Array(1440).fill(2),amount:Array(1440).fill(1000)})})});
  vm.runInContext(source+';renderHomeOrderPace({qty:3,amount:800})',ctx);
  await new Promise(r=>setImmediate(r));
  assert.match(nodes.koQtyPace.innerHTML,/↑ \+50%/);
  assert.match(nodes.koAmountPace.innerHTML,/↓ −20%/);
  assert.match(nodes.koQtyPace.innerHTML,/00:24.*365\/365/);
  market.push('WB2');vm.runInContext('paintHomeOrderPace()',ctx);assert.equal(nodes.koQtyPace.hidden,true);
- market.pop();ctx.orderPeriodMode='yesterday';vm.runInContext('paintHomeOrderPace()',ctx);assert.equal(nodes.koQtyPace.hidden,true);
- ctx.orderPeriodMode='today';ctx.homeCacheVerifiedAt=today-1;vm.runInContext('paintHomeOrderPace()',ctx);assert.equal(nodes.koQtyPace.textContent,'Жду актуальные заказы');
+ market.pop();ctx.orderPeriodMode='yesterday';vm.runInContext('renderHomeOrderPace({qty:4,amount:1500})',ctx);assert.match(nodes.koQtyPace.innerHTML,/↑ \+100%/);assert.match(nodes.koQtyPace.innerHTML,/за день/);
+ ctx.orderPeriodMode='week';vm.runInContext('renderHomeOrderPace({qty:14,amount:7000})',ctx);assert.match(nodes.koQtyPace.innerHTML,/0%/);assert.match(nodes.koQtyPace.innerHTML,/за неделю к 00:24/);
+ ctx.orderPeriodMode='month';vm.runInContext('renderHomeOrderPace({qty:30,amount:30000})',ctx);assert.match(nodes.koQtyPace.innerHTML,/↓ −50%/);
+ ctx.orderPeriodMode='custom';vm.runInContext('paintHomeOrderPace()',ctx);assert.equal(nodes.koQtyPace.hidden,true);
+ ctx.orderPeriodMode='today';ctx.homeCacheVerifiedAt=today-1;vm.runInContext('renderHomeOrderPace({qty:3,amount:800})',ctx);assert.equal(nodes.koQtyPace.textContent,'Жду актуальные заказы');
+});
+
+test('year uses last 364 completed days, without replacing unknown days with zero',()=>{
+ const p=paceDayPart({days:[record(today-365*D,[[5,10,1000]]),record(today-D,[[5,4,400]]),record(today-2*D,[])]},'Kaspi',today);
+ const x=paceCurve([p],['Kaspi'],today);assert.deepEqual(x.year,{days:2,qty:4,amount:400,amountPartial:false});assert.equal(x.qty[1439],14/3);
+});
+test('annual total combines cached completed days and current day, not bounded card list',async()=>{
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),source=html.slice(html.indexOf('const homePaceCache='),html.indexOf('function renderMarketplaceOrders(){'));
+ const nodes={home:{classList:{contains:()=>true}},koQtyPace:{},koAmountPace:{},koQty:{},koAmount:{}},now=today+24*60000;
+ const ctx=vm.createContext({Date:class extends Date{static now(){return now}},window:{},document:{getElementById:id=>nodes[id]},selectedStoreIds:()=>['Kaspi'],orderPeriodMode:'year',homeCacheVerifiedAt:now,unifiedWarehouseEnabled:true,MILLIONER_API:'https://example.test',AbortSignal,allMarketplaceOrderTotalsForPeriod:()=>({qty:6,amount:855}),fetch:async()=>({ok:true,json:async()=>({ok:true,today,markets:['Kaspi'],days:365,year:{days:364,qty:700,amount:20000,amountPartial:false},qty:Array(1440).fill(2),amount:Array(1440).fill(1000)})})});
+ vm.runInContext(source+';renderHomeOrderPace({qty:99,amount:999})',ctx);await new Promise(r=>setImmediate(r));assert.equal(nodes.koQty.textContent,'706 шт.');assert.match(nodes.koAmount.textContent,/20\s855/);assert.match(nodes.koQtyPace.textContent,/365\/365/);
+});
+test('year archive fetch is on demand and separate from live feed; duplicate live order wins',async()=>{
+ const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8'),source=html.slice(html.indexOf('const homePaceCache='),html.indexOf('function renderMarketplaceOrders(){'));
+ const now=today+24*60000,node={},calls=[];
+ const ctx=vm.createContext({Date:class extends Date{static now(){return now}},window:{},document:{getElementById:id=>id==='homeYearHistoryNote'?node:null},selectedStoreIds:()=>['Kaspi'],orderPeriodMode:'year',homeCacheVerifiedAt:now,MILLIONER_API:'https://example.test',renderMarketplaceOrders(){},normalizeServerFeed:rows=>rows,apiJson:async url=>{calls.push(url);return {orders:[{market:'Kaspi',orderId:'old',entryId:'1',creationDate:today-35*D},{market:'Kaspi',orderId:'live',entryId:'1',creationDate:today-35*D}]}}});
+ vm.runInContext(source+';renderHomeYearHistory()',ctx);
+ assert.equal(calls.length,0);assert.match(node.innerHTML,/Загрузить более ранние заказы/);
+ await vm.runInContext('loadOlderHomeYearOrders()',ctx);
+ assert.equal(calls.length,1);assert.match(calls[0],/history=1/);
+ const result=vm.runInContext("homeYearArchiveFeed([{market:'Kaspi',orderId:'live',entryId:'1',creationDate:1}])",ctx);
+ assert.equal(result.length,2);assert.equal(result[0].orderId,'old');assert.equal(result[0].homeArchiveOnly,true);assert.equal(result[1].homeArchiveOnly,undefined);
+ ctx.orderPeriodMode='month';assert.equal(vm.runInContext('homeYearArchiveFeed([]).length',ctx),0);
 });

@@ -30,13 +30,16 @@ export function paceCurve(parts,markets,today){
  const maps=parts.map(part=>new Map(part?.today===today?part.days:[]));
  const qty=new Array(PACE_MINUTES).fill(0),amount=new Array(PACE_MINUTES).fill(0);
  let days=0,amountKnown=true;
+ const year={days:0,qty:0,amount:0,amountPartial:false};
  for(let day=expected;day<today;day+=PACE_DAY){
   if(maps.length!==markets.length||!maps.length||!maps.every(map=>map.has(day)))continue;
   days++;
+  const inYear=day>expected;if(inYear)year.days++;
   for(const map of maps)for(const [minute,q,a] of map.get(day)){
    qty[minute]+=q;if(a===null)amountKnown=false;else amount[minute]+=a;
+   if(inYear){year.qty+=q;if(a===null)year.amountPartial=true;else year.amount+=a;}
   }
  }
  for(let i=1;i<PACE_MINUTES;i++){qty[i]+=qty[i-1];amount[i]+=amount[i-1]}
- return {ok:true,today,markets,days,expectedDays:PACE_DAYS,qty:days?qty.map(x=>x/days):null,amount:days&&amountKnown?amount.map(x=>x/days):null};
+ return {ok:true,today,markets,days,expectedDays:PACE_DAYS,year,qty:days?qty.map(x=>x/days):null,amount:days&&amountKnown?amount.map(x=>x/days):null};
 }

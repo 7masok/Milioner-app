@@ -231,7 +231,7 @@ if(typeof originalSetOrderCustomDate==='function')window.setOrderCustomDate=func
 const savedOrderPeriodUi=readOrderPeriodUi();
 if(savedOrderPeriodUi.from)orderCustomFrom=savedOrderPeriodUi.from;
 if(savedOrderPeriodUi.to)orderCustomTo=savedOrderPeriodUi.to;
-if(['today','yesterday','week','month','custom'].includes(savedOrderPeriodUi.mode))orderPeriodMode=savedOrderPeriodUi.mode;
+if(['today','yesterday','week','month','year','custom'].includes(savedOrderPeriodUi.mode))orderPeriodMode=savedOrderPeriodUi.mode;
 // A real code login resets Home to Today in startAppRuntime. A browser reload
 // keeps the user's current period instead of treating refresh as a new login.
 renderOrderPeriodControls?.();
