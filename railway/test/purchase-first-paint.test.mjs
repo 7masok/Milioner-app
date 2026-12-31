@@ -159,3 +159,39 @@ test('collapsed purchases show only the first product and expandable remaining c
   input.value='';ctx.renderPurchases({listOnly:true});assert.equal(plan.hidden,false);assert.match(list.innerHTML,/Модель В/);
   assert.equal(JSON.stringify(rows),before);
 });
+
+test('FBO split lots stay in the original shipment but display one product and actual destination, not extra purchases',()=>{
+  const {ctx,list}=fixture();
+  const quantities=[10,20,10,10,20,10,10,10];
+  const rows=quantities.map((qty,i)=>({id:'lot-'+i,shipmentId:'407',productId:'p',qty,buyTotal:qty*600,delivery:qty*85,status:i?'received':'at_warehouse',remainingQty:0}));
+  const movements=rows.slice(1).map(x=>({id:'out-'+x.id,type:'FBO Ozon',qty:-x.qty,productId:'p',fifoLots:[{purchaseId:x.id,warehousePurchaseId:'lot-0',qty:x.qty}]}));
+  const reservations=[{active:true,source:'FBO',productId:'p',warehouseLots:[{purchaseId:'lot-0',qty:4}]},{active:false,source:'FBO',warehouseLots:[{purchaseId:'lot-0',qty:8}]}];
+  const groups=[{key:'407',status:'at_warehouse',rows}];
+  Object.assign(ctx,{warehouseRemoteReady:true,state:{purchases:rows,movements,reservations},purchaseShipmentGroups:()=>groups,
+    purchaseGroupDelayDays:()=>0,normalizeName:s=>String(s).toLowerCase(),purchaseStatus:x=>x.status,purchaseStageOnRoad:()=>false,
+    purchaseWorkflow:()=>[{id:'arrived',name:'Поступило ко мне'}],purchaseWorkflowStage:()=> 'arrived',
+    purchasePage:1,PURCHASE_PAGE_SIZE:20,window:{},purchaseShipmentTotals:g=>({qty:g.rows.reduce((n,x)=>n+x.qty,0),buy:g.rows.reduce((n,x)=>n+x.buyTotal,0),delivery:g.rows.reduce((n,x)=>n+x.delivery,0)}),
+    productNameById:()=> 'Вольтметр 220',esc:String,purchaseSharedDeliveryButton:()=>'',purchaseCopyAmount:()=>'',expandedPurchaseCards:new Set(),expandedPurchaseProductLists:new Set()});
+  list.querySelectorAll=()=>[];
+  const before=JSON.stringify(ctx.state);
+  ctx.renderPurchases();
+  assert.equal((list.innerHTML.match(/Вольтметр 220/g)||[]).length,1);
+  assert.match(list.innerHTML,/100 шт\./);
+  assert.match(list.innerHTML,/На складе 10 шт\. · Резерв FBO 4 шт\. · Отправлено Ozon FBO 90 шт\./);
+  assert.match(list.innerHTML,/Частично отправлено FBO/);
+  assert.doesNotMatch(list.innerHTML,/<i>продажа|Частично в продаже|purchase-more-items/);
+  ctx.expandedPurchaseCards.add('407');
+  ctx.renderPurchases({listOnly:true});
+  assert.equal((list.innerHTML.match(/Вольтметр 220/g)||[]).length,1);
+  assert.match(list.innerHTML,/1 поз\. · 100 шт\./);
+  assert.match(list.innerHTML,/Закупка  <b>60000<\/b> · доставка  <b>8500<\/b>/);
+  assert.equal(JSON.stringify(ctx.state),before);
+  // Sale-stock FBO consumption is not proof that the original purchase was sent directly from warehouse.
+  ctx.state.movements=[{id:'sale-out',type:'FBO Ozon',qty:-20,fifoLots:[{purchaseId:'lot-1',qty:20}]}];
+  const display=ctx.purchaseDisplayComposition(rows,ctx.purchaseFboDisplayIndex());
+  assert.equal(display[0].displayFbo,0);
+  assert.match(display[0].displayDetails,/Введено в продажу 90 шт\./);
+  // Different purchase prices stay distinct, even for identical product IDs.
+  rows[1].buyTotal+=20;
+  assert.equal(ctx.purchaseDisplayComposition(rows,ctx.purchaseFboDisplayIndex()).length,2);
+});
