@@ -593,7 +593,7 @@ function marketplaceToBuyerSnapshot(warehouseScoped=false){
   ...(state.ozonOrderFeed||[]).map(o=>({...o,market:o.market||'Ozon'}))];
  const orders=groupMarketplaceOrders(globalThis.unifiedWarehouseEnabled?
   combined.filter(o=>selectedStoreIds('products').includes(o.market)):combined);
- const marketProductQtyMap=new Map(),marketStockUnits=new Map();
+ const marketProductQtyMap=new Map(),marketStockUnits=new Map(),marketOrderUnits=new Map();
  let stockUnits=0,orderUnits=0;
  for(const order of orders){
   const market=String(order.market||'');
@@ -606,13 +606,14 @@ function marketplaceToBuyerSnapshot(warehouseScoped=false){
    stockUnits+=units;
    marketStockUnits.set(market,(marketStockUnits.get(market)||0)+units);
    orderUnits+=qty;
+   marketOrderUnits.set(market,(marketOrderUnits.get(market)||0)+qty);
    if(!productId||!qty)continue;
    if(!marketProductQtyMap.has(productId))marketProductQtyMap.set(productId,new Map());
    const byMarket=marketProductQtyMap.get(productId);
    byMarket.set(market,(byMarket.get(market)||0)+qty);
   }
  }
- return {stockUnits,orderUnits,marketProductQtyMap,marketStockUnits};
+ return {stockUnits,orderUnits,marketProductQtyMap,marketStockUnits,marketOrderUnits};
 }
 function marketplaceToBuyerTotal(){return marketplaceToBuyerSnapshot().stockUnits}
 function openToBuyerBreakdown(){
@@ -651,6 +652,28 @@ function marketplaceToBuyerProfitSummary(periodStats,snapshot){
  const negative=rows.reduce((sum,row)=>sum+Math.min(0,row.projected),0);
  return {rows,knownUnits,missingUnits,positive,negative,total:knownUnits||!missingUnits?positive+negative:null};
 }
+function filterBuyerProfitSnapshot(snapshot,market){
+ if(market==='all')return snapshot;
+ const marketProductQtyMap=new Map();
+ for(const [productId,markets] of snapshot.marketProductQtyMap){
+  if(markets.has(market))marketProductQtyMap.set(productId,new Map([[market,markets.get(market)]]));
+ }
+ return {...snapshot,marketProductQtyMap,orderUnits:snapshot.marketOrderUnits.get(market)||0};
+}
+function buyerProfitBreakdownHtml(periodStats,snapshot,spec){
+ const {rows,total,knownUnits,missingUnits,positive,negative}=marketplaceToBuyerProfitSummary(periodStats,snapshot);
+  const body=rows.map(row=>'<div class="item row" style="margin-top:8px"><div class="grow"><b>'+
+   esc(row.product?.name||'Товар')+' · '+esc(reserveSourceLabel(row.market))+'</b><div class="muted">'+
+   row.transitQty.toLocaleString('ru-RU')+' шт. в пути × '+fmt(row.unitProfit)+' средняя прибыль / шт.</div>'+
+   '<div class="muted">Продано за '+esc(spec.label)+': '+row.soldQty.toLocaleString('ru-RU')+' шт. · прибыль '+fmt(row.periodProfit)+
+   '</div></div><b>'+fmt(row.projected)+'</b></div>').join('');
+  const coverage=knownUnits.toLocaleString('ru-RU')+' шт. с прогнозом'+
+   (missingUnits?' · '+missingUnits.toLocaleString('ru-RU')+' шт. без расчёта':'');
+  const parts=negative<0?'<div class="muted">Плюс '+fmt(positive)+' · убыток '+fmt(-negative)+'</div>':'';
+  return '<div class="item row"><div class="grow"><b>Итого прогноз</b>'+
+   '<div class="muted">'+esc(coverage)+'</div>'+parts+'</div><div class="num" style="margin:0">'+(total===null?'—':fmt(total))+
+   '</div></div>'+(body||'<div class="empty">Нет товаров с рассчитанной прибылью</div>');
+}
 async function openToBuyerProfitBreakdown(){
  const title='Прибыль в пути до покупателя',spec=productRankSpec();
  try{
@@ -662,19 +685,20 @@ async function openToBuyerProfitBreakdown(){
    periodStats=currentProductPeriodStats(spec);
   }
   if(!(periodStats instanceof Map))return showSheet('<h3>'+title+'</h3><div class="empty">Нет данных о прибыли за '+esc(spec.label)+'.</div>');
-  const {rows,total,knownUnits,missingUnits,positive,negative}=marketplaceToBuyerProfitSummary(periodStats,marketplaceToBuyerSnapshot(true));
-  const body=rows.map(row=>'<div class="item row" style="margin-top:8px"><div class="grow"><b>'+
-   esc(row.product?.name||'Товар')+' · '+esc(reserveSourceLabel(row.market))+'</b><div class="muted">'+
-   row.transitQty.toLocaleString('ru-RU')+' шт. в пути × '+fmt(row.unitProfit)+' средняя прибыль / шт.</div>'+
-   '<div class="muted">Продано за '+esc(spec.label)+': '+row.soldQty.toLocaleString('ru-RU')+' шт. · прибыль '+fmt(row.periodProfit)+
-   '</div></div><b>'+fmt(row.projected)+'</b></div>').join('');
-  const coverage=knownUnits.toLocaleString('ru-RU')+' шт. с прогнозом'+
-   (missingUnits?' · '+missingUnits.toLocaleString('ru-RU')+' шт. без расчёта':'');
-  const parts=negative<0?'<div class="muted">Плюс '+fmt(positive)+' · убыток '+fmt(-negative)+'</div>':'';
+  const snapshot=marketplaceToBuyerSnapshot(true);
+  const stores=globalThis.unifiedWarehouseEnabled?selectedStoreIds('products'):globalThis.WB3_ONLY?['WB']:['Kaspi','WB','WB2','Ozon'];
+  const markets=['all',...new Set([...stores,...snapshot.marketOrderUnits.keys()])];
+  const buttons=markets.map(market=>'<button type="button" class="btn'+(market==='all'?' dark':'')+'" data-buyer-profit-market="'+esc(market)+'" aria-pressed="'+(market==='all')+'">'+esc(market==='all'?'Все':globalThis.WB3_ONLY&&market==='WB'?'WB3':reserveSourceLabel(market))+'</button>').join('');
   showSheet('<h3>'+title+'</h3><div class="link-note">Для каждого товара беру среднюю чистую прибыль за '+
-   esc(spec.label)+' в том магазине, из которого идёт заказ.</div><div class="item row"><div class="grow"><b>Итого прогноз</b>'+
-   '<div class="muted">'+esc(coverage)+'</div>'+parts+'</div><div class="num" style="margin:0">'+(total===null?'—':fmt(total))+
-   '</div></div>'+body);
+   esc(spec.label)+' в том магазине, из которого идёт заказ.</div><div id="buyerProfitMarketFilter" role="group" aria-label="Магазины" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0 0 8px">'+buttons+'</div><div id="buyerProfitMarketResults">'+buyerProfitBreakdownHtml(periodStats,snapshot,spec)+'</div>');
+  const filter=document.getElementById('buyerProfitMarketFilter'),results=document.getElementById('buyerProfitMarketResults');
+  for(const button of filter.querySelectorAll('button[data-buyer-profit-market]'))button.addEventListener('click',()=>{
+   const market=button.dataset.buyerProfitMarket;
+   for(const b of filter.querySelectorAll('button[data-buyer-profit-market]')){
+    const active=b===button;b.classList.toggle('dark',active);b.setAttribute('aria-pressed',String(active));
+   }
+   results.innerHTML=buyerProfitBreakdownHtml(periodStats,filterBuyerProfitSnapshot(snapshot,market),spec);
+  });
  }catch(error){
   showSheet('<h3>'+title+'</h3><div class="empty">Не удалось построить расчёт: '+esc(String(error.message||error))+'</div>');
  }
