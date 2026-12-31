@@ -2,6 +2,7 @@ import {sendLargeJson} from './large-json.js';
 import {preparedOverviewRange} from './business-report-overview.js';
 import {composeBusinessSelection,readPreparedOverviewPart,preparedOverviewResponse,readHomePacePart} from './business-dashboard-cache.js';
 import express from 'express';
+import {combineStockHistory,validStockScope} from './available-stock-history.js';
 import {paceMidnight,paceMarkets,paceCurve} from './home-order-pace.js';
 import crypto from 'node:crypto';
 import {infernoSession} from './warehouse-scope.js';
@@ -23,6 +24,14 @@ export function createUnifiedWarehouseRouter({mainOrigin,infernoOrigin,infernoSe
   try{return await numberShipments(purchases,{allocate:!inferno.unavailable});}
   catch(error){console.warn('Purchase shipment numbering failed',error.message);return undefined;}
  }
+ router.get('/available-stock-history',async(req,res,next)=>{try{
+  const scope=String(req.query.warehouse||'all');
+  if(!validStockScope(scope))return res.status(400).json({ok:false,error:'Некорректный склад'});
+  const read=(child,key)=>call(req,child,'/api/available-stock-history?warehouse='+encodeURIComponent(key));
+  if(scope!=='all')return res.json(await read(scope==='inferno',scope));
+  const parts=await Promise.allSettled([read(false,'all'),read(true,'all')]);
+  return res.json(combineStockHistory(parts.map(p=>p.status==='fulfilled'?p.value:null),Date.now()));
+ }catch(e){next(e)}});
  router.get('/warehouse-state',async(req,res,next)=>{try{
   const meta=req.query.meta==='1';
   const [main,inferno]=await Promise.all([snapshot(req,false,meta),readChild(req,meta)]);
