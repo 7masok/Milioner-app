@@ -458,13 +458,15 @@ body:has(#home.active) #sheet :is(input:not([type=checkbox]),select){border-colo
 body:has(#home.active) #sheet input[type=checkbox]{accent-color:var(--ad-accent)}
 #home.active :is(button,input,select,summary):focus-visible{outline:2px solid var(--ad-accent);outline-offset:1px}
 #home.active .home-period-panel{padding:5px;border-radius:12px;background:#fff;box-shadow:var(--ad-shadow);margin-bottom:7px}
-#home.active .order-period{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+#home.active .order-period{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 #home.active .order-period-btn{min-width:0;min-height:38px;padding:5px 1px;border-radius:9px;border:1px solid var(--line);background:var(--ad-soft);color:var(--ad-accent);font-size:11px;line-height:1.2}
 #home.active .order-period-btn.active{background:var(--ad-gradient);border-color:transparent;color:#fff;box-shadow:var(--ad-shadow)}
 #home.active .order-custom-range{gap:5px;margin:6px 0 0}
 #home.active .order-custom-range>div{min-width:0}
 #home.active .order-custom-range input{width:100%;min-width:0;min-height:36px;padding:6px 5px;border-radius:9px;color:var(--text);background:var(--ad-surface)}
 #home.active .home-order-metrics{gap:6px;margin-bottom:7px}
+#home.active #homeYearHistoryNote:not([hidden]){margin:5px 0 7px;line-height:1.3}
+#home.active #homeYearHistoryNote .btn{width:100%;margin-top:5px;padding:7px 10px;font-size:11px}
 #home.active .home-order-metrics .card{min-width:0;min-height:64px;padding:8px 10px;border-radius:11px;border-color:var(--line);background:#fff;box-shadow:var(--ad-shadow)}
 #home.active .home-order-metrics .card:after{display:none}
 #home.active .home-order-metrics .label{font-size:11px;line-height:1.2;color:var(--muted)}

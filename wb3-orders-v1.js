@@ -14,7 +14,7 @@ const oldPeriod=setOrderPeriod;
 setOrderPeriod=function(mode){if(mode==='all'){orderPeriodMode='all';orderPage=1;renderOrderPeriodControls();renderMarketplaceOrders();}else oldPeriod(mode);remember();};
 window.infernoOrderModel=function(value){model=['FBS','FBO'].includes(value)?value:'all';orderPage=1;remember();renderMarketplaceOrders();};
 const oldStart=startAppRuntime;
-startAppRuntime=function(){oldStart();forceStore();orderPeriodMode=['today','yesterday','week','month','custom','all'].includes(preference.period)?preference.period:'all';renderOrderPeriodControls();renderMarketplaceOrders();};
+startAppRuntime=function(){oldStart();forceStore();orderPeriodMode=['today','yesterday','week','month','year','custom','all'].includes(preference.period)?preference.period:'all';renderOrderPeriodControls();renderMarketplaceOrders();};
 function controls(){
  const period=document.getElementById('orderPeriod');
  if(period&&!period.querySelector('[data-order-period="all"]')){const b=document.createElement('button');b.type='button';b.className='order-period-btn';b.dataset.orderPeriod='all';b.textContent='За всё время';b.onclick=()=>setOrderPeriod('all');period.append(b);}
