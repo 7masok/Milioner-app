@@ -37,6 +37,7 @@ import { config, assertRuntimeConfig } from './config.js';
 import { pool } from './db.js';
 import { exactCors, noStore, requireTrustedOrigin } from './http.js';
 import { warehouseRouter } from './warehouse.js';
+import {readAvailableStockHistory,startAvailableStockHistory} from './available-stock-history.js';
 import { financeRouter } from './finance.js';
 import { financeLedgerRouter } from './finance-ledger.js';
 import { ordersRouter } from './orders.js';
@@ -195,6 +196,7 @@ app.post('/api/auth/webauthn/login-verify', requireTrustedOrigin, webauthnLoginV
 // Device tokens are scoped to the planner; warehouse routes keep their session gate.
 app.use('/api/ozon-planner', plannerRouter);
 app.use('/api', requireAppSession);
+app.get('/api/available-stock-history',requireTrustedOrigin,async(req,res,next)=>{try{res.json(await readAvailableStockHistory(pool,String(req.query.warehouse||'all')));}catch(e){next(e);}});
 if(config.infernoApiUrl&&config.infernoAdminToken&&config.storeProfile!=='WB3')app.use('/api/unified', requireTrustedOrigin, createUnifiedWarehouseRouter({mainOrigin:'http://127.0.0.1:'+config.port,infernoOrigin:config.infernoApiUrl,infernoSecret:config.infernoAdminToken,numberShipments:numberPurchaseShipments}));
 app.post('/api/inferno/session', requireTrustedOrigin, requireConfiguredSession, (req,res) => {
   if (!config.infernoApiUrl || !config.infernoAdminToken || config.storeProfile === 'WB3') return res.status(503).json({ok:false,error:'inferno-not-configured'});
@@ -479,6 +481,7 @@ async function verifyBackupRestoreReadiness() {
 const server = app.listen(config.port, '::', () => {
   console.log(`millioner Railway API listening on ${config.port}`);
   if(readonlyRehearsal)return;
+  startAvailableStockHistory(pool,{inferno:config.storeProfile==='WB3',unified:Boolean(config.infernoApiUrl)||config.storeProfile==='WB3'});
   setTimeout(()=>verifyBackupRestoreReadiness(),4000).unref();
   setTimeout(()=>logWbHourlyOrders(30),7000).unref();
   startBusinessReportProcess();
