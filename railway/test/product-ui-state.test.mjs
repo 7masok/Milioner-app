@@ -221,7 +221,7 @@ test('Products uses scoped Bordeaux cards, controls and green search while prese
  const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
  const style=css.slice(css.indexOf('/* Products: use the shared compact Bordeaux theme.'));
  assert.match(css,/body:has\(#products\.active\),body:has\(#home\.active\)[^{]*\{\s*--bg:#faf4f2/);
- assert.match(html,/ads-bordeaux\.css\?v=20261231-products-bordeaux/);
+ assert.match(html,/ads-bordeaux\.css\?v=20261231-products-top-row/);
  assert.match(style,/body:has\(#products\.active\) nav button\[data-view="products"\]\.active\{background:var\(--ad-soft\)/);
  assert.match(style,/#products\.active \.product-stock-metrics\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.match(style,/#products\.active \.product-stock-metrics \.num\{[^}]*overflow-wrap:anywhere/);
@@ -232,4 +232,14 @@ test('Products uses scoped Bordeaux cards, controls and green search while prese
  const product=html.slice(html.indexOf('<section id="products"'),html.indexOf('</section>',html.indexOf('<section id="products"')));
  for(const id of ['productStockQty','productReservedQty','productInboundQty','productFboQty','productStockCost','productStockProfit','productToBuyerQty','productToBuyerProfit','productToBuyerProfitCoverage','productWarehouseFilter','productRankButton','productStoreTabs','productCategoryPicker','productList','productPager'])assert.ok(product.includes('id="'+id+'"'),id);
  for(const action of ['openReserveBreakdown()','toggleProductFboFilter()','openStockProfitBreakdown()','openToBuyerProfitBreakdown()','openPackagingCatalog()','scheduleProductSearch()','openProductRankFilter()'])assert.ok(product.includes(action),action);
+});
+
+test('warehouse selector, injected history and packaging controls share one non-wrapping top grid',()=>{
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ const markup=html.slice(html.indexOf('<section id="products"'),html.indexOf('<div class="metrics product-stock-metrics">',html.indexOf('<section id="products"')));
+ assert.match(markup,/class="product-top-tools"><div id="productWarehouseFilterBar"[^]*<label[^]*for="productWarehouseFilter">Склад учёта<\/label>[^]*onchange="setProductWarehouseFilter\(this.value\)"[^]*<div class="pack-toolbar"><button[^]*onclick="openPackagingCatalog\(\)"[^]*<\/button><\/div><\/div>$/);
+ assert.match(css,/#products\.active \.product-top-tools\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,2.25fr\)/);
+ assert.match(css,/#products\.active \.product-top-tools \.pack-toolbar\{display:grid;grid-template-columns:minmax\(0,1.16fr\) minmax\(0,1fr\)/);
+ assert.match(css,/#products\.active \.product-top-tools \.pack-toolbar \.btn\{[^}]*min-height:40px;min-width:0;white-space:normal/);
+ assert.match(css,/body:has\(#products\.active\) #products #productRankButton\.active\{color:#fff\}/);
 });
