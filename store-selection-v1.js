@@ -159,22 +159,22 @@
  window.paintStoreSelection=function(section,box){
   if(!box)return;box.classList.add('store-multi-tabs');box.setAttribute('role','group');box.setAttribute('aria-label','Магазины');box.title=section==='products'?'Выберите магазин, чтобы увидеть товары без привязки к нему':'';
   const selected=new Set(section==='products'?(missingStore?[missingStore]:[]):selectedStoreIds(section));
-  // A refresh between touch-down and touch-up must never detach the target.
-  // Build these five static controls once; only update their pressed state.
-  if(section==='products'){
-   let buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
-   if(buttons.length!==stores.length||buttons.some((b,i)=>b.dataset.storeSelect!==stores[i])){
-    box.innerHTML=stores.map(m=>'<button type="button" class="market-tab" aria-pressed="false" data-store-select="'+m+'" onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
-    buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
-   }
-   for(const button of buttons){
-    const active=selected.has(button.dataset.storeSelect);
-    if(button.classList.contains('active')!==active)button.classList.toggle('active',active);
-    if(button.getAttribute('aria-pressed')!==String(active))button.setAttribute('aria-pressed',String(active));
-   }
+  if(section!=='home'&&section!=='products'){
+   box.innerHTML=stores.map(m=>'<button type="button" class="market-tab '+(selected.has(m)?'active':'')+'" aria-pressed="'+selected.has(m)+'" data-store-select="'+m+'" '+(section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
    return;
   }
-  box.innerHTML=stores.map(m=>'<button type="button" class="market-tab '+(selected.has(m)?'active':'')+'" aria-pressed="'+selected.has(m)+'" data-store-select="'+m+'" '+(section==='home'?'data-market="'+m+'"':section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
+  // A refresh between touch-down and touch-up must never detach the target.
+  // Build these five static controls once; only update their pressed state.
+  let buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
+  if(buttons.length!==stores.length||buttons.some((b,i)=>b.dataset.storeSelect!==stores[i])){
+   box.innerHTML=stores.map(m=>'<button type="button" class="market-tab" aria-pressed="false" data-store-select="'+m+'" '+(section==='home'?'data-market="'+m+'"':section==='reports'?'data-report-market="'+m+'"':'')+' onclick="toggleStoreSelection(\''+section+'\',\''+m+'\')">'+labels[m]+'</button>').join('');
+   buttons=Array.from(box.querySelectorAll('button[data-store-select]'));
+  }
+  for(const button of buttons){
+   const active=selected.has(button.dataset.storeSelect);
+   if(button.classList.contains('active')!==active)button.classList.toggle('active',active);
+   if(button.getAttribute('aria-pressed')!==String(active))button.setAttribute('aria-pressed',String(active));
+  }
  };
  window.toggleStoreSelection=function(section,market){
   if(section==='purchases'||!stores.includes(market))return;
@@ -190,11 +190,12 @@
    return;
   }
   selectedStoreIds(section);const set=selection.get(section);set.has(market)?set.delete(market):set.add(market);
-  localStorage.setItem('sklad_stores_v2_'+section,JSON.stringify([...set]));
+  try{localStorage.setItem('sklad_stores_v2_'+section,JSON.stringify([...set]));}catch{}
+  paintStoreSelection(section,document.getElementById({home:'orderStoreSelection',reports:'reportMarketTabs',movement:'movementStoreSelection'}[section]));
   if(section==='home'){selectedOrderMarket='all';selectedWbAccount='all';orderPage=1;renderMarketplaceOrders();}
   if(section==='reports'){window.renderSelectedStoreReports?.();}
   if(section==='movement')renderMovement();
-  paintStoreSelection(section,document.getElementById({home:'orderStoreSelection',products:'productStoreTabs',reports:'reportMarketTabs',movement:'movementStoreSelection'}[section]));
+  if(section!=='home')paintStoreSelection(section,document.getElementById({reports:'reportMarketTabs',movement:'movementStoreSelection'}[section]));
  };
  // API federation is installed before auth/startup. Native forms keep their
  // existing revision protocol, while the server splits writes by warehouse.
