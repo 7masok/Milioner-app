@@ -216,3 +216,20 @@ test('Products rank by orders, buyouts or total profit for one persistent custom
   assert.match(render,/productRankSort==='buyouts'&&rankReady\)rows\.sort\(\(a,b\)=>compareProductsForList\(a,b,'sales'/);
   assert.doesNotMatch(render,/currentProductSort\(|productSortDirection\(|data-product-sort/);
 });
+
+test('Products uses scoped Bordeaux cards, controls and green search while preserving all stock metrics and actions',()=>{
+ const css=readFileSync(new URL('../../ads-bordeaux.css',import.meta.url),'utf8');
+ const style=css.slice(css.indexOf('/* Products: use the shared compact Bordeaux theme.'));
+ assert.match(css,/body:has\(#products\.active\),body:has\(#home\.active\)[^{]*\{\s*--bg:#faf4f2/);
+ assert.match(html,/ads-bordeaux\.css\?v=20261231-products-bordeaux/);
+ assert.match(style,/body:has\(#products\.active\) nav button\[data-view="products"\]\.active\{background:var\(--ad-soft\)/);
+ assert.match(style,/#products\.active \.product-stock-metrics\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(style,/#products\.active \.product-stock-metrics \.num\{[^}]*overflow-wrap:anywhere/);
+ assert.match(style,/#products\.active #q\{[^}]*border:2px solid #14965c/);
+ assert.match(style,/#products\.active #productStoreTabs\.store-multi-tabs\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
+ assert.match(style,/#products\.active #productStoreTabs>button.active,[^{]*\[aria-pressed="true"\]\{background:var\(--ad-gradient\)/);
+ assert.doesNotMatch(style,/display:none|visibility:hidden|pointer-events:none|\.badge\.(?:ok|warn|bad)/);
+ const product=html.slice(html.indexOf('<section id="products"'),html.indexOf('</section>',html.indexOf('<section id="products"')));
+ for(const id of ['productStockQty','productReservedQty','productInboundQty','productFboQty','productStockCost','productStockProfit','productToBuyerQty','productToBuyerProfit','productToBuyerProfitCoverage','productWarehouseFilter','productRankButton','productStoreTabs','productCategoryPicker','productList','productPager'])assert.ok(product.includes('id="'+id+'"'),id);
+ for(const action of ['openReserveBreakdown()','toggleProductFboFilter()','openStockProfitBreakdown()','openToBuyerProfitBreakdown()','openPackagingCatalog()','scheduleProductSearch()','openProductRankFilter()'])assert.ok(product.includes(action),action);
+});
