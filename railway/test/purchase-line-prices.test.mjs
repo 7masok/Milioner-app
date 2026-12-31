@@ -15,7 +15,7 @@ function fixture(edit=false){
   const input={value:String(price)},select={value:mode,closest:()=>row};nodes.set('.purchase-price',input);nodes.set('.purchase-price-mode',select);nodes.set('.'+cls+'-qty',{value:String(qty)});nodes.set('.'+cls+'-q',{value:''});nodes.set('.'+cls+'-product',{value:productId,selectedOptions:[{textContent:products.find(p=>p.id===productId)?.name||''}]});nodes.set('.'+cls+'-row-total',{textContent:''});nodes.set('.'+cls+'-unit-hint',{textContent:''});lines.push(row);return {row,nodes,input,select,qty:nodes.get('.'+cls+'-qty')};
  }
  const ctx={state,esc:s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),window:{},isBundleProduct:p=>p.kind==='bundle',document:{getElementById:id=>id==='purchaseDestination'?fields.get(id):field(id),querySelectorAll:s=>s===(edit?'.edit-purchase-item':'.purchase-item')?lines:[]},alert:s=>alerts.push(String(s)),fmt:x=>String(x),normalizeName:s=>String(s).toLowerCase(),prod:id=>products.find(p=>p.id===id),id:()=>String(++n),localDateStart:()=>1793203200000,updatePurchaseAverageEstimates(){},schedulePurchaseCalculator(){ctx.updatePurchaseOrderCalculator()},purchaseWorkflow:()=>[{id:'paid'}],purchaseWorkflowStage:()=> 'paid',purchaseInboundQty:id=>state.purchases.filter(p=>p.productId===id).reduce((s,p)=>s+p.qty,0),productNameById:id=>products.find(p=>p.id===id)?.name,save(){saves++},closeModal(){},render(){},purchaseCartImportSaveContext:()=>null,purchaseShipmentRows:key=>state.purchases.filter(p=>p.shipmentId===key),purchaseStatus:p=>p.status,purchaseEditStagePlan:()=>null,applyPurchaseEditStage(){},rememberPurchaseDeletes(){},Date};
- vm.createContext(ctx);for(const name of ['productWarehouseKey','extraProductWarehouses','productWarehouses','productWarehouseName','stockProductPickerName','purchaseCatalogScope','purchaseScopeAvailable','selectedPurchaseScope','warehousePlacementActive','purchaseScopeProduct','purchaseSearchHay','purchaseCopyAmount','purchaseTotalPrefix','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
+ vm.createContext(ctx);for(const name of ['productWarehouseKey','extraProductWarehouses','productWarehouses','productWarehouseName','stockProductPickerName','purchaseCatalogScope','purchaseScopeAvailable','selectedPurchaseScope','warehousePlacementActive','purchaseScopeProduct','purchaseSearchHay','purchaseCopyAmount','purchaseTotalPrefix','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','togglePurchaseExpense','applyPurchaseExpense','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
  return {ctx,state,field,alerts,line,lines,get saves(){return saves}};
 }
 test('one purchase keeps different unit/line prices, a stale total cannot override them, and it changes no stock',()=>{
@@ -184,4 +184,38 @@ test('edit purchase: keep checks across searches, skip duplicates and append sep
  assert.equal(nodes['.multi-buy'].lastElementChild.textContent,'Добавить (2)');
  nodes['.multi-buy'].lastElementChild.onclick();
  assert.deepEqual(added,['B','C']);
+});
+
+function expenseControls(f,mode){
+ const prefix=mode==='edit'?'editPor':'por',box=f.field(prefix+'ExpenseBox'),input=f.field(prefix+'ExpenseAmount'),toggle=f.field(prefix+'ExpenseToggle');
+ box.hidden=true;input.focus=()=>{};toggle.setAttribute=(k,v)=>toggle[k]=v;
+ return {box,input,toggle,total:f.field(prefix+'BuyTotal')};
+}
+test('extra expense adds once to #521-style purchase draft and keeps purchase ID, quantity, delivery and stock',()=>{
+ const f=fixture(true);f.state.purchases=[{id:'old-a',productId:'a',qty:250,shipmentId:'s',buyTotal:150420,unitCost:601.68,status:'to_forwarder'}];
+ const a=f.line('a',250,150420,'total'),u=expenseControls(f,'edit');f.ctx.updateEditPurchaseCalculator();
+ f.ctx.togglePurchaseExpense('edit');assert.equal(u.box.hidden,false);u.input.value='3000';
+ f.ctx.savePurchaseShipmentEdit('s');assert.equal(f.saves,0);
+ f.ctx.applyPurchaseExpense('edit');assert.equal(u.total.value,'153420');assert.equal(a.input.value,'153420.00');assert.equal(u.box.hidden,true);assert.equal(u.toggle.textContent,'+');
+ f.ctx.applyPurchaseExpense('edit');assert.equal(a.input.value,'153420.00');assert.equal(f.saves,0);assert.equal(f.state.purchases[0].buyTotal,150420);
+ f.ctx.savePurchaseShipmentEdit('s');assert.equal(f.saves,1);
+ const [r]=f.state.purchases;assert.equal(r.id,'old-a');assert.equal(r.qty,250);assert.equal(r.buyTotal,153420);assert.equal(r.unitCost,613.68);assert.equal(r.delivery,100);assert.deepEqual(f.state.products.map(p=>p.stock),[5,6]);
+});
+test('extra expense apportions only the added amount by quantity and preserves differently priced goods exactly',()=>{
+ const f=fixture(),a=f.line('a',3,100),b=f.line('b',2,900,'total'),u=expenseControls(f,'new');f.ctx.updatePurchaseOrderCalculator();
+ f.ctx.togglePurchaseExpense('new');u.input.value='123.47';f.ctx.applyPurchaseExpense('new');
+ assert.equal(a.input.value,'374.08');assert.equal(b.input.value,'949.39');assert.equal(u.total.value,'1323.47');
+ f.ctx.togglePurchaseExpense('new');u.input.value='0.01';f.ctx.applyPurchaseExpense('new');assert.equal(u.total.value,'1323.48');
+ f.ctx.createPurchaseOrder();assert.equal(f.saves,1);assert.ok(f.state.purchases.every(r=>Math.round(r.shipmentPurchaseTotal*100)===132348));assert.deepEqual(f.state.products.map(p=>p.stock),[5,6]);
+});
+test('unapplied different total, invalid added amount and cancellation do not change prices',()=>{
+ const f=fixture(),a=f.line('a',3,100),u=expenseControls(f,'new');f.ctx.updatePurchaseOrderCalculator();f.ctx.togglePurchaseExpense('new');
+ for(const invalid of ['-5','0','Infinity','']){u.input.value=invalid;f.ctx.applyPurchaseExpense('new');assert.equal(a.input.value,'100');assert.equal(u.box.hidden,false)}
+ u.total.value='1000';f.ctx.markPurchaseTotalDraft(u.total);u.input.value='20';f.ctx.applyPurchaseExpense('new');assert.equal(a.input.value,'100');assert.equal(u.total.value,'1000');assert.match(f.alerts.at(-1),/Сначала распределите/);
+ f.ctx.togglePurchaseExpense('new');assert.equal(u.input.value,'');assert.equal(u.box.hidden,true);assert.equal(a.input.value,'100');
+});
+test('purchase forms expose a compact plus and confirm action next to the goods total',()=>{
+ for(const [name,prefix,mode] of [['purchaseForm','por','new'],['openEditPurchaseShipment','editPor','edit']]){
+  const markup=fn(name);assert.ok(markup.includes('id="'+prefix+'ExpenseToggle"'));assert.ok(markup.includes("togglePurchaseExpense('"+mode+"')"));assert.ok(markup.includes("applyPurchaseExpense('"+mode+"')"));assert.ok(markup.includes('id="'+prefix+'ExpenseBox" hidden'));
+ }
 });
