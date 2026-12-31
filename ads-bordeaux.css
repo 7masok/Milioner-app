@@ -564,3 +564,13 @@ body:has(#products.active) #sheet input[type=checkbox]{accent-color:var(--ad-acc
 #products.active #productList .right .muted{font-size:9px;line-height:1.15}
 #products.active #productList .right b{font-size:12px;line-height:1.15;font-variant-numeric:tabular-nums}
 #products.active #productPager .item{border-color:var(--line);border-radius:10px;box-shadow:var(--ad-shadow)}
+
+/* Three top controls stay side by side, even on narrow phones. */
+#products.active .product-top-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.25fr);align-items:stretch;gap:5px;margin:0 0 7px}
+#products.active .product-top-tools:has(#productWarehouseFilterBar[hidden]){grid-template-columns:minmax(0,1fr)}
+#products.active .product-top-tools #productWarehouseFilterBar{position:relative;min-width:0;margin:0}
+#products.active .product-top-tools #productWarehouseFilterBar label{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#products.active .product-top-tools #productWarehouseFilter{height:100%;min-height:40px;min-width:0;width:100%;padding:5px 3px;font-size:12px}
+#products.active .product-top-tools .pack-toolbar{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);align-items:stretch;gap:5px;margin:0;min-width:0}
+#products.active .product-top-tools .pack-toolbar .btn{min-height:40px;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.15;padding:5px 3px;font-size:12px}
+body:has(#products.active) #products #productRankButton.active{color:#fff}

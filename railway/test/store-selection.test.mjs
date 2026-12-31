@@ -487,7 +487,7 @@ test('accounting correction refuses a real destination record and leaves a mixed
 
 test('warehouse picker is first, without bulk marks, and does not save warehouse data',()=>{
  const products=html.match(/<section id="products"[^>]*>(.*?)<\/section>/s)[1];
- assert.match(products,/^<div id="productWarehouseFilterBar"/);
+ assert.match(products,/^<div class="product-top-tools"><div id="productWarehouseFilterBar"/);
  assert.doesNotMatch(products,/bulkProductWarehouseAll|bulkProductWarehouseTools/);
  const render=html.slice(html.indexOf('function renderProducts('),html.indexOf('function wbRelinkNotice('));
  assert.doesNotMatch(render,/bulkProductWarehouseCard|renderBulkProductWarehouse/);
