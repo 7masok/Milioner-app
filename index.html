@@ -1453,7 +1453,7 @@ function renderFinance(){if(!financeHydrated){financeSyncStatus('загрузк�
 function render(){
   const activeView=document.querySelector('.view.active')?.id||state.settings.activeView||'home';
   if(activeView==='home'){
-    document.querySelectorAll('.market-tab[data-market]').forEach(b=>b.classList.toggle('active',b.dataset.market===selectedOrderMarket));
+    if(!globalThis.unifiedWarehouseEnabled)document.querySelectorAll('.market-tab[data-market]').forEach(b=>b.classList.toggle('active',b.dataset.market===selectedOrderMarket));
     renderOrderPeriodControls();renderMarketplaceOrders();renderAttention();renderRecent();renderWarehouseInsights();
   }else if(activeView==='products'){
     renderProducts(!productRenderStatsCache);
@@ -4070,7 +4070,7 @@ function enhanceArrivalProductSearch(){}
 <script src="./purchase-pdf-v1.js?v=20261111-expanded-price-percent"></script>
 <script src="./kaspi-order-content-v1.js?v=20261019-content"></script>
 <script src="./warehouse-scope-v1.js?v=20261224-compact-header"></script>
-<script src="./store-selection-v1.js?v=20261229-manual-catalog-reuse"></script>
+<script src="./store-selection-v1.js?v=20261231-stable-store-tabs"></script>
 <script src="./amantrans-v1.js?v=20261227-aman-main-arrow"></script>
 <script src="./local-backups-v1.js?v=20261223"></script>
 <script>initOwnerAuth();</script>

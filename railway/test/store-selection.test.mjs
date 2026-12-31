@@ -7,12 +7,12 @@ const code=readFileSync(new URL('../../store-selection-v1.js',import.meta.url),'
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 // Minimal DOM with identity and connectivity: replacing innerHTML detaches
 // controls just as a mobile browser cancels a pending tap on removed nodes.
-function productStoreBox(ctx){
- let controls=[],writes=0;
+function productStoreBox(ctx,section='products'){
+ let controls=[],writes=0,markup='';
  const box={classList:{add(){}},setAttribute(){},querySelectorAll(){return controls;},get writes(){return writes;},
-  set innerHTML(value){writes++;for(const b of controls)b.isConnected=false;controls=[...value.matchAll(/data-store-select="([^"]+)"/g)].map(([_,market])=>{
+  get innerHTML(){return markup;},set innerHTML(value){markup=value;writes++;for(const b of controls)b.isConnected=false;controls=[...value.matchAll(/data-store-select="([^"]+)"/g)].map(([_,market])=>{
    let attrs=new Map([['aria-pressed','false']]),classes=new Set(['market-tab']);
-   return {dataset:{storeSelect:market},isConnected:true,classList:{contains:key=>classes.has(key),toggle(key,on){on?classes.add(key):classes.delete(key);}},getAttribute:key=>attrs.get(key),setAttribute:(key,val)=>attrs.set(key,val),finishTap(){if(this.isConnected)ctx.toggleStoreSelection('products',market);}};
+   return {dataset:{storeSelect:market},isConnected:true,classList:{contains:key=>classes.has(key),toggle(key,on){on?classes.add(key):classes.delete(key);}},getAttribute:key=>attrs.get(key),setAttribute:(key,val)=>attrs.set(key,val),finishTap(){if(this.isConnected)ctx.toggleStoreSelection(section,market);}};
   });}
  };
  return box;
@@ -40,7 +40,7 @@ function fixture(saved=new Map(),{photoCards,wb3Only=false,shipments=[],recommen
   productAvailableStock:p=>p.stock-(p.reserved||0),purchaseInboundTimeline:id=>ctx.state.purchases.filter(p=>p.productId===id).map(row=>({row,qty:row.qty,status:row.status,days:1})),purchaseWorkflowStage:r=>r.workflowStageId,purchaseWarehouseQty:r=>r.qty,purchaseLastUnitCost:()=>100,
   alert:m=>{throw Error(m);},setTimeout,clearTimeout,setInterval:()=>1,
  };
- ctx.window=ctx;vm.createContext(ctx);
+ ctx.window=ctx;elements.set('orderStoreSelection',productStoreBox(ctx,'home'));vm.createContext(ctx);
  vm.runInContext(html.slice(html.indexOf('function productLinkedMarkets('),html.indexOf('function toggleProductLinkSort('))+'\n'+html.slice(html.indexOf('function productMatchesStore('),html.indexOf('function productStoreEmptyText(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function bundleEligibleProducts('),html.indexOf('function editProductForm(')),ctx);
  vm.runInContext(html.slice(html.indexOf('function reusableManualProduct('),html.indexOf('function arrivalProductOptions(')),ctx);
@@ -56,6 +56,21 @@ test('five independent store buttons toggle without a navigation, parent WB cate
  ctx.toggleStoreSelection('home','WB');assert.deepEqual([...ctx.selectedStoreIds('home')],['Kaspi','WB2','Ozon','WB3']);
  assert.equal(ctx.selectedOrderMarket,'all');assert.equal(f.calls.renders,2);
  const reload=fixture(f.saved);assert.deepEqual([...reload.ctx.selectedStoreIds('home')],['Kaspi','WB2','Ozon','WB3']);
+});
+test('WB3 home tap survives integration and order refresh, even when storage is full',()=>{
+ const f=fixture(new Map([['sklad_stores_v2_home','["WB","WB2","Ozon"]']])),ctx=f.ctx,box=f.elements.get('orderStoreSelection');
+ const [kaspi,wb1,wb2,wb3,ozon]=box.querySelectorAll();
+ assert.equal(wb3.getAttribute('aria-pressed'),'false');assert.equal(box.writes,1);
+ // Refresh must preserve the physical pointer target from touch-down to touch-up.
+ for(let i=0;i<4;i++){ctx.renderIntegrationStatus();ctx.renderMarketplaceOrders();}
+ assert.equal(box.querySelectorAll()[3],wb3);assert.equal(box.writes,1);
+ ctx.localStorage.setItem=()=>{throw Error('QuotaExceededError');};
+ wb3.finishTap();assert.equal(wb3.getAttribute('aria-pressed'),'true');
+ assert.deepEqual([...ctx.selectedStoreIds('home')],['WB','WB2','Ozon','WB3']);
+ assert.equal(wb1.getAttribute('aria-pressed'),'true');assert.equal(wb2.getAttribute('aria-pressed'),'true');assert.equal(ozon.getAttribute('aria-pressed'),'true');assert.equal(kaspi.getAttribute('aria-pressed'),'false');
+ ctx.renderIntegrationStatus();wb3.finishTap();assert.equal(wb3.getAttribute('aria-pressed'),'false');assert.equal(box.writes,1);
+ kaspi.finishTap();assert.equal(kaspi.getAttribute('aria-pressed'),'true');assert.equal(box.writes,1);
+ assert.match(html,/if\(!globalThis.unifiedWarehouseEnabled\)document.querySelectorAll\('.market-tab\[data-market\]'\)/);
 });
 test('single missing-link shop selection never merges WB1 and WB3 with identical seller codes',()=>{
  const f=fixture(),ctx=f.ctx;const [main,child]=ctx.state.products;main.wb=child.wb3='SHARED';
