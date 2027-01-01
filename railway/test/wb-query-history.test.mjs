@@ -636,3 +636,78 @@ test('query worker skips nonexistent cabinet and reuses unchanged window plan wi
   assert.deepEqual(markets,['WB','WB','WB']);
  }finally{await db.close()}
 });
+
+test('legacy manual fetch failed retries only after reading WB; permanent errors are not retried',async()=>{
+ const db=await fixture();let now=Date.parse('2027-01-01T12:00:00Z'),reads=0,writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'wb2-retry-token',snapshot:async()=>null,request:async(url)=>{
+  if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['x','other']}]};}
+  writes++;throw Error('unexpected write');
+ }});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at,last_error) VALUES('WB2',1,2,'x','error',1,'fetch failed'),('WB2',1,2,'permanent','error',1,'HTTP 403')");
+  await make().tick();
+  assert.equal(reads,1);assert.equal(writes,0);
+  assert.deepEqual((await db.query('SELECT query,state,last_error FROM wb_query_exclusions ORDER BY query')).rows,[{query:'permanent',state:'error',last_error:'HTTP 403'},{query:'x',state:'confirmed',last_error:''}]);
+ }finally{await db.close();}
+});
+
+test('temporary get and uncertain set failures retain queue, obey cooldown and preserve every other phrase',async()=>{
+ const db=await fixture();let now=Date.parse('2027-01-01T12:00:00Z'),minus=['other'],reads=0,writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/get-minus')){reads++;if(reads===1)throw new TypeError('fetch failed');return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
+  writes++;minus=opts.body.norm_queries;throw Object.assign(Error('This operation was aborted'),{name:'AbortError'});
+ }});
+ const state=async()=>(await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0];
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at) VALUES('WB2',1,2,'x','pending',1)");
+  await make().tick();assert.equal(reads,1);assert.equal(writes,0);assert.equal((await state()).state,'pending');assert.match((await state()).last_error,/повторим/);
+  await make().tick();assert.equal(reads,1);
+  now+=13*60*1000;await make().tick();assert.equal(reads,2);assert.equal(writes,1);assert.deepEqual(minus,['other','x']);assert.equal((await state()).state,'pending');
+  now+=13*60*1000;await make().tick();assert.equal(reads,3);assert.equal(writes,1);assert.deepEqual(await state(),{state:'confirmed',last_error:''});
+ }finally{await db.close();}
+});
+
+test('retries a failed set only after fresh read; restores after uncertain write without deleting other phrases',async()=>{
+ const db=await fixture();let now=Date.parse('2027-01-01T12:00:00Z'),minus=['other','x'],writes=0,reads=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'restore-retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
+  writes++;if(writes===1)throw Object.assign(Error('WB unavailable'),{status:503});
+  minus=opts.body.norm_queries;throw new TypeError('fetch failed');
+ }});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,updated_at,last_error) VALUES('WB2',1,2,'x','restore_error',1,'fetch failed')");
+  await make().tick();assert.equal(writes,1);assert.equal((await db.query('SELECT state FROM wb_query_exclusions')).rows[0].state,'restore_pending');
+  minus.push('new');now+=13*60*1000;await make().tick();assert.equal(reads,2);assert.equal(writes,2);assert.deepEqual(minus,['other','new']);
+  now+=13*60*1000;await make().tick();assert.equal(reads,3);assert.equal(writes,2);assert.deepEqual((await db.query('SELECT state,last_error FROM wb_query_exclusions')).rows[0],{state:'restored',last_error:''});
+ }finally{await db.close();}
+});
+
+test('legacy auto fetch failure still requires fresh qualifying statistics and current enabled rule',async()=>{
+ const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),reads=0,writes=0;
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'auto-retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['other']}]};}
+  writes++;assert.deepEqual(opts.body.norm_queries,['other','x']);return {};
+ }});
+ try{
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES('WB',1,2,'x','error','auto',1,'fetch failed')");
+  const rule=queryRule({autoExclude:true,minSamples:200});
+  await db.query("INSERT INTO wb_query_rules(market,campaign_id,rule,updated_at) VALUES('WB',1,$1::jsonb,$2)",[JSON.stringify(rule),now]);
+  await window(db,'WB','2026-10-25','2026-10-30',[row('x',300,0)],now-48*60*60*1000);
+  await make().tick();assert.equal(reads,0);assert.equal(writes,0);
+  await window(db,'WB','2026-10-25','2026-10-30',[row('x',300,0)],now);
+  await make().tick();assert.equal(reads,1);assert.equal(writes,1);
+ }finally{await db.close();}
+});
+
+test('retry label is readable and not a false confirmation or permanent red error',()=>{
+ const src=readFileSync(new URL('../../wb-query-history-v1.js',import.meta.url),'utf8'),nodes={wbQueryProgress:{},wbQueryResults:{},wqBrief:{}};
+ const rows=[{query:'x',nmId:2,state:'poor',views:300,clicks:1,cartAdds:0,orders:0,exclusion:{state:'pending',lastError:'Временный сбой связи с WB · повторим'}},{query:'y',nmId:2,state:'poor',views:300,clicks:1,cartAdds:0,orders:0,exclusion:{state:'error',lastError:'fetch failed'}}];
+ vm.runInNewContext(src+'\nwbQueryView=view;paintWbQueryResults()', {document:{getElementById:id=>nodes[id]},esc:String,view:{data:{rule:queryRule(),rows,total:rows.length}}});
+ assert.match(nodes.wbQueryResults.innerHTML,/Временный сбой связи с WB · повторим/);
+ assert.match(nodes.wbQueryResults.innerHTML,/class="wqError">Сбой связи с WB/);
+ assert.doesNotMatch(nodes.wbQueryResults.innerHTML,/fetch failed|Исключён/);
+});

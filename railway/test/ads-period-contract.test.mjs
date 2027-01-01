@@ -32,6 +32,7 @@ test('native market and period dropdowns preserve saved values, custom dates and
   const storage=new Map([['adsSelectedMarket','WB2'],['adsSelectedPeriod','30']]);
   const nodes=new Map(),kaspiOption={},rowClasses=new Set();
   const ctx=vm.createContext({
+    Date:class extends Date{static now(){return Date.parse('2027-01-01T12:00:00+05:00')}},
     document:{getElementById(id){
       if(!nodes.has(id))nodes.set(id,{style:{},classList:{toggle(k,v){if(v)rowClasses.add(k);else rowClasses.delete(k)}},querySelector:()=>kaspiOption});
       return nodes.get(id);
@@ -51,8 +52,8 @@ test('native market and period dropdowns preserve saved values, custom dates and
   assert.equal(rowClasses.has('is-custom'),true);
   const from=ctx.adsIsoDateOffset(-5),to=ctx.adsIsoDateOffset(-2);
   ctx.adsSetCustomDate('from',from);ctx.adsSetCustomDate('to',to);
-  assert.equal(nodes.get('adsDateFromLabel').textContent,ctx.adsShortDate(from));
-  assert.equal(nodes.get('adsDateToLabel').textContent,ctx.adsShortDate(to));
+  assert.equal(nodes.get('adsDateFromLabel').textContent,'27.12.26');
+  assert.equal(nodes.get('adsDateToLabel').textContent,'30.12.26');
   assert.equal(nodes.get('adsDateFrom').value,from);
   assert.equal(nodes.get('adsDateTo').value,to);
   assert.equal(ctx.adsShortDate('2026-12-31'),'31.12');
