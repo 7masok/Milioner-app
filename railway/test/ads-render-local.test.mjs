@@ -111,3 +111,56 @@ test('stock filter includes confirmed shortage and stock pauses, not unlinked ca
  assert.doesNotMatch(html,/Запас \/ привязка/);
  assert.match(html,/if\(inv.status==='unknown'\)return \{key:'risk',title:'Проверьте привязку к складу'/);
 });
+
+test('single campaign toggles instantly, keeps other cards and coalesces storage after rapid taps',()=>{
+ const jobs=new Map(),writes=[];
+ const card=()=>{const btn={setAttribute(k,v){this[k]=v}},arrow={textContent:'⌄'},result={collapsed:true,btn,arrow,querySelector:s=>s==='.ad-card-head'?btn:arrow};result.classList={toggle(_key,v){result.collapsed=v}};return result;};
+ const a=card(),b=card();let nextId=0;
+ const ctx={adsMarket:'WB2',adsExpandedCards:new Set(['WB:9']),document:{getElementById:id=>id==='adsCard_41'?a:b,querySelector:()=>null},localStorage:{setItem:(k,v)=>writes.push([k,JSON.parse(v)])},setTimeout:cb=>{const id=++nextId;jobs.set(id,cb);return id;},clearTimeout:id=>jobs.delete(id)};
+ vm.runInNewContext(html.slice(html.indexOf('function adsCardKey('),html.indexOf('function adsOpenSchedule(')),ctx);
+ ctx.adsToggleCard(41);
+ assert.equal(a.collapsed,false);assert.equal(a.btn['aria-expanded'],'true');assert.equal(a.arrow.textContent,'⌃');
+ assert.equal(b.collapsed,true);assert.equal(writes.length,0,'localStorage must not block the tap');
+ ctx.adsToggleCard(41);ctx.adsToggleCard(42);
+ assert.equal(a.collapsed,true);assert.equal(b.collapsed,false);
+ assert.equal(jobs.size,1);
+ [...jobs.values()][0]();
+ assert.deepEqual(writes,[['adsExpandedCards',['WB:9','WB2:42']]]);
+ ctx.localStorage.setItem=()=>{throw Error('quota')};
+ ctx.adsToggleCard(42);assert.equal(b.collapsed,true);assert.doesNotThrow(()=>ctx.adsFlushExpandedCards());
+});
+
+test('background WB snapshots do not replace tapped cards; identical data does not redraw',()=>{
+ let now=1000000,seq=0,draws=0;const jobs=new Map();
+ const ctx={adsMarket:'WB2',adsDashboardData:null,Date:{now:()=>now},document:{activeElement:null,getElementById:id=>({classList:{contains:cls=>id==='ads'&&cls==='active'}})},adsIsoDateOffset:()=> '2027-01-02',adsFreshnessHtml:()=>'',adsPriceRangeBadge:()=>'',drawAdsDashboard:()=>draws++,setTimeout:cb=>{const id=++seq;jobs.set(id,cb);return id},clearTimeout:id=>jobs.delete(id),console};
+ vm.runInNewContext(html.slice(html.indexOf('function adsRecordWbInteraction('),html.indexOf('async function saveAdsLimit(')),ctx);
+ const initial={updatedAt:now,campaigns:[{id:41,status:9}]};
+ const changed={...initial,campaigns:[{id:41,status:11}]};
+ const target={closest:()=>true};
+ ctx.adsApplyWbSnapshot('WB2',initial);assert.equal(draws,1);
+ ctx.adsApplyWbSnapshot('WB2',structuredClone(initial));assert.equal(draws,1);
+ ctx.adsRecordWbInteraction({type:'pointerdown',pointerId:3,target});
+ ctx.adsApplyWbSnapshot('WB2',changed);assert.equal(draws,1);
+ const advance=ms=>{now+=ms;const fns=[...jobs.values()];jobs.clear();for(const cb of fns)cb()};
+ advance(350);assert.equal(draws,1);
+ ctx.adsRecordWbInteraction({type:'pointerup',pointerId:3,target});
+ ctx.adsRecordWbInteraction({type:'click',target});
+ advance(100);assert.equal(draws,1);advance(350);assert.equal(draws,2);assert.equal(ctx.adsDashboardData.campaigns[0].status,11);
+ ctx.adsApplyWbSnapshot('WB2',changed);assert.equal(draws,2);
+ ctx.adsApplyWbSnapshot('WB2',changed,true);assert.equal(draws,3,'explicit update always redraws');
+ ctx.adsRecordWbInteraction({type:'pointerdown',pointerId:5,target});
+ ctx.adsApplyWbSnapshot('WB2',initial);
+ ctx.adsMarket='WB';advance(350);assert.equal(draws,3,'old market cannot repaint');
+});
+
+test('background WB refresh preserves active editing and repaints when a time-based label changes',()=>{
+ let now=1000000,draws=0;
+ const ctx={adsMarket:'WB2',adsDashboardData:null,Date:{now:()=>now},document:{activeElement:null,getElementById:id=>({classList:{contains:cls=>id==='ads'&&cls==='active'}})},adsIsoDateOffset:()=> '2027-01-02',adsFreshnessHtml:()=>'',adsPriceRangeBadge:()=>'',drawAdsDashboard:()=>draws++,clearTimeout(){},console};
+ vm.runInNewContext(html.slice(html.indexOf('function adsRecordWbInteraction('),html.indexOf('async function saveAdsLimit(')),ctx);
+ const snap={updatedAt:now,campaigns:[{id:41}]};
+ ctx.adsApplyWbSnapshot('WB2',snap);assert.equal(draws,1);
+ ctx.document.activeElement={closest:()=>true,tagName:'INPUT'};
+ ctx.adsApplyWbSnapshot('WB2',{...snap,campaigns:[{id:42}]});assert.equal(draws,1);
+ ctx.document.activeElement=null;now+=600001;
+ ctx.adsApplyWbSnapshot('WB2',snap);assert.equal(draws,2,'age transition must repaint despite identical snapshot');
+});
