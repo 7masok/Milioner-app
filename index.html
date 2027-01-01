@@ -803,7 +803,7 @@ function log(type,pid,qty,extra=''){const movement={id:id(),date:Date.now(),type
   const complete=days.size===adsPeriodDayCount(eligible);
   return {applicable,complete,spend:sum('spend'),revenue:sum('revenue'),orders:sum('orders'),clicks:sum('clicks'),views:sum('views'),cartAdds:sum('cartAdds')};
  }
- function queueAdsRender(force=false){const request=++adsRenderPending;const run=()=>{if(request!==adsRenderPending)return;if(adsRenderInFlight){setTimeout(run,100);return}renderAds(force)};run()}
+ function queueAdsRender(force=true){const request=++adsRenderPending;const run=()=>{if(request!==adsRenderPending)return;if(adsRenderInFlight){setTimeout(run,100);return}renderAds(force)};run()}
  function syncAdsMarketView(){
   const kaspi=adsMarket==='Kaspi';
   document.getElementById('adsWbPanel').hidden=kaspi;
@@ -822,6 +822,7 @@ function log(type,pid,qty,extra=''){const movement={id:id(),date:Date.now(),type
  function setAdsMarket(market){
   if(typeof cancelWbQueryOpen==='function')cancelWbQueryOpen();
   adsCloseSettings();
+  if(typeof adsApplyWbSnapshot==='function'){clearTimeout(adsApplyWbSnapshot.timer);adsApplyWbSnapshot.lastKey=null;adsApplyWbSnapshot.pointer=null;}
   adsMarket=supportedAdsMarket(market);
   localStorage.setItem('adsSelectedMarket',adsMarket);
   adsDashboardData=null;
@@ -957,9 +958,20 @@ function adsErrorText(value){const text=String(value||'');if(/rate limit|too man
 const adsExpandedCards=new Set((()=>{try{const saved=JSON.parse(localStorage.getItem('adsExpandedCards')||'[]');return Array.isArray(saved)?saved:[]}catch{return []}})());
 function adsCardKey(id){return adsMarket+':'+id}
 function adsAnyExpanded(){return Array.from(document.querySelectorAll?.('#adsTableGrid .ad-card-head[aria-expanded="true"],#adsTableGrid .wb-ad-group-toggle[aria-expanded="true"]')||[]).some(button=>!button.closest('[hidden]'))}
-function adsSyncToggleAll(){const button=document.querySelector?.('#adsToggleAllButton');if(!button)return;const open=adsAnyExpanded();button.textContent=open?'Свернуть все':'Развернуть все';button.setAttribute('aria-expanded',String(open))}
+function adsSyncToggleAll(){const button=document.querySelector?.('#adsToggleAllButton');if(!button)return;const open=adsAnyExpanded(),label=open?'Свернуть все':'Развернуть все';if(button.textContent!==label){button.textContent=label;button.setAttribute('aria-expanded',String(open))}}
+function adsFlushExpandedCards(){
+ if(adsRememberExpandedCards.pending!=null){clearTimeout(adsRememberExpandedCards.pending);adsRememberExpandedCards.pending=null}
+ try{localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]))}catch{}
+}
+function adsRememberExpandedCards(){
+ // Expansion is UI-only. Let the browser paint first and combine rapid taps.
+ if(typeof setTimeout!=='function'){adsFlushExpandedCards();return}
+ if(adsRememberExpandedCards.pending!=null)clearTimeout(adsRememberExpandedCards.pending);
+ adsRememberExpandedCards.pending=setTimeout(adsFlushExpandedCards,150);
+}
 
-function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}adsSyncToggleAll()}
+
+function adsToggleCard(id,open){const key=adsCardKey(id),card=document.getElementById('adsCard_'+id),next=open===undefined?!adsExpandedCards.has(key):Boolean(open);if(next)adsExpandedCards.add(key);else adsExpandedCards.delete(key);if(card){card.classList.toggle('collapsed',!next);card.querySelector('.ad-card-head').setAttribute('aria-expanded',String(next));card.querySelector('.ad-chevron').textContent=next?'⌃':'⌄'}adsSyncToggleAll();adsRememberExpandedCards()}
 function adsOpenSchedule(id){adsToggleCard(id,true);const settings=document.querySelector('#adsCard_'+id+' .ad-settings');if(settings){settings.open=true;settings.querySelector('input[type=time]')?.focus()}}
 function adsToggleAll(open=!adsAnyExpanded()){for(const group of adsDashboardData?.groups||[]){const key=adsMarket+':'+group.id;if(open)wbAdOpenGroups.add(key);else wbAdOpenGroups.delete(key)}rememberWbAdOpenGroups();for(const row of adsDashboardData?.campaigns||[]){const key=adsCardKey(row.id);if(open)adsExpandedCards.add(key);else adsExpandedCards.delete(key)}localStorage.setItem('adsExpandedCards',JSON.stringify([...adsExpandedCards]));drawAdsDashboard()}
 function adsStockFilterMatch(row){
@@ -1005,6 +1017,7 @@ function adsFilter(value){adsDashboardFilter=value;drawAdsDashboard()}
 function adsSearch(value){adsDashboardQuery=value;drawAdsDashboard()}
 function drawAdsDashboard(){
  const data=adsDashboardData;if(!data)return;
+ if(typeof adsApplyWbSnapshot==='function'){clearTimeout(adsApplyWbSnapshot.timer);adsApplyWbSnapshot.lastKey=null;}
  adsSyncPeriodControls();
  const all=data.campaigns||[],range=adsPeriodRange(),periodRows=all.map(row=>adsMetricsForRow(row)),periodPending=periodRows.some(row=>row.applicable!==false&&!row.complete),total=wbAdAggregate(periodRows);
  const tableScroll=document.getElementById('adsTableScroll'),tableLeft=tableScroll?.scrollLeft||0;
@@ -1209,7 +1222,7 @@ async function saveWbAdTest(operation,button){
  button.disabled=true;try{const out=await adsApi('/api/promotion/groups/'+job.market+'/'+job.id+'/test',{method:'PUT',body:JSON.stringify(body)});if(wbAdTestEditor!==job)return;if(adsMarket===job.market){adsDashboardData.groups=out.groups;drawAdsDashboard();openWbAdTest(job.id);}}catch(e){if(wbAdTestEditor===job&&document.getElementById('wbTestError'))document.getElementById('wbTestError').textContent=e.message;}finally{button.disabled=false;}
 }
 let adsSnapshotWatchStarted=false;
-function startAdsSnapshotWatcher(){if(adsSnapshotWatchStarted)return;adsSnapshotWatchStarted=true;const reload=()=>{const section=document.getElementById('ads');if(!section?.classList.contains('active')||document.visibilityState==='hidden'||document.getElementById('modal')?.classList.contains('open')||section.contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;renderAds();};setInterval(reload,60000);document.addEventListener('visibilitychange',reload);window.addEventListener('focus',reload);}
+function startAdsSnapshotWatcher(){if(adsSnapshotWatchStarted)return;adsSnapshotWatchStarted=true;for(const type of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(type,adsRecordWbInteraction,{capture:true,passive:true});window.addEventListener('blur',()=>{adsApplyWbSnapshot.pointer=null});window.addEventListener('pagehide',()=>{if(adsRememberExpandedCards.pending!=null)adsFlushExpandedCards()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&adsRememberExpandedCards.pending!=null)adsFlushExpandedCards()});const reload=()=>{const section=document.getElementById('ads');if(!section?.classList.contains('active')||document.visibilityState==='hidden'||document.getElementById('modal')?.classList.contains('open')||section.contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;renderAds();};setInterval(reload,60000);document.addEventListener('visibilitychange',reload);window.addEventListener('focus',reload);}
 
 let wbQueryView=null,wbQuerySearchTimer=0,wbQueryRequest=0,wbQueryPollTimer=0;
 async function openWbQueryHistory(id){
@@ -1257,9 +1270,10 @@ async function renderAds(force=false){
  startAdsSnapshotWatcher();
  if(!document.getElementById('adsList'))return;
  adsMarket=supportedAdsMarket(adsMarket);
- syncAdsMarketView();
+ if(adsMarket==='Kaspi'||force||!adsDashboardData)syncAdsMarketView();
  if(adsRenderInFlight||(!force&&document.activeElement?.closest('#ads')&&/INPUT|SELECT/.test(document.activeElement.tagName)))return;
  const selected=adsMarket;adsRenderInFlight=true;
+ if(selected!=='Kaspi')clearTimeout(adsApplyWbSnapshot.timer);
  try{
   if(selected==='Kaspi'){
    const data=await adsApi('/api/kaspi-marketing/state');
@@ -1268,20 +1282,50 @@ async function renderAds(force=false){
   }
   const data=await adsApi('/api/promotion/campaigns?market='+encodeURIComponent(selected));
   if(selected!==adsMarket)return;
-  adsDashboardData=data;drawAdsDashboard();
+  adsApplyWbSnapshot(selected,data,force);
  }
- catch(error){if(selected===adsMarket)document.getElementById(selected==='Kaspi'?'adsKaspiStatus':'adsSummary').textContent='Не удалось обновить: '+adsErrorText(error.message||error)}finally{adsRenderInFlight=false}
+ catch(error){if(selected===adsMarket){if(selected!=='Kaspi')adsApplyWbSnapshot.lastKey=null;document.getElementById(selected==='Kaspi'?'adsKaspiStatus':'adsSummary').textContent='Не удалось обновить: '+adsErrorText(error.message||error)}}finally{adsRenderInFlight=false}
+}
+// Background refresh must never replace a campaign button between touch-down and tap.
+function adsRecordWbInteraction(event){
+ const isRow=event.target?.closest?.('#adsTableGrid');
+ if(event.type==='pointerdown'&&isRow){adsApplyWbSnapshot.pointer=event.pointerId;return}
+ if((event.type==='pointerup'||event.type==='pointercancel')&&adsApplyWbSnapshot.pointer===event.pointerId){adsApplyWbSnapshot.pointer=null;adsApplyWbSnapshot.quietUntil=Date.now()+350}
+ if(event.type==='click'&&isRow)adsApplyWbSnapshot.quietUntil=Date.now()+350;
+}
+function adsWbSnapshotKey(data){
+ const now=Date.now();
+ // Include the time-dependent status labels so equal server data can still age.
+ return JSON.stringify([data,adsIsoDateOffset(),now-Number(data.updatedAt)>600000,adsFreshnessHtml(data,now),(data.campaigns||[]).map(adsPriceRangeBadge)]);
+}
+function adsApplyWbSnapshot(market,data,force=false){
+ clearTimeout(adsApplyWbSnapshot.timer);
+ const paint=()=>{
+  if(market!==adsMarket)return;
+  if(!force&&adsDashboardData){
+   if(!document.getElementById('ads')?.classList.contains('active'))return;
+   if(document.getElementById('modal')?.classList.contains('open'))return;
+   if(document.activeElement?.closest('#ads')&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;
+   if(adsApplyWbSnapshot.pointer!=null||Date.now()<(adsApplyWbSnapshot.quietUntil||0)){
+    adsApplyWbSnapshot.timer=setTimeout(()=>{try{paint()}catch(error){adsApplyWbSnapshot.lastKey=null;console.warn('WB campaign refresh failed',error)}},350);return;
+   }
+  }
+  const key=adsWbSnapshotKey(data);
+  if(adsDashboardData&&!force&&adsApplyWbSnapshot.lastKey===key){return}
+  adsDashboardData=data;drawAdsDashboard();adsApplyWbSnapshot.lastKey=key;
+ };
+ paint();
 }
 async function saveAdsLimit(id){
  const selected=adsMarket,limit=Math.max(0,Number(document.getElementById('adsLimit_'+id)?.value)||0),enabled=Boolean(document.getElementById('adsEnabled_'+id)?.checked),scheduleEnabled=Boolean(document.getElementById('adsScheduleEnabled_'+id)?.checked),startTime=document.getElementById('adsStartTime_'+id)?.value||'09:00',lowStockMode=document.getElementById('adsLowStock_'+id)?.value||'warn',lowStockDays=Number(document.getElementById('adsLowStockDays_'+id)?.value);
  if(!Number.isSafeInteger(lowStockDays)||lowStockDays<1||lowStockDays>365)return alert('Укажи запас от 1 до 365 дней.');
  if(enabled&&limit<=0)return alert('Укажите лимит больше нуля.');
- try{await adsApi('/api/promotion/limits/'+selected+'/'+id,{method:'PUT',body:JSON.stringify({dailyLimit:limit,enabled,scheduleEnabled,startTime,lowStockMode,lowStockDays})});if(selected===adsMarket)await renderAds()}catch(error){alert('Не удалось сохранить: '+error.message)}
+ try{await adsApi('/api/promotion/limits/'+selected+'/'+id,{method:'PUT',body:JSON.stringify({dailyLimit:limit,enabled,scheduleEnabled,startTime,lowStockMode,lowStockDays})});if(selected===adsMarket)await renderAds(true)}catch(error){alert('Не удалось сохранить: '+error.message)}
 }
 async function changeAdsCampaignState(id,action,button){
  if(action==='stop'&&!confirm('Завершить навсегда? Возобновить эту кампанию в WB будет нельзя. Для временной остановки используйте паузу.'))return;
  const selected=adsMarket,message=document.getElementById('adsAction_'+id),old=button.textContent;button.disabled=true;button.textContent='Отправляю…';
- try{const response=await adsApi('/api/promotion/actions/'+selected+'/'+id,{method:'POST',body:JSON.stringify({action})});if(selected===adsMarket){await renderAds();if(response?.message)alert(response.message)}}
+ try{const response=await adsApi('/api/promotion/actions/'+selected+'/'+id,{method:'POST',body:JSON.stringify({action})});if(selected===adsMarket){await renderAds(true);if(response?.message)alert(response.message)}}
  catch(error){button.disabled=false;button.textContent=old;if(message)message.textContent=(action==='pause'?'Пауза не подтверждена WB. Обновите статус; если запрет сохранён, сервер повторит остановку. ':'')+String(error.message||error)}
 }
 
