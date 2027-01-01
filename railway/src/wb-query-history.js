@@ -5,6 +5,15 @@ import {asyncRoute,requireTrustedOrigin,noStore} from './http.js';
 import {queryDay,shiftDay,queryRule,queryVerdict,canAutoExclude,queryWindows,normalizeQueryStats,normalizeDailyQueryStats} from './wb-query-history-model.js';
 const API='https://advert-api.wildberries.ru',SLOT=12*60*1000+5000;
 const QUERY_PAGE_SIZE=40;
+// Legacy records only persisted error.message; recover only known transport
+// failures, never an authentication, validation or quota rejection.
+const LEGACY_NETWORK_ERRORS=['fetch failed','This operation was aborted','The operation was aborted','The operation was aborted.'];
+const RETRY_MESSAGE='Временный сбой связи с WB · повторим';
+function transientQueryError(error){
+ const status=Number(error?.status||0);
+ return status===408||status>=500&&status<600||
+  (!status&&(error?.name==='AbortError'||error?.name==='TimeoutError'||LEGACY_NETWORK_ERRORS.includes(String(error?.message||''))));
+}
 const EXCLUDED_QUERY_STATES=new Set(['confirmed','restore_pending','restore_checking','restore_error']);
 const QUERY_SORTS={samplesAsc:['samples',1],samplesDesc:['samples',-1],viewsAsc:['views',1],viewsDesc:['views',-1],clicksAsc:['clicks',1],clicksDesc:['clicks',-1],ordersDesc:['orders',-1]};
 const identifier=value=>{const n=Number(value);if(!Number.isSafeInteger(n)||n<1)throw Object.assign(Error('Неверный идентификатор'),{status:400});return n;};
@@ -125,8 +134,8 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
   res.json({ok:true,state:'restore_pending'});
  }));
  async function queueExclusion(m,id,nm,query,source='manual'){
-  const conflict=source==='manual'?"DO UPDATE SET state='pending',source='manual',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.state IN ('error','cancelled','restored')":"DO UPDATE SET state='pending',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.source='auto' AND (wb_query_exclusions.state='cancelled' OR (wb_query_exclusions.state='error' AND wb_query_exclusions.last_error='WB не подтвердил текущий список минус-фраз'))";
-  await db.query(`INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at) VALUES($1,$2,$3,$4,'pending',$5,$6) ON CONFLICT(market,campaign_id,nm_id,query) ${conflict}`,[m,id,nm,query,source,clock()]);
+  const conflict=source==='manual'?"DO UPDATE SET state='pending',source='manual',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.state IN ('error','cancelled','restored')":"DO UPDATE SET state='pending',last_error='',updated_at=EXCLUDED.updated_at WHERE wb_query_exclusions.source='auto' AND (wb_query_exclusions.state='cancelled' OR (wb_query_exclusions.state='error' AND (wb_query_exclusions.last_error='WB не подтвердил текущий список минус-фраз' OR wb_query_exclusions.last_error=ANY($7::text[]))))";
+  await db.query(`INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at) VALUES($1,$2,$3,$4,'pending',$5,$6) ON CONFLICT(market,campaign_id,nm_id,query) ${conflict}`,source==='manual'?[m,id,nm,query,source,clock()]:[m,id,nm,query,source,clock(),LEGACY_NETWORK_ERRORS]);
  }
 
  async function syncOne(market){
@@ -202,7 +211,8 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
     WHEN state='restore_error' AND last_error='WB не подтвердил возврат. Можно повторить.' THEN 'restore_checking'
     WHEN state='restore_error' THEN 'restore_pending' ELSE 'pending' END,last_error=''
     WHERE market=$1 AND ((state='error' AND (last_error='WB не подтвердил исключение. Повторите после проверки списка в кабинете.' OR (source='manual' AND last_error='WB не подтвердил текущий список минус-фраз')))
-    OR (state='restore_error' AND last_error IN ('WB не подтвердил текущий список минус-фраз','WB не подтвердил возврат. Можно повторить.')))`,[market]);
+    OR (state='restore_error' AND last_error IN ('WB не подтвердил текущий список минус-фраз','WB не подтвердил возврат. Можно повторить.'))
+    OR (state IN ('error','restore_error') AND source='manual' AND last_error=ANY($2::text[])))`,[market,LEGACY_NETWORK_ERRORS]);
   const pending=(await db.query(`SELECT e.* FROM wb_query_exclusions e WHERE e.market=$1 AND e.state IN ('pending','checking','restore_pending','restore_checking') AND (e.last_error='' OR e.updated_at<=$2) AND (e.source<>'auto' OR e.state='checking' OR NOT EXISTS (SELECT 1 FROM wb_query_windows w WHERE w.market=e.market AND w.campaign_id=e.campaign_id AND w.synced_at=0)) ORDER BY e.updated_at LIMIT 1`,[market,clock()-SLOT])).rows[0];if(!pending)return;
   const {campaign_id:id,nm_id:nm,query}=pending;
   const restoring=pending.state==='restore_pending'||pending.state==='restore_checking';
@@ -210,8 +220,13 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
   if(pending.source==='auto'&&pending.state==='pending'){
    const rule=await getRule(market,Number(id)),row=(await totals(market,Number(id))).find(x=>Number(x.nmId)===Number(nm)&&x.query===query);
    if(await historicalPending(market,id))return;
+   if(pending.last_error===RETRY_MESSAGE){
+    const health=(await db.query("SELECT MIN(synced_at)::float8 AS last,COUNT(*) FILTER(WHERE synced_at=0 OR last_error<>'')::int AS pending FROM wb_query_windows WHERE market=$1 AND campaign_id=$2 AND date_to >= $3",[market,id,shiftDay(queryDay(clock()),-29)])).rows[0];
+    if(!health?.last||Number(health.pending)>0||clock()-Number(health.last)>24*60*60*1000){await defer(RETRY_MESSAGE);return;}
+   }
    if(!row||!canAutoExclude(row,rule)){await db.query("UPDATE wb_query_exclusions SET state='cancelled',last_error='',updated_at=$5 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4",[market,id,nm,query,clock()]);return;}
   }
+  let phase='get-minus';
   try{
    const data=await wbCall(market,'/adv/v0/normquery/get-minus',{items:[{advert_id:Number(id),nm_id:Number(nm)}]});
    const items=Array.isArray(data?.items)?data.items:null;
@@ -229,15 +244,27 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
     }
     if(pending.state==='restore_checking'){await defer('WB ещё не подтвердил возврат');return;}
     // WB overwrites the entire minus-list: retain every other exact phrase.
+    phase='set-minus';
     await wbCall(market,'/adv/v0/normquery/set-minus',{advert_id:Number(id),nm_id:Number(nm),norm_queries:group.norm_queries.filter(value=>value!==query)});
     await db.query("UPDATE wb_query_exclusions SET state='restore_checking',updated_at=$5,last_error='' WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4",[market,id,nm,query,clock()]);return;
    }
    if(group.norm_queries.includes(query)){await db.query(`UPDATE wb_query_exclusions SET state='confirmed',updated_at=$5,last_error='' WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4`,[market,id,nm,query,clock()]);return;}
    if(pending.state==='checking'){await defer('WB ещё не подтвердил исключение');return;}
    if(group.norm_queries.length>=1000)throw Error('Достигнут лимит 1000 минус-фраз WB');
+   phase='set-minus';
    await wbCall(market,'/adv/v0/normquery/set-minus',{advert_id:Number(id),nm_id:Number(nm),norm_queries:[...group.norm_queries,query]});
    await db.query(`UPDATE wb_query_exclusions SET state='checking',updated_at=$5,last_error='' WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4`,[market,id,nm,query,clock()]);
-  }catch(e){if(!e.cooldown)await db.query(`UPDATE wb_query_exclusions SET state=$7,updated_at=$5,last_error=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4`,[market,id,nm,query,clock(),String(e.message).slice(0,500),restoring?'restore_error':'error']);}
+  }catch(e){
+   if(e.cooldown)return;
+   if(transientQueryError(e)){
+    // Keep the original intent and state. Every retry starts by reading the
+    // full minus-list; if a timed-out write actually applied, confirm without
+    // repeating it. The persistent endpoint slot and updated_at throttle retry.
+    console.warn('WB minus-list transport retry',{market,campaignId:Number(id),nmId:Number(nm),phase,status:Number(e.status||0)});
+    await defer(RETRY_MESSAGE);return;
+   }
+   await db.query(`UPDATE wb_query_exclusions SET state=$7,updated_at=$5,last_error=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4`,[market,id,nm,query,clock(),String(e.message).slice(0,500),restoring?'restore_error':'error']);
+  }
  }
  async function autoQueue(market){
   const rules=(await db.query("SELECT campaign_id,rule FROM wb_query_rules WHERE market=$1 AND rule->>'autoExclude'='true'",[market])).rows;
