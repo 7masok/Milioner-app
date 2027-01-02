@@ -14,6 +14,19 @@ function transientQueryError(error){
  return status===408||status>=500&&status<600||
   (!status&&(error?.name==='AbortError'||error?.name==='TimeoutError'||LEGACY_NETWORK_ERRORS.includes(String(error?.message||''))));
 }
+// The cluster endpoint independently reports explicit active/excluded membership
+// (only clusters with >=100 views). It is NEVER a complete minus-list for a write.
+// Absent, archived, malformed or contradictory membership is unknown.
+export function wbClusterMembership(data,id,nm,query){
+ const groups=Array.isArray(data?.items)?data.items.filter(x=>x&&Number(x.advertId)===Number(id)&&Number(x.nmId)===Number(nm)):[];
+ if(groups.length!==1)return null;
+ const q=groups[0].normQueries;
+ if(!q||typeof q!=='object')return null;
+ const keys=['active','excluded','archived'];
+ if(keys.some(k=>q[k]!=null&&(!Array.isArray(q[k])||q[k].some(x=>typeof x!=='string'))))return null;
+ const hit=keys.filter(k=>q[k]?.includes(query));
+ return hit.length===1&&hit[0]!=='archived'?hit[0]:null;
+}
 const EXCLUDED_QUERY_STATES=new Set(['confirmed','restore_pending','restore_checking','restore_error']);
 const QUERY_SORTS={samplesAsc:['samples',1],samplesDesc:['samples',-1],viewsAsc:['views',1],viewsDesc:['views',-1],clicksAsc:['clicks',1],clicksDesc:['clicks',-1],ordersDesc:['orders',-1]};
 const identifier=value=>{const n=Number(value);if(!Number.isSafeInteger(n)||n<1)throw Object.assign(Error('Неверный идентификатор'),{status:400});return n;};
@@ -73,7 +86,7 @@ export const QUERY_TOTALS_SQL=`SELECT s.nm_id::text AS "nmId",s.query,
  LEFT JOIN wb_query_immunity b USING(market,campaign_id,nm_id,query)
  WHERE s.market=$1 AND s.campaign_id=$2 GROUP BY s.nm_id,s.query`;
 export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB','WB2'],clock=Date.now,schedule=fn=>{const timer=setTimeout(fn,0);timer.unref();}}){
- const router=express.Router();router.use(noStore,requireConfiguredSession,requireTrustedOrigin);let busy=false,timer;const planned=new Map(),planGenerations=new Map();
+ const router=express.Router();router.use(noStore,requireConfiguredSession,requireTrustedOrigin);let busy=false,timer;const planned=new Map(),planGenerations=new Map(),reconcileOffsets=new Map();
  async function transaction(fn){const c=await db.connect();try{await c.query('BEGIN');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  async function wbCall(market,path,body){
   const token=await tokenFor(market);if(!token)throw Error('Не настроен токен WB');
@@ -266,6 +279,39 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
    await db.query(`UPDATE wb_query_exclusions SET state=$7,updated_at=$5,last_error=$6 WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4`,[market,id,nm,query,clock(),String(e.message).slice(0,500),restoring?'restore_error':'error']);
   }
  }
+ async function reconcileUnconfirmed(market){
+  const rows=(await db.query(`SELECT market,campaign_id,nm_id,query,state,source,updated_at,last_error FROM wb_query_exclusions
+   WHERE market=$1 AND (
+    (state IN ('pending','checking','restore_pending','restore_checking') AND
+     (last_error LIKE 'WB не подтвердил текущий список минус-фраз:%' OR last_error IN ($2,'WB ещё не подтвердил исключение','WB ещё не подтвердил возврат')))
+    OR (state='error' AND source='auto' AND (last_error=ANY($3::text[]) OR last_error='WB не подтвердил текущий список минус-фраз'))
+   ) ORDER BY campaign_id,nm_id,query`,[market,RETRY_MESSAGE,LEGACY_NETWORK_ERRORS])).rows;
+  if(!rows.length)return;
+  const pairs=[...new Map(rows.map(r=>[r.campaign_id+':'+r.nm_id,{advertId:Number(r.campaign_id),nmId:Number(r.nm_id)}])).values()];
+  const offset=(reconcileOffsets.get(market)||0)%pairs.length;
+  const selected=pairs.slice(offset,offset+100);
+  let data;
+  try{data=await wbCall(market,'/adv/v0/normquery/list',{items:selected});}
+  catch(e){if(!e.cooldown)console.warn('WB cluster reconciliation unavailable',JSON.stringify({market,status:Number(e.status||0)}));return;}
+  reconcileOffsets.set(market,(offset+selected.length)%pairs.length);
+  const selectedKeys=new Set(selected.map(r=>r.advertId+':'+r.nmId));
+  for(const r of rows){
+   if(!selectedKeys.has(r.campaign_id+':'+r.nm_id))continue;
+   const membership=wbClusterMembership(data,r.campaign_id,r.nm_id,r.query);
+   const restoring=r.state==='restore_pending'||r.state==='restore_checking';
+   // Only actual explicit evidence can close an uncertain operation. Legacy auto
+   // errors that are still active are cleared and then evaluated by the normal
+   // autoQueue gates; never enqueue a new write from this read-only path.
+   const state=restoring?(membership==='active'?'restored':null):
+     membership==='excluded'?'confirmed':membership==='active'&&r.state==='error'&&r.source==='auto'?'cancelled':null;
+   if(!state)continue;
+   const changed=await db.query(`UPDATE wb_query_exclusions SET state=$5,last_error='',updated_at=$6
+    WHERE market=$1 AND campaign_id=$2 AND nm_id=$3 AND query=$4
+    AND state=$7 AND source=$8 AND updated_at=$9 AND last_error=$10 RETURNING state`,
+    [market,r.campaign_id,r.nm_id,r.query,state,clock(),r.state,r.source,r.updated_at,r.last_error]);
+   if(changed.rows.length)console.info('WB cluster reconciliation',JSON.stringify({market,campaignId:Number(r.campaign_id),nmId:Number(r.nm_id),queryHash:createHash('sha256').update(r.query).digest('hex').slice(0,16),membership,state}));
+  }
+ }
  async function autoQueue(market){
   const rules=(await db.query("SELECT campaign_id,rule FROM wb_query_rules WHERE market=$1 AND rule->>'autoExclude'='true'",[market])).rows;
   for(const r of rules){const id=Number(r.campaign_id),rule=queryRule(r.rule);const health=(await db.query('SELECT MIN(synced_at)::float8 AS last,COUNT(*) FILTER(WHERE synced_at=0 OR last_error<>\'\')::int AS pending FROM wb_query_windows WHERE market=$1 AND campaign_id=$2 AND date_to >= $3',[market,id,shiftDay(queryDay(clock()),-29)])).rows[0];
@@ -274,6 +320,6 @@ export function createWbQueryHistory({db,tokenFor,request,snapshot,markets=['WB'
   }
  }
  async function collectNow(market){if(busy)return;busy=true;try{await syncOne(market);}catch(e){console.warn('WB query collection',market,e.message);}finally{busy=false;}}
- async function tick(){if(busy)return;busy=true;try{for(const m of markets){try{await syncOne(m);await autoQueue(m);await exclusionsOne(m);}catch(e){console.warn('WB query history',m,e.message);}}}finally{busy=false;}}
+ async function tick(){if(busy)return;busy=true;try{for(const m of markets){try{await syncOne(m);await autoQueue(m);await exclusionsOne(m);await reconcileUnconfirmed(m);}catch(e){console.warn('WB query history',m,e.message);}}}finally{busy=false;}}
  return {router,tick,start(){if(timer)return;timer=setInterval(()=>void tick(),60*1000);timer.unref();const start=setTimeout(()=>void tick(),120000);start.unref();}};
 }

@@ -6,7 +6,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {withGrowthAnalyticsPage} from '../src/growth-analytics-page.js';
 import {canAutoExclude,queryRule,queryVerdict,queryWindows,normalizeQueryStats} from '../src/wb-query-history-model.js';
 process.env.APP_ADMIN_TOKEN='query-tests-only';
-const {replaceQueryWindow,QUERY_TOTALS_SQL,createWbQueryHistory}=await import('../src/wb-query-history.js');
+const {replaceQueryWindow,QUERY_TOTALS_SQL,createWbQueryHistory,wbClusterMembership}=await import('../src/wb-query-history.js');
 const {createSessionToken}=await import('../src/auth.js');
 const express=(await import('express')).default;
 const migration=readFileSync(new URL('../migrations/153_wb_query_history.sql',import.meta.url),'utf8');
@@ -472,7 +472,7 @@ test('WB 429 keeps minus-phrase work in the existing queue without declaring an 
 test('minus-list failures report exact structural reason without sending any destructive write',async()=>{
  const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),response={},writes=0;
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
- const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'diagnostic-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/get-minus'))return response;writes++;throw Error('unexpected write');}});
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'diagnostic-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/get-minus'))return response;if(url.endsWith('/normquery/list'))return {items:[]};writes++;throw Error('unexpected write');}});
  try{
   const cases=[[{},'нет массива items'],[{items:[]},'нет списка для кампании и артикула'],[{items:[{advert_id:1,nm_id:2,norm_queries:null}]},'norm_queries = null']];
   for(const [res,reason] of cases){
@@ -488,6 +488,7 @@ test('unconfirmed WB responses wait and recheck only; old false errors return to
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
  const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'waiting-token',snapshot:async()=>({campaigns:[]}),request:async(url,_,opts)=>{
   if(url.endsWith('/get-minus')){reads++;return minus===null?{items:[]}:{items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
+  if(url.endsWith('/normquery/list'))return {items:[]};
   if(url.endsWith('/set-minus')){writes++;assert.deepEqual(opts.body.norm_queries,['other','x']);return {};}
   throw Error('Unexpected request');
  }});
@@ -517,7 +518,7 @@ test('pending exclusion and read-back render no warning, confirmed and actual er
 test('old auto non-confirmations are retried only after fresh qualifying stats and never as an unverified write',async()=>{
  const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),reads=0,writes=0;
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
- const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'old-auto-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['x']}]};}writes++;throw Error('unexpected write');}});
+ const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'old-auto-token',snapshot:async()=>({campaigns:[]}),request:async(url)=>{if(url.endsWith('/normquery/list'))return {items:[]};if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['x']}]};}writes++;throw Error('unexpected write');}});
  try{
   await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES('WB',1,2,'x','error','auto',1,'WB не подтвердил текущий список минус-фраз')");
   const rule=queryRule({mode:'counts',autoExclude:true,clickMinViews:100,minClicks:1,minSamples:200,minCarts:1});
@@ -656,6 +657,7 @@ test('temporary get and uncertain set failures retain queue, obey cooldown and p
  const db=await fixture();let now=Date.parse('2027-01-01T12:00:00Z'),minus=['other'],reads=0,writes=0;
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
  const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/normquery/list'))return {items:[]};
   if(url.endsWith('/get-minus')){reads++;if(reads===1)throw new TypeError('fetch failed');return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
   writes++;minus=opts.body.norm_queries;throw Object.assign(Error('This operation was aborted'),{name:'AbortError'});
  }});
@@ -673,6 +675,7 @@ test('retries a failed set only after fresh read; restores after uncertain write
  const db=await fixture();let now=Date.parse('2027-01-01T12:00:00Z'),minus=['other','x'],writes=0,reads=0;
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
  const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'restore-retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/normquery/list'))return {items:[]};
   if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:[...minus]}]};}
   writes++;if(writes===1)throw Object.assign(Error('WB unavailable'),{status:503});
   minus=opts.body.norm_queries;throw new TypeError('fetch failed');
@@ -689,6 +692,7 @@ test('legacy auto fetch failure still requires fresh qualifying statistics and c
  const db=await fixture();let now=Date.parse('2026-10-30T12:00:00Z'),reads=0,writes=0;
  const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
  const make=()=>createWbQueryHistory({db:pg,clock:()=>now,tokenFor:async()=> 'auto-retry-token',snapshot:async()=>null,request:async(url,_,opts)=>{
+  if(url.endsWith('/normquery/list'))return {items:[]};
   if(url.endsWith('/get-minus')){reads++;return {items:[{advert_id:1,nm_id:2,norm_queries:['other']}]};}
   writes++;assert.deepEqual(opts.body.norm_queries,['other','x']);return {};
  }});
@@ -710,4 +714,65 @@ test('retry label is readable and not a false confirmation or permanent red erro
  assert.match(nodes.wbQueryResults.innerHTML,/Временный сбой связи с WB · повторим/);
  assert.match(nodes.wbQueryResults.innerHTML,/class="wqError">Сбой связи с WB/);
  assert.doesNotMatch(nodes.wbQueryResults.innerHTML,/fetch failed|Исключён/);
+});
+
+test('WB cluster membership requires explicit exact non-contradictory active/excluded evidence',()=>{
+ const group={advertId:1,nmId:2,normQueries:{active:['active'],excluded:['excluded'],archived:['archived']}};
+ assert.equal(wbClusterMembership({items:[group]},1,2,'active'),'active');
+ assert.equal(wbClusterMembership({items:[group]},1,2,'excluded'),'excluded');
+ for(const query of ['archived','missing','EXCLUDED'])assert.equal(wbClusterMembership({items:[group]},1,2,query),null);
+ assert.equal(wbClusterMembership({items:[group]},1,3,'excluded'),null);
+ assert.equal(wbClusterMembership({items:[group,group]},1,2,'excluded'),null);
+ assert.equal(wbClusterMembership({items:[{...group,normQueries:{excluded:['x'],active:['x']}}]},1,2,'x'),null);
+ assert.equal(wbClusterMembership({items:[{...group,normQueries:{excluded:['x',null]}}]},1,2,'x'),null);
+ assert.equal(wbClusterMembership({items:[{...group,normQueries:{excluded:['x'],active:null}}]},1,2,'x'),'excluded');
+});
+
+test('read-only cluster reconciliation resolves old automatic failures by observed status, without a write or fresh auto eligibility',async()=>{
+ const db=await fixture(),now=Date.parse('2027-01-02T12:00:00Z'),calls=[];
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const c=createWbQueryHistory({db:pg,clock:()=>now,markets:['WB2'],tokenFor:async()=> 'reconcile-token',snapshot:async()=>({campaigns:[]}),request:async(url,_,opts)=>{
+  calls.push(url);
+  if(!url.endsWith('/normquery/list'))throw Error('unexpected write or read');
+  assert.deepEqual(opts.body.items,[{advertId:1,nmId:2},{advertId:1,nmId:3}]);
+  return {items:[{advertId:1,nmId:2,normQueries:{active:['active'],excluded:['excluded'],archived:['archived']}},{advertId:1,nmId:4,normQueries:{excluded:['wrong']}}]};
+ }});
+ try{
+  for(const q of ['active','excluded','archived','missing'])await db.query("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES('WB2',1,2,$1,'error','auto',1,'fetch failed')",[q]);
+  await db.exec("INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES('WB2',1,3,'wrong','error','auto',1,'fetch failed'),('WB2',1,2,'permanent','error','auto',1,'HTTP 403'),('WB',1,2,'excluded','error','auto',1,'fetch failed')");
+  await c.tick();assert.equal(calls.length,1);
+  const rows=(await db.query("SELECT query,state,last_error FROM wb_query_exclusions WHERE market='WB2' ORDER BY query")).rows;
+  assert.deepEqual(rows,[
+   {query:'active',state:'cancelled',last_error:''},
+   {query:'archived',state:'error',last_error:'fetch failed'},
+   {query:'excluded',state:'confirmed',last_error:''},
+   {query:'missing',state:'error',last_error:'fetch failed'},
+   {query:'permanent',state:'error',last_error:'HTTP 403'},
+   {query:'wrong',state:'error',last_error:'fetch failed'}]);
+  assert.equal((await db.query("SELECT state FROM wb_query_exclusions WHERE market='WB'")).rows[0].state,'error');
+  await c.tick();assert.equal(calls.length,1,'persistent endpoint cooldown');
+ }finally{await db.close();}
+});
+
+test('missing full minus-list uses only positive cluster confirmation, never overwrites the list',async()=>{
+ const db=await fixture(),now=Date.parse('2027-01-02T12:00:00Z'),calls=[];
+ const pg={query:(...a)=>db.query(...a),connect:async()=>({query:(...a)=>db.query(...a),release(){}})};
+ const c=createWbQueryHistory({db:pg,clock:()=>now,markets:['WB2'],tokenFor:async()=> 'reconcile-missing-token',snapshot:async()=>({campaigns:[]}),request:async(url,_,opts)=>{
+  calls.push(url);
+  if(url.endsWith('/get-minus'))return {items:[]};
+  if(url.endsWith('/normquery/list'))return {items:[{advertId:1,nmId:2,normQueries:{active:['pending-active','restored'],excluded:['confirmed','still-excluded'],archived:['archived']}}]};
+  throw Error('unexpected set-minus');
+ }});
+ try{
+  await db.exec(`INSERT INTO wb_query_exclusions(market,campaign_id,nm_id,query,state,source,updated_at,last_error) VALUES
+   ('WB2',1,2,'confirmed','checking','manual',1,''),
+   ('WB2',1,2,'pending-active','pending','manual',2,'WB не подтвердил текущий список минус-фраз: нет списка'),
+   ('WB2',1,2,'archived','pending','manual',2,'WB не подтвердил текущий список минус-фраз: нет списка'),
+   ('WB2',1,2,'restored','restore_checking','manual',2,'WB не подтвердил текущий список минус-фраз: нет списка'),
+   ('WB2',1,2,'still-excluded','restore_pending','manual',2,'WB не подтвердил текущий список минус-фраз: нет списка')`);
+  await c.tick();
+  assert.deepEqual(calls.map(x=>x.split('/').at(-1)),['get-minus','list']);
+  const rows=(await db.query('SELECT query,state FROM wb_query_exclusions ORDER BY query')).rows;
+  assert.deepEqual(rows,[{query:'archived',state:'pending'},{query:'confirmed',state:'confirmed'},{query:'pending-active',state:'pending'},{query:'restored',state:'restored'},{query:'still-excluded',state:'restore_pending'}]);
+ }finally{await db.close();}
 });
