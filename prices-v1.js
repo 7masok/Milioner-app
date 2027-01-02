@@ -637,7 +637,7 @@ function priceCard(row,index){
   const weekLabel=row.weekGuard?'<span class="price-lock-badge"> · Запас '+(wc?(wc.stock===0?'0 шт.':wc.orders?(wc.stock*wc.days/wc.orders).toLocaleString('ru-RU',{maximumFractionDigits:1})+' дн.':'нет заказов'):'7 дн. · ждём')+'</span>':'';
   const discountBlock=weekLabel+(row.promoBlocked?'<span class="price-lock-badge"> · Без акций</span>':'');
   const stopPercent=priceStopPercentValue(row);
-  const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · Стоп: возврат</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп '+(stopPercent===null?'':stopPercent.toLocaleString('ru-RU')+'%')+'</span>':'';
+  const promoStopBadge=row.promoStop?.restoring?'<span class="price-lock-badge"> · '+(row.promoStop.enabled&&stopPercent!==null?'Стоп '+stopPercent.toLocaleString('ru-RU')+'% · возврат':'Возврат цены')+'</span>':row.promoStop?.enabled?'<span class="price-lock-badge"> · Стоп '+(stopPercent===null?'':stopPercent.toLocaleString('ru-RU')+'%')+'</span>':'';
   const protection=row.priceProtected?'<span class="price-lock-badge"> · 🔒 '+pEsc(row.protectionReason||'Защита цены')+'</span>':'';
   const group=priceGroupBadge(row);
   const article=String(row.sku||row.remoteId||'');
@@ -1062,7 +1062,7 @@ async function remotePriceProtection(body){
 }
 function priceStopPercentValue(row){
   const stop=row.promoStop;
-  if(!stop?.enabled&&!stop?.restoring)return null;
+  if(!stop?.enabled)return null;
   const base=Number(stop.basePrice),floor=Number(stop.minPrice);
   const value=stop.mode==='percent'&&stop.value!=null?Number(stop.value):base>0&&floor>0?100*(1-floor/base):NaN;
   return Number.isFinite(value)&&value>=0&&value<100?Math.min(99.99,Number(value.toFixed(2))):null;
@@ -1190,6 +1190,7 @@ window.openPriceBulkPromoStop=function(){
   '<label class="price-protection-compact-option"><input id="priceBulkWeekGuard" type="checkbox" onchange="this.dataset.edited=1;previewPriceBulkPromoStop()"> <span>Запас 7 дн.</span></label>'+
   '<label class="price-protection-compact-option"><input id="priceBulkPromoBlock" type="checkbox" onchange="this.dataset.edited=1;previewPriceBulkPromoStop()"> <span>Без акций</span></label></div>'+
   (rows.some(row=>row.manualPriceLock)?'<label class="price-protection-compact-option"><input id="priceBulkManualUnlock" type="checkbox" onchange="previewPriceBulkPromoStop()"> <span>Снять ручной замок</span></label>':'')+
+  (rows.some(row=>row.promoStop?.restoring)?'<p class="muted">Настройки сохранятся сразу. Начатый возврат цены завершится отдельно.</p>':'')+
   '<div id="priceBulkStopError" role="alert"></div><button id="priceBulkStopSave" type="button" class="btn dark full" onclick="savePriceBulkPromoStop()" disabled>Сохранить</button>');
  for(const [id,key] of [['priceBulkWeekGuard','weekGuard'],['priceBulkPromoBlock','promoBlocked']]){
   const el=document.getElementById(id);if(!el)continue;

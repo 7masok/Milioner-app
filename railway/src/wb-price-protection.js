@@ -466,7 +466,7 @@ export async function promoStopRows(market,client=pool){
 export async function saveWbPromoStop(market,nmId,input,actor='owner',db=pool){
   return saveWbPromoStops(market,[nmId],input,actor,db);
 }
-export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool,transaction=null){
+export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool,transaction=null,{allowRestoring=false}={}){
   market=marketName(market);
   if(!Array.isArray(nmIds)||!nmIds.length||nmIds.length>1000||nmIds.some(id=>!Number.isSafeInteger(Number(id))||Number(id)<=0))throw promoStopError('Выберите от 1 до 1000 товаров WB.');
   nmIds=[...new Set(nmIds.map(Number))].sort((a,b)=>a-b);
@@ -479,7 +479,22 @@ export async function saveWbPromoStops(market,nmIds,input,actor='owner',db=pool,
     const snapshot=input.enabled===false?[]:await priceRows(market,client),byNm=new Map(snapshot.map(row=>[Number(row.remoteId),row]));
     for(const nmId of nmIds){
     const old=(await client.query('SELECT enabled,base_price,restoring FROM wb_promo_stops WHERE market=$1 AND nm_id=$2 FOR UPDATE',[market,nmId])).rows[0];
-    if(old?.restoring)throw promoStopError('Сначала дождитесь возврата исходной цены.',409);
+    if(old?.restoring){
+      if(!allowRestoring)throw promoStopError('Сначала дождитесь возврата исходной цены.',409);
+      // A compact settings edit is independent of an already-triggered return.
+      // Preserve the original base, trigger, queue and upload ID until WB confirms it.
+      if(input.enabled===false){
+        await client.query('UPDATE wb_promo_stops SET enabled=false,updated_at=$3 WHERE market=$1 AND nm_id=$2',[market,nmId,now]);
+      }else{
+        const pref=await protectionFor(market,nmId,client);
+        if(pref.promoBlock)throw promoStopError('Сначала выключите «Не участвовать в акциях».',409);
+        const spec=promoStopSpec(input,old.base_price);
+        await client.query('UPDATE wb_promo_stops SET enabled=true,mode=$3,value=$4,min_price=$5,updated_at=$6 WHERE market=$1 AND nm_id=$2',
+          [market,nmId,spec.mode,spec.value,spec.minPrice,now]);
+      }
+      await history(client,market,nmId,'promo-stop',actor,{enabled:input.enabled!==false,mode:input.mode,value:input.value,restoring:true},now);
+      continue;
+    }
     if(input.enabled===false){
       await client.query('UPDATE wb_promo_stops SET enabled=false,updated_at=$3 WHERE market=$1 AND nm_id=$2',[market,nmId,now]);
     }else{
@@ -583,7 +598,7 @@ export async function saveWbCompactProtection(market,remoteIds,input,actor='owne
     if(ids.some(id=>!present.has(id)))throw promoStopError('Не все товары есть в последнем снимке WB. Обновите цены.',409);
     // An explicit removal of the block may allow changing the stop in the same save.
     if(manual||promo&&input.promoBlock===false)await applyProtection(market,ids,{...(manual?{manualPriceLock:false}:{}),...(promo&&input.promoBlock===false?{promoBlock:false}:{})},actor,client);
-    if(stop)await saveWbPromoStops(market,ids,input.stopPercent===null?{enabled:false}:{enabled:true,mode:'percent',value:input.stopPercent},actor,db,client);
+    if(stop)await saveWbPromoStops(market,ids,input.stopPercent===null?{enabled:false}:{enabled:true,mode:'percent',value:input.stopPercent},actor,db,client,{allowRestoring:true});
     if(week)await applyProtection(market,ids,{weekGuard:input.weekGuard},actor,client);
     if(promo&&input.promoBlock===true)await applyProtection(market,ids,{promoBlock:true},actor,client);
     if(week||promo||manual)await syncWbDiscountBlocks(market,Date.now(),client);
