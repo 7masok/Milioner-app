@@ -200,8 +200,10 @@ function paintWbQueryResults(){
   const unconfirmedLegacy=state==='error'&&e?.lastError==='WB не подтвердил текущий список минус-фраз';
   const waiting=['pending','checking','restore_pending','restore_checking'].includes(state)||unconfirmedLegacy;
   const retrying=waiting&&e?.lastError==='Временный сбой связи с WB · повторим';
-  const errorText=['fetch failed','This operation was aborted','The operation was aborted','The operation was aborted.'].includes(e?.lastError)?'Сбой связи с WB':e?.lastError;
-  const txt=retrying?e.lastError:waiting?'':state==='restore_error'?(e?.lastError?'':'Ошибка возврата'):state==='restored'?'Возвращён вручную · без авто':state==='confirmed'?'Исключён':state==='error'?(e?.lastError?'':'Ошибка исключения'):immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
+  const oldConnectionError=['fetch failed','This operation was aborted','The operation was aborted','The operation was aborted.'].includes(e?.lastError);
+  const errorText=oldConnectionError?'Сбой связи с WB · прежняя попытка не подтверждена':e?.lastError;
+  const verifying=waiting&&String(e?.lastError||'').startsWith('WB не подтвердил текущий список минус-фраз:');
+  const txt=retrying?e.lastError:verifying?(state.startsWith('restore_')?'Сверка с WB · возврат не подтверждён':'Сверка с WB · исключение не подтверждено'):waiting?'':state==='restore_error'?(e?.lastError?'':'Ошибка возврата'):state==='restored'?'Возвращён вручную · без авто':state==='confirmed'?'Исключён':state==='error'?(e?.lastError?'':'Ошибка исключения'):immune?'<b style="color:#087355" title="После заказа '+n(row.sinceOrder)+' показов">🛡 Иммунитет · '+n(row.remaining)+' пок. осталось</b>':labels[row.state];
   const spend=n(row.spend)+(row.spend==null?'':row.currency==='KZT'?' ₸':row.currency?' '+esc(row.currency):'');
   const stats=[['Показы','Пок.',row.views],['Клики','Кл.',row.clicks],['Корзины','Корз.',row.cartAdds],['Заказы','Зак.',row.orders]].map(([label,short,value])=>'<span title="'+label+'" aria-label="'+label+': '+n(value)+'">'+short+'<b>'+n(value)+'</b></span>').join('');
   const metrics=[row.sinceOrder==null||immune?'':'После заказа '+n(row.sinceOrder)+' пок.',row.clickPercent==null?'':'CTR '+n(row.clickPercent)+'%',row.percent==null?'':'Корз. '+n(row.percent)+'% от '+(basis==='показов'?'пок.':'кл.')].filter(Boolean).map(t=>'<span class="muted">'+t+'</span>').join('');
