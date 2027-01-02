@@ -148,9 +148,9 @@ test('mass protection edits one atomic transaction; untouched fields, manual loc
   stops=await all('wb_promo_stops');prefs=await all('wb_price_protection');
   assert.deepEqual(stops.map(r=>Number(r.min_price)),[700,350]);assert.deepEqual(prefs.map(r=>[r.market,r.manual_price_lock,r.promo_block,r.week_guard]),[['WB',true,false,false],['WB',false,false,false],['WB2',true,true,true]]);
   await f.pg.query("UPDATE wb_promo_stops SET restoring=true WHERE market='WB' AND nm_id=2");
-  const before=await all('wb_promo_stops'),beforePrefs=await all('wb_price_protection');
-  await assert.rejects(saveWbCompactProtection('WB',[1,2],{stopPercent:10,weekGuard:true,promoBlock:false},'fixture',f.db),/возврата/);
-  assert.deepEqual(await all('wb_promo_stops'),before);assert.deepEqual(await all('wb_price_protection'),beforePrefs);
+  await saveWbCompactProtection('WB',[1,2],{stopPercent:10,weekGuard:true,promoBlock:false},'fixture',f.db);
+  assert.deepEqual((await all('wb_promo_stops')).map(r=>[Number(r.min_price),r.restoring]),[[900,false],[450,true]]);
+  assert.deepEqual((await all('wb_price_protection')).map(r=>r.week_guard),[true,true,true]);
   await assert.rejects(saveWbCompactProtection('WB',[1],{stopPercent:10,promoBlock:true},'fixture',f.db),/Без акций/);
   await assert.rejects(saveWbCompactProtection('WB',[1,3],{weekGuard:true},'fixture',f.db),/снимке/);
   await f.pg.query("UPDATE wb_promo_stops SET restoring=false WHERE market='WB'");
@@ -158,6 +158,31 @@ test('mass protection edits one atomic transaction; untouched fields, manual loc
   await saveWbCompactProtection('WB',[1,2],{stopPercent:0},'fixture',f.db);assert.deepEqual((await all('wb_promo_stops')).map(r=>Number(r.min_price)),[1000,500]);
   await assert.rejects(saveWbCompactProtection('WB',[1],{manualPriceLock:true},'fixture',f.db),/Выберите изменение/);
   await saveWbCompactProtection('WB',[1],{manualPriceLock:false},'fixture',f.db);assert.deepEqual((await all('wb_price_protection')).map(r=>r.manual_price_lock),[false,false,true]);
+ }finally{await f.pg.close()}
+});
+
+test('compact stop save updates all 23 selected items including a restoring one without replacing the active WB upload',async()=>{
+ const f=await fixture();try{
+  const ids=Array.from({length:23},(_,i)=>i+1),rows=ids.map(remoteId=>({remoteId:String(remoteId),price:350,discount:0}));
+  await f.pg.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows})]);
+  await saveWbPromoStops('WB',ids,{mode:'percent',value:20},'fixture',f.db);
+  await f.pg.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows:rows.map(r=>r.remoteId==='2'?{...r,price:300,discount:30}:r)})]);
+  await syncWbPromoStops('WB',123,f.db);
+  await f.pg.query("UPDATE wb_price_update_queue SET status='sent',upload_id=42 WHERE market='WB' AND nm_id=2");
+  const queue=async()=>(await f.pg.query("SELECT * FROM wb_price_update_queue WHERE market='WB' AND nm_id=2")).rows[0];
+  const before=await queue();assert.equal(before.upload_id,42);
+  assert.equal((await saveWbCompactProtection('WB',ids,{stopPercent:30,weekGuard:true},'fixture',f.db)).count,23);
+  const stops=(await f.pg.query("SELECT * FROM wb_promo_stops WHERE market='WB' ORDER BY nm_id")).rows;
+  assert.equal(stops.length,23);assert.ok(stops.every(r=>r.enabled&&Number(r.value)===30&&Number(r.base_price)===350&&Math.abs(Number(r.min_price)-245)<1e-6));
+  assert.equal(stops[1].restoring,true);assert.equal(Number(stops[1].triggered_at),123);assert.deepEqual(await queue(),before);
+  await saveWbCompactProtection('WB',[2],{stopPercent:null},'fixture',f.db);
+  let stop=(await f.pg.query("SELECT * FROM wb_promo_stops WHERE market='WB' AND nm_id=2")).rows[0];
+  assert.equal(stop.enabled,false);assert.equal(stop.restoring,true);assert.deepEqual(await queue(),before);
+  await f.pg.query("UPDATE wb_price_snapshots SET payload=$1 WHERE market='WB'",[JSON.stringify({rows})]);
+  await f.pg.query("DELETE FROM wb_price_update_queue WHERE market='WB' AND nm_id=2");
+  await syncWbPromoStops('WB',456,f.db);
+  stop=(await f.pg.query("SELECT * FROM wb_promo_stops WHERE market='WB' AND nm_id=2")).rows[0];
+  assert.equal(stop.restoring,false);assert.equal(stop.enabled,false);assert.equal(await queue(),undefined);
  }finally{await f.pg.close()}
 });
 
