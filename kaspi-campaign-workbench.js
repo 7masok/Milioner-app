@@ -1435,7 +1435,7 @@
     const rows=items=>items.map(test=>{
       const label=test.kind==='bid'?'Ставка':test.priceTestKind==='random'?'Случайный'
         :test.priceTestKind==='opposite'?'Повторный: −10%':test.mandatory||test.priceTestKind==='mandatory'?'Обязательный':'Цена';
-      const status=test.kind==='bid'?'Ставка применена':test.fetchedAt?'Kaspi забрал прайс':'Цена в прайсе «Склада»';
+      const status=['stock-guard','stock-guard-window'].includes(test.decision?.reason)?'Остановлен защитой запаса · без вывода':test.kind==='bid'?'Ставка применена':test.fetchedAt?'Kaspi забрал прайс':'Цена в прайсе «Склада»';
       return '<div class="kaw-test-daily"><b>'+esc(prod(String(test.productId))?.name||test.name||('Товар '+test.productId))+'</b>'
         +'<small>'+esc(weekDate.format(test.startedAt)+' · '+testHistoryTime.format(test.startedAt)+' · '+label)+'</small>'
         +'<span>'+esc(cash(test.before)+' → '+cash(test.after))+'</span><small>'+esc(status)+'</small></div>';
@@ -1452,7 +1452,7 @@
   function profitTableHtml(at){
     const periods=profitTablePeriods(at),from=periods[5].from,to=periods[0].to;
     const snapshot=data?.from===from&&data?.to===to?data.orders:null;
-    const refs=[from,to,snapshot,state.kaspiAdExpenses,state.products,state.settings.kaspiWeeklyReports,state.settings.kaspiPriceTests,confirmedAdDays,bidChanges,bidObservations];
+    const refs=[from,to,snapshot,state.kaspiAdExpenses,state.products,state.settings.kaspiWeeklyReports,state.settings.kaspiPriceTests,state.settings.kaspiStockGuardRisks,state.settings.kaspiStockBidGuards,state.settings.kaspiStockGuardWindows,confirmedAdDays,bidChanges,bidObservations];
     if(!profitTableMemo||refs.some((x,i)=>x!==profitTableMemo.refs[i]))profitTableMemo={refs,weeks:profitTableModel(periods,snapshot)};
     const weeks=profitTableMemo.weeks;
     const heading='<div class="kaw-overview"><b>Таблица · текущая и 4 прошлые недели</b><span>'+esc(weekDate.formatRange(dayStart(periods[4].from),dayStart(to)))+'</span></div>';
@@ -1558,6 +1558,14 @@
       const outOfStock=Boolean(stockBadge(prod(id))),priceTest=priceTests.get(id);
       const meter=priceTest?' style="--ka-test-fill:'+priceTest.fill+'%" title="'+esc(priceTest.detail)+'"':'';
       const testBadge=priceTest?'<small class="kaw-test-badge kaw-test-meter"'+meter+'>Тест · '+esc(priceTest.label)+'</small>':'';
+      const stockHolds=Object.values(state.settings?.kaspiStockBidGuards||{}).filter(row=>row.productId===id);
+      const shortage=state.settings?.kaspiStockGuardRisks?.[id];
+      const guardedWindows=state.settings?.kaspiStockGuardWindows?.[id]||[];
+      const contaminated=guardedWindows.filter(w=>w.startedAt<at&&(!w.endedAt||w.endedAt>dayStart(iso(at))-28*DAY));
+      const stockGuardBadge=stockHolds.length||shortage?'<small class="kaw-test-badge" title="'+esc(
+        (shortage?shortage.available+' шт. · '+value(shortage.daily)+' шт./день. ':'')+'Автоматические тесты цены и ставки исключены. '+(stockHolds.find(row=>row.lastError)?.lastError||''))+'">'
+        +esc(stockHolds.some(row=>row.lastError)?'Запас · ошибка':stockHolds.some(row=>row.phase==='manual')?'Запас · ручная ставка':stockHolds.some(row=>row.phase==='restoring')?'Запас · возврат ставки':stockHolds.length&&stockHolds.every(row=>row.phase==='held')?'Запас · 3 ₸':'Запас · ждём сверку')+'</small>':contaminated.length?'<small class="kaw-test-badge">После защиты · ждём данные</small>':'';
+
       const delta=profitComparison(current,base);
       const tone=change=>change?.difference>0?'up':change?.difference<0?'down':'flat';
       const live=liveBids.get(id),keys=scope.get(id);
@@ -1596,13 +1604,16 @@
         return '<div class="kaw-profit-week '+tone(diff)+'" role="row">'+cells.map((v,k)=>'<div role="cell"'+(k===10&&period.current&&priceTest?' class="kaw-test-cell kaw-test-meter"'+meter:'')+'><small>'+profitTableLabels[k]+'</small>'+v+'</div>').join('')+'</div>';
       }).join('');
       return '<details class="kaw-profit-item'+(outOfStock?' kaw-profit-out':'')+'" data-ka-profit-item="'+esc(id)+'"'+(profitTableOpened.has(id)?' open':'')+'><summary>'
-        +rank+'<div class="kaw-profit-name"'+(outOfStock?' aria-label="'+esc(itemName(id)+' · Нет в наличии')+'"':'')+'><b>'+esc(itemName(id))+'</b>'+testBadge+'</div><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
+        +rank+'<div class="kaw-profit-name"'+(outOfStock?' aria-label="'+esc(itemName(id)+' · Нет в наличии')+'"':'')+'><b>'+esc(itemName(id))+'</b>'+testBadge+stockGuardBadge+'</div><span>'+ (current?.profit==null?'—':'≈ '+esc(cash(current.profit))+(current.preliminary?'<em class="kaw-profit-provisional">предв.</em>':''))+'</span>'
         +'<span class="kaw-change '+tone(delta)+'">'+esc(profitComparisonText(delta))+'</span><span>'+currentBid+currentBidLabel+'</span></summary>'
         +((decisions.get(id)||[]).map(plan=>{
           const known=number(plan.profitBefore)!=null&&number(plan.profitAfter)!=null&&number(plan.delta)!=null;
           return '<p class="kaw-note'+(plan.red?' kaw-negative':'')+'"><b>Решение по ставке:</b> '+esc(plan.reason)
             +(known?' · '+esc(cash(plan.profitBefore)+' → '+cash(plan.profitAfter)+' с учётом сопутствующих заказов'):'')+'</p>';
         }).join(''))
+        +(guardedWindows.length?'<p class="kaw-note"><b>Периоды защиты запаса:</b> '+guardedWindows.slice(-3).map(w=>
+          esc(dateTime.format(w.startedAt)+' — '+(w.endedAt?dateTime.format(w.endedAt):'сейчас'))).join(' · ')+
+          '. Продажи видны в отчётах, но не используются для автоматических решений. '+(contaminated.length?'Ждём чистого периода.':'')+'</p>':'')
         +'<p class="kaw-profit-swipe">Листай вбок, чтобы увидеть все колонки</p>'
         +'<div class="kaw-profit-scroll" tabindex="0" role="region" aria-label="Прокрутка таблицы" data-ka-profit-scroll="'+esc(id)+'">'
         +'<div class="kaw-profit-grid" role="table" aria-label="Текущая и четыре прошлые недели: '+esc(itemName(id))+'"><div class="kaw-profit-header" role="row">'+profitTableLabels.map(label=>'<b role="columnheader">'+label+'</b>').join('')+'</div>'+details+'</div></div></details>';

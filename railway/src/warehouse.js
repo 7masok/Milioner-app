@@ -218,9 +218,14 @@ warehouseRouter.put('/warehouse-state', requireTrustedOrigin, requireWritesEnabl
       // delete them.
       state.reservations = serverReservations;
       state.settings ||= {};
-      for (const field of ['kaspiWeeklyReports','kaspiWeeklyRun','kaspiDailyPriceRun','kaspiCapBidTests','kaspiCapBidRun','kaspiAutomationCampaigns']) {
+      for (const field of ['kaspiWeeklyReports','kaspiWeeklyRun','kaspiDailyPriceRun','kaspiCapBidTests','kaspiCapBidRun','kaspiAutomationCampaigns','kaspiStockGuardRisks','kaspiStockBidGuards','kaspiStockGuardScanAt','kaspiStockGuardWindows']) {
         if (Object.hasOwn(previousStored.settings || {},field)) state.settings[field]=previousStored.settings[field];
         else delete state.settings[field];
+      }
+      for(const [id,test] of Object.entries(previousStored.settings?.kaspiPriceTests||{})){
+        if(!test?.automatic||!['stock-guard','stock-guard-window'].includes(test.decision?.reason))continue;
+        const candidate=state.settings.kaspiPriceTests?.[id];
+        if(!candidate||candidate.startedAt===test.startedAt)(state.settings.kaspiPriceTests||={})[id]=test;
       }
       preserveKaspiContents(previousStored,state);
       // Routine saves omit movements when the audit trail did not change.
