@@ -11,6 +11,7 @@ import {kaspiFeedRows, kaspiStockFeedStatus} from './stock.js';
 import {listKaspiPrices} from './prices.js';
 import {persistWarehouseProducts} from './warehouse-products.js';
 import {readPriceStockHistory} from './kaspi-price-stock-history.js';
+import {runKaspiStockGuard,stockGuardBlocked,stockGuardContaminated} from './kaspi-stock-bid-guard.js';
 
 const DAY = 86400000;
 const OFFSET = 18000000;
@@ -38,7 +39,7 @@ async function warehouseEdit(edit) {
 
 async function checkedBid(bid,now,{legacy=false}={}){
   const settings=readPayload((await pool.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]||{payload:{}}).settings||{};
-  if(!optedIn(settings,bid)||testBlocksProduct(settings.kaspiPriceTests?.[bid.productId],now)
+  if(!optedIn(settings,bid)||stockGuardBlocked(settings,bid.productId)||(bid.weekStart&&stockGuardContaminated(settings,bid.productId,bid.weekStart-14*DAY,bid.weekStart))||testBlocksProduct(settings.kaspiPriceTests?.[bid.productId],now)
     ||settings.kaspiWeeklyPriceDraft?.productId===bid.productId||(!legacy&&hasOpenBidTest(settings,bid.productId)))return {ok:true,skipped:true};
   const row=(await kaspiFeedRows()).find(row=>row.productId===bid.productId);
   if(!(row?.stock>0))return {ok:true,skipped:true};
@@ -91,6 +92,29 @@ function savePriceDecision(settings,test,decision) {
   if(report?.priceTest?.startedAt===test.startedAt&&report.priceTest.productId===test.productId)report.priceTest.decision=decision;
 }
 
+// A stock protection interval invalidates any in-flight automatic experiment.
+// Keep the current price, do not roll it back or evaluate the distorted results.
+export function stopKaspiStockTests(settings,now){
+ let changed=false;
+ for(const test of Object.values(settings.kaspiPriceTests||{})){
+  if(test.automatic&&!test.decision&&!test.stoppedAt&&stockGuardBlocked(settings,test.productId)){
+   savePriceDecision(settings,test,{at:now,winner:test.restoredAt?(test.cycleBase?.price??test.before):test.after,applied:false,inconclusive:true,reason:'stock-guard'});
+   changed=true;
+  }
+ }
+ for(const list of Object.values(settings.kaspiCapBidTests||{})){
+  const test=list.at(-1);
+  if(test&&!test.decision&&stockGuardBlocked(settings,test.productId)){
+   test.decision={at:now,bid:test.startedAt?test.after:test.before,reason:'stock-guard'};changed=true;
+  }
+ }
+ const run=settings.kaspiWeeklyRun;
+ if(Array.isArray(run?.bids)&&!run.completed){
+  const bids=run.bids.filter(row=>!stockGuardBlocked(settings,row.productId));
+  if(bids.length!==run.bids.length){run.bids=bids;changed=true}
+ }
+ return changed;
+}
 // A failed raise and its follow-up share the same original benchmark. The
 // decision, price write and new stage are committed in the same transaction.
 export async function reconcilePriceCycle(settings,current,outcome,now,{baseline,lower,applyPrice}) {
@@ -126,14 +150,14 @@ export async function reconcilePriceCycle(settings,current,outcome,now,{baseline
 async function finishTests(settings, connection, now, db) {
   let feedStatus;
   for (const test of Object.values(settings.kaspiPriceTests || {})) {
-    if (!test.automatic || test.retryAt>now || test.stoppedAt || test.decision) continue;
+    if (!test.automatic || test.retryAt>now || test.stoppedAt || test.decision || stockGuardBlocked(settings,test.productId)) continue;
     if(test.exposureTracked&&!test.fetchedAt&&optedIn(settings,test)){
       feedStatus ||= await kaspiStockFeedStatus();
       if(feedStatus.lastFetchedAt>test.startedAt&&!feedStatus.missingOffers.some(offer=>String(offer.productId)===test.productId)){
         const fetchedAt=feedStatus.lastFetchedAt;
         await warehouseEdit(latest=>{
           const current=latest.kaspiPriceTests?.[test.productId];
-          if(!current||current.startedAt!==test.startedAt||current.decision||current.stoppedAt||!optedIn(latest,current))return false;
+          if(!current||current.startedAt!==test.startedAt||current.decision||current.stoppedAt||!optedIn(latest,current)||stockGuardBlocked(latest,current.productId))return false;
           current.fetchedAt=fetchedAt;
           return true;
         });
@@ -141,6 +165,10 @@ async function finishTests(settings, connection, now, db) {
       continue;
     }
     const {baseline,exposureStart,end}=priceTestWindows(test);
+    if(stockGuardContaminated(settings,test.productId,baseline,end)){
+      await warehouseEdit(latest=>{const current=latest.kaspiPriceTests?.[test.productId];if(!current||current.startedAt!==test.startedAt||current.decision)return false;savePriceDecision(latest,current,{at:now,winner:current.after,applied:false,inconclusive:true,reason:'stock-guard-window'});return true});
+      continue;
+    }
     if(optedIn(settings,test)&&now<end)continue;
     const from=iso(baseline), to=iso(end-DAY);
     const days=new Set(connection.confirmedDays);
@@ -169,7 +197,7 @@ async function finishTests(settings, connection, now, db) {
 
     await warehouseEdit(async (latest,client) => {
       const current = latest.kaspiPriceTests?.[test.productId];
-      if (!current || current.startedAt !== test.startedAt || current.decision || current.stoppedAt) return false;
+      if (!current || current.startedAt !== test.startedAt || current.decision || current.stoppedAt || stockGuardBlocked(latest,current.productId)) return false;
       if (!current.campaignId || !optedIn(latest,current)) {
         savePriceDecision(latest,current,{at:now,winner:current.after,applied:false,inconclusive:true,reason:'automation-disabled'});
         return true;
@@ -341,6 +369,7 @@ async function campaignEntries(report,connection,from,to,settings,now) {
   return {entries,campaignsByProduct};
 }
 
+const mandatoryAlreadyTested=test=>Boolean(test?.mandatory&&!['stock-guard','stock-guard-window'].includes(test.decision?.reason));
 function dailyRun(settings,kind) {
   const saved=settings.kaspiDailyPriceRun;
   return saved?.[kind]??(kind==='mandatory'&&saved?.day&&!('mandatory' in saved)&&!('random' in saved)?saved:null);
@@ -370,7 +399,7 @@ function hasCurrentWeeklyBid(settings,id,now){
 }
 export async function startDailyTest(settings,price,accountId,now,applyPrice) {
   const id=price.productId;
-  if(dailySlotTaken(settings,now,price.priceTestKind)||testBlocksProduct(settings.kaspiPriceTests?.[id],now)
+  if(stockGuardBlocked(settings,id)||stockGuardContaminated(settings,id,midnight(now)-28*DAY,midnight(now))||dailySlotTaken(settings,now,price.priceTestKind)||testBlocksProduct(settings.kaspiPriceTests?.[id],now)
     ||hasOpenBidTest(settings,id)||hasCurrentWeeklyBid(settings,id,now)||settings.kaspiWeeklyPriceDraft?.productId===id
     ||(price.campaignId && !optedIn(settings,{accountId,campaignId:price.campaignId}))||!await applyPrice())return null;
   const test={productId:id,name:price.name,before:price.price,after:price.nextPrice??price.metrics.testPriceFloor,
@@ -512,7 +541,7 @@ async function runDailyPrice(settings,connection,now,db) {
         byProduct.set(id,group);
       }
     }
-    const blocked=(latest,id)=>testBlocksProduct(latest.kaspiPriceTests?.[id],now)
+    const blocked=(latest,id)=>stockGuardBlocked(latest,id)||stockGuardContaminated(latest,id,start-28*DAY,start)||testBlocksProduct(latest.kaspiPriceTests?.[id],now)
       ||hasOpenBidTest(latest,id)||hasCurrentWeeklyBid(latest,id,now)||latest.kaspiWeeklyPriceDraft?.productId===id;
     const canRetest=(latest,row)=>{
       const prior=latest.kaspiPriceTests?.[row.productId];
@@ -522,17 +551,17 @@ async function runDailyPrice(settings,connection,now,db) {
     for(const group of byProduct.values()){
       if(group.length!==1){for(const row of group)skip(row,'multiple-ad-offers');continue;}
       const row=group[0],id=row.productId,orders=report.priceOrderCounts.get(id)??0;
-      const reason=blocked(settings,id)?'active-test-or-weekly-bid':!canRetest(settings,row)?'retest-guard'
+      const reason=stockGuardBlocked(settings,id)?'stock-guard':stockGuardContaminated(settings,id,start-28*DAY,start)?'stock-guard-window':blocked(settings,id)?'active-test-or-weekly-bid':!canRetest(settings,row)?'retest-guard'
         :[...(historical.get(id)||[])].some(key=>key!==connection.accountId+':'+row.campaignId)?'multiple-historical-campaigns':null;
       if(reason){skip(row,reason,orders);continue;}
       entries.push(row);
     }
     const low=entries.filter(row=>(report.priceOrderCounts.get(row.productId)??0)<4
-      &&!settings.kaspiPriceTests?.[row.productId]?.mandatory);
+      &&!mandatoryAlreadyTested(settings.kaspiPriceTests?.[row.productId]));
     const inStock=claimed.includes('mandatory')?await readPriceStockHistory(db,low.map(row=>row.productId),from,day,start,now):new Set();
     const plans=pickDailyPriceCandidates({entries,inStock,orderCounts:report.priceOrderCounts,
       mandatory:claimed.includes('mandatory'),random:claimed.includes('random'),onSkip:skip,
-      mandatoryExcluded:new Set(entries.filter(row=>settings.kaspiPriceTests?.[row.productId]?.mandatory).map(row=>row.productId))});
+      mandatoryExcluded:new Set(entries.filter(row=>mandatoryAlreadyTested(settings.kaspiPriceTests?.[row.productId])).map(row=>row.productId))});
     logSkips();
 
     for(const kind of claimed){
@@ -543,7 +572,7 @@ async function runDailyPrice(settings,connection,now,db) {
         if(!Object.entries(latest.kaspiAutomationCampaigns||{}).some(([key,on])=>on===true&&key.startsWith(connection.accountId+':')))return false;
         if(price){
           const id=price.productId;
-          if(blocked(latest,id)||!canRetest(latest,price)||(kind==='mandatory'&&latest.kaspiPriceTests?.[id]?.mandatory))return false;
+          if(blocked(latest,id)||!canRetest(latest,price)||(kind==='mandatory'&&mandatoryAlreadyTested(latest.kaspiPriceTests?.[id])))return false;
           started=await startDailyTest(latest,price,connection.accountId,now,async ()=>{
             const available=(await kaspiFeedRows(client)).find(row=>row.productId===id&&row.sku===price.sku);
             return available?.stock>0&&setTestPrice(client,id,price.price,price.nextPrice,price.metrics.cost);
@@ -590,7 +619,7 @@ export function firstThirtyBidCandidate(row, history, monday) {
   return monday && row.stock>0 && row.price>0 && m.bid>=3 && m.bid<30
     && m.bidProposal?.testBid===30 && !m.totalPreliminary && m.totalProfit>0
     && m.totalProfit>(30-(m.cpc??0))*m.clicks
-    && !history?.some(test=>test.kind==='first30'&&test.startedAt);
+    && !history?.some(test=>test.kind==='first30'&&test.startedAt&&!['stock-guard','stock-guard-window'].includes(test.decision?.reason));
 }
 
 export function capBidWinner(test, outcome) {
@@ -700,7 +729,10 @@ async function runCapBidTests(settings,connection,now,client) {
   };
   for(const list of Object.values(settings.kaspiCapBidTests||{})){
     const test=list.at(-1);
-    if(!test||test.decision)continue;
+    if(!test||test.decision||stockGuardBlocked(settings,test.productId))continue;
+    if(stockGuardContaminated(settings,test.productId,midnight(test.startedAt||now)-14*DAY,now)){
+      checked=true;await updateCapBidTest(test,{decision:{at:now,bid:test.startedAt?test.after:test.before,reason:'stock-guard-window'}});continue;
+    }
     if(!test.startedAt||!optedIn(settings,test)){
       checked=true;
       await updateCapBidTest(test,{decision:{at:now,bid:test.startedAt?test.after:test.before,reason:'automation-disabled'}});
@@ -711,7 +743,7 @@ async function runCapBidTests(settings,connection,now,client) {
 
 export async function runKaspiWeekly(client, now = Date.now()) {
   const period=kaspiReportWeek(now), {week}=period;
-  const settings = readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0] || {payload:{}}).settings || {};
+  let settings = readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0] || {payload:{}}).settings || {};
   const previous=settings.kaspiWeeklyReports?.[week];
   let connection;
   try {
@@ -719,6 +751,14 @@ export async function runKaspiWeekly(client, now = Date.now()) {
   } catch(error) {
     await recordWeeklyFailure(period,now,previous,error);
     throw error;
+  }
+  try{
+    await runKaspiStockGuard({db:client,settings,connection,now,edit:warehouseEdit,marketing:kaspiMarketingService,stopTests:stopKaspiStockTests});
+    settings=readPayload((await client.query('SELECT payload FROM warehouse_state WHERE id=1')).rows[0]||{payload:{}}).settings||{};
+  }catch(error){
+    // Never optimize prices or bids if this cycle could not establish the guard.
+    console.warn('KASPI_STOCK_GUARD_ERROR',String(error.message).slice(0,180));
+    return;
   }
   if(connection.connected&&!connection.reconnect){
     try {await finishTests(settings,connection,now,client);
@@ -758,7 +798,8 @@ export function buildWeeklyBidPlans({entries,campaignsByProduct,report,compariso
     const {productId,sku,accountId,campaignId,metrics,stock,price}=row;
     const previous=before.get(productId),current=after.get(productId);
     const profitBefore=previous?.automationProfit,profitAfter=current?.automationProfit;
-    const hold=report.automationIncomplete?report.automationIssues.globalReasons.join('; ')
+    const week=kaspiReportWeek(now).week;
+    const hold=stockGuardBlocked(settings,productId)?'Защита запаса 7 дней':stockGuardContaminated(settings,productId,week-14*DAY,week)?'Период защиты запаса: сравнение недостоверно':report.automationIncomplete?report.automationIssues.globalReasons.join('; ')
       :!comparison?'Нет подтверждённых данных предыдущей недели'
       :comparison.automationIncomplete?comparison.automationIssues.globalReasons.join('; ')
       :current?.automationHold||previous?.automationHold
