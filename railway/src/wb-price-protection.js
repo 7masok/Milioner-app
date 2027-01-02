@@ -8,6 +8,8 @@ import { readWb3Inventory } from './wb3-inventory.js';
 import { asyncRoute, requireTrustedOrigin, requireWritesEnabled } from './http.js';
 import { hydrateWarehouseProducts } from './warehouse-products.js';
 import { hydrateWarehouseReservations } from './warehouse-reservations.js';
+import { hydrateWarehousePurchases } from './warehouse-purchases.js';
+import { warehouseQty } from './fbo-warehouse/core.js';
 
 export const wbPriceProtectionRouter = express.Router();
 wbPriceProtectionRouter.use(requireTrustedOrigin);
@@ -40,7 +42,7 @@ export function wb3ProtectionStock(snapshot,nmId,now=Date.now()){
   if(!item)return 0; // A completed, unfiltered inventory snapshot covers every WB warehouse.
   return Number.isSafeInteger(item.quantity)&&item.quantity>=0?item.quantity:null;
 }
-async function warehouseAvailability(client=pool){
+async function warehouseAvailability(client=pool,{includeWarehouse=false}={}){
   let state={};
   state=await hydrateWarehouseReservations(client,state);
   state=await hydrateWarehouseProducts(client,state);
@@ -58,6 +60,21 @@ async function warehouseAvailability(client=pool){
     const id=cleanText(product?.id);if(!id)continue;
     reserved.set(id,reservations.reduce((sum,row)=>sum+Math.max(0,number(row?.qty))*unitsInside(row?.productId,id),0));
   }
+  // The weekly discount guard can replenish its sale stock from arrived lots.
+  // Keep ordinary sale availability (including the zero-stock guard) unchanged.
+  const warehouse=new Map();
+  if(includeWarehouse){
+    state=await hydrateWarehousePurchases(client,state);
+    for(const lot of state.purchases||[]){
+      const id=cleanText(lot.productId);
+      if(byId.has(id))warehouse.set(id,(warehouse.get(id)||0)+warehouseQty(lot));
+    }
+    for(const row of reservations){
+      if(row.source!=='FBO')continue;
+      const id=cleanText(row.productId);
+      warehouse.set(id,(warehouse.get(id)||0)-Math.max(0,number(row.warehouseQty)));
+    }
+  }
   const cache=new Map();
   function amount(productId,seen=new Set()){
     const id=cleanText(productId);if(!id||!byId.has(id)||seen.has(id))return null;
@@ -69,7 +86,7 @@ async function warehouseAvailability(client=pool){
       if(values.some(item=>item===null)){cache.set(id,null);return null;}
       value=Math.max(0,Math.floor(Math.min(...components.map((part,index)=>values[index]/part.qty))));
     }else if(product?.stock==null||String(product.stock).trim()===''||!Number.isFinite(Number(product.stock)))value=null;
-    else value=Math.max(0,Math.floor(Number(product.stock)-number(reserved.get(id))));
+    else value=Math.max(0,Math.floor(Number(product.stock)-number(reserved.get(id))+number(warehouse.get(id))));
     cache.set(id,value);return value;
   }
   return {byId,amount};
@@ -609,7 +626,8 @@ export async function syncWeekGuard(market,now,client){
   const days=Math.max(25,Math.min(180,Number(settings.purchaseCoverDays)||25));
   const today=Math.floor((now+5*3600000)/86400000)*86400000-5*3600000;
   const start=today-(days-1)*86400000,earliest=today-364*86400000;
-  const inv=await warehouseAvailability(client),fbo=await protectionFbo(market,'both',client);
+  const source=await readWbGuardSource(client,market,config.storeProfile);
+  const inv=await warehouseAvailability(client,{includeWarehouse:true}),fbo=source==='fbs'?()=>0:await protectionFbo(market,'both',client);
   const rows=new Map((await priceRows(market,client)).map(r=>[String(r.remoteId),r]));
   const variants=new Map();
   for(const [pid,p] of inv.byId){
@@ -619,7 +637,6 @@ export async function syncWeekGuard(market,now,client){
     variants.get(key).add(pid);
   }
   // Own-warehouse stock movements cannot establish the history of WB FBO.
-  const source=await readWbGuardSource(client,market,config.storeProfile);
   const stockHistory=new Map();
   if(source==='fbs'){
     const wanted=[...new Set(prefs.flatMap(p=>[...(variants.get(String(p.id))||new Set([cleanText(rows.get(String(p.id))?.productId)]))]))].filter(id=>id&&inv.byId.has(id)&&!parts(inv.byId.get(id)).length);

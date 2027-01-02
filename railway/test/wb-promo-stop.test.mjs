@@ -257,6 +257,7 @@ test('weekly worker subtracts reservations, ignores stale stock and expired orde
  INSERT INTO warehouse_state VALUES(1,'{"settings":{"purchaseCoverDays":37}}');
  CREATE TABLE warehouse_products(id text,name text,payload jsonb);
  CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
+ CREATE TABLE warehouse_purchases(id text,purchase_date bigint,payload jsonb);
  CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
  CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
  INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
@@ -294,6 +295,7 @@ test('same product in two stores, only WB2 lacks seven days',async()=>{
  INSERT INTO warehouse_state VALUES(1,'{"settings":{"purchaseCoverDays":37}}');
  CREATE TABLE warehouse_products(id text,name text,payload jsonb);
  CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
+ CREATE TABLE warehouse_purchases(id text,purchase_date bigint,payload jsonb);
  CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
  CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
  INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":7}');
@@ -319,5 +321,64 @@ test('same product in two stores, only WB2 lacks seven days',async()=>{
  assert.equal((await c.query("SELECT * FROM wb_price_update_queue WHERE market='WB2'")).rows.length,0);
  const pref=(await c.query("SELECT * FROM wb_price_protection WHERE market='WB2'")).rows[0];
  assert.equal(pref.week_guard,true);assert.equal(pref.week_check.low,false);
+ }finally{await f.pg.close()}
+});
+
+test('weekly discount guard includes only free arrived warehouse lots, excludes transit and FBO reserve, and avoids double counting released lots',async()=>{
+ const f=await fixture(),now=Date.now();
+ try{
+  const c=await f.db.connect();
+  await f.pg.exec(`CREATE TABLE warehouse_state(id integer,payload jsonb);
+  INSERT INTO warehouse_state VALUES(1,'{"settings":{"purchaseCoverDays":37}}');
+  CREATE TABLE warehouse_products(id text,name text,payload jsonb);
+  CREATE TABLE warehouse_reservations(id text,reservation_date bigint,payload jsonb);
+  CREATE TABLE warehouse_purchases(id text,purchase_date bigint,payload jsonb);
+  CREATE TABLE warehouse_movements(product_id text,movement_date bigint,payload jsonb);
+  CREATE TABLE marketplace_order_lines(market text,raw_json jsonb,qty integer,status text,state text,creation_date bigint);
+  CREATE TABLE IF NOT EXISTS wb_stock_snapshots(market text,payload jsonb,fetched_at bigint,last_error text);
+  INSERT INTO warehouse_products VALUES('a','A','{"id":"a","stock":8}');
+  INSERT INTO warehouse_reservations VALUES('r',0,'{"id":"r","qty":2,"productId":"a","active":true}');
+  INSERT INTO warehouse_reservations VALUES('f',0,'{"id":"f","source":"FBO","qty":0,"warehouseQty":5,"productId":"a","active":true}');
+  INSERT INTO warehouse_reservations VALUES('inactive',0,'{"id":"inactive","source":"FBO","qty":0,"warehouseQty":99,"productId":"a","active":false}');
+  INSERT INTO warehouse_purchases VALUES('received',0,'{"id":"received","productId":"a","status":"received","qty":100}');
+  INSERT INTO warehouse_purchases VALUES('arrived',0,'{"id":"arrived","productId":"a","status":"at_warehouse","qty":20,"warehouseWrittenOffQty":3}');
+  INSERT INTO warehouse_purchases VALUES('in-transit',0,'{"id":"in-transit","productId":"a","status":"to_me","qty":100}');
+  INSERT INTO warehouse_purchases VALUES('other',0,'{"id":"other","productId":"b","status":"at_warehouse","qty":100}');
+  INSERT INTO wb_price_protection(market,nm_id,week_guard) VALUES('WB',1,true);
+  INSERT INTO wb_store_stock_guard(store_id,source,updated_at) VALUES('WB1','fbs',1),('WB3','fbs',1);
+  INSERT INTO marketplace_order_lines VALUES('WB','{"order":{"nmId":1}}',74,'sold','',${now-1});
+  UPDATE wb_price_snapshots SET payload='{"rows":[{"remoteId":"1","productId":"a","discount":15}]}' WHERE market='WB'`);
+  // FBS-only never waits for an unrelated/missing FBO snapshot.
+  await syncWeekGuard('WB',now,c);await syncWbDiscountBlocks('WB',now,c);
+  let p=await f.one('wb_price_protection');
+  assert.equal(p.week_check.stock,18); // 8 - 2 + 20 - 3 - 5
+  assert.equal(p.week_check.low,false);
+  assert.equal(await f.one('wb_price_update_queue'),undefined);
+  // Moving five units to sale is a transfer, not new stock.
+  await c.query("UPDATE warehouse_purchases SET payload=jsonb_set(payload,'{qty}','15') WHERE id='arrived'");
+  await c.query("UPDATE warehouse_products SET payload=jsonb_set(payload,'{stock}','13') WHERE id='a'");
+  await syncWeekGuard('WB',now+1000,c);
+  assert.equal((await f.one('wb_price_protection')).week_check.stock,18);
+  // A real write-off reduces free stock; the protection reacts at the same boundary.
+  await c.query("UPDATE warehouse_purchases SET payload=jsonb_set(payload,'{warehouseWrittenOffQty}','8') WHERE id='arrived'");
+  await syncWeekGuard('WB',now+2000,c);await syncWbDiscountBlocks('WB',now+2000,c);
+  p=await f.one('wb_price_protection');
+  assert.equal(p.week_check.stock,13);
+  assert.equal(p.week_check.low,true);
+  assert.equal((await f.one('wb_price_update_queue')).desired_discount,0);
+  assert.equal(p.promo_block,false);
+  // Customer reservations in excess of sale stock also consume free replenishment.
+  await c.query("UPDATE warehouse_reservations SET payload=jsonb_set(payload,'{qty}','15') WHERE id='r'");
+  await syncWeekGuard('WB',now+3000,c);
+  assert.equal((await f.one('wb_price_protection')).week_check.stock,0);
+  // Mixed scope still includes a verified FBO quantity; stale data remains unknown.
+  await c.query("UPDATE wb_store_stock_guard SET source='both'");
+  await c.query("UPDATE warehouse_reservations SET payload=jsonb_set(payload,'{qty}','2') WHERE id='r'");
+  await c.query("INSERT INTO wb_stock_snapshots(market,payload,fetched_at,last_error) VALUES('WB',$1,1,'')",[JSON.stringify({items:{1:{quantity:2}}})]);
+  await syncWeekGuard('WB',now+4000,c);
+  assert.equal((await f.one('wb_price_protection')).week_check,null);
+  await c.query("UPDATE wb_stock_snapshots SET fetched_at=$1",[now]);
+  await syncWeekGuard('WB',now+5000,c);
+  assert.equal((await f.one('wb_price_protection')).week_check.stock,15);
  }finally{await f.pg.close()}
 });
