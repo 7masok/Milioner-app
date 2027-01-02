@@ -26,8 +26,11 @@ test('per-product historical estimate remains visible below the product',()=>{
   const end=html.indexOf('function updatePurchaseAverageEstimates(',start);
   assert.ok(start>=0&&end>start);
   const fn=html.slice(start,end);
-  assert.match(fn,/Ориентировочно без доставки/);
-  assert.match(fn,/средняя закупочная цена/);
+  assert.match(fn,/purchaseAverageBuyUnitCost/);
+  assert.match(fn,/unit\*count/);
+  assert.match(html,/purchase-history-label[\s\S]*purchase-history-qty/);
+  assert.match(html,/purchase-history-unit/);
+  assert.match(html,/purchase-history-total/);
 });
 
 

@@ -29,20 +29,32 @@ test('editing excludes all current shipment lines and subsequent purchases',()=>
 });
 test('last quantity remains visible with unknown price or empty quantity',()=>{
  const c=setup([row('last',50,10)]);
- assert.match(c.purchaseAverageEstimate('p',19),/В прошлой закупке: 50 шт\.\nНет закупочной цены/);
- assert.match(c.purchaseAverageEstimate('p',0),/В прошлой закупке: 50 шт\.\nУкажите количество/);
+ assert.deepEqual(JSON.parse(JSON.stringify(c.purchaseAverageEstimate('p',19))),{last:50,unit:null,total:null});
+ assert.deepEqual(JSON.parse(JSON.stringify(c.purchaseAverageEstimate('p',0))),{last:50,unit:null,total:null});
  c.purchaseAverageBuyUnitCost=()=>191;
- assert.match(c.purchaseAverageEstimate('p',19),/В прошлой закупке: 50 шт\.\nОриентировочно без доставки: ≈ 3629 ₸/);
+ assert.deepEqual(JSON.parse(JSON.stringify(c.purchaseAverageEstimate('p',19))),{last:50,unit:191,total:3629});
  assert.equal(c.state.purchases[0].qty,50);
 });
 test('missing history is explicit rather than a fabricated zero',()=>{
  const c=setup([]);assert.equal(c.purchaseLastQuantity('p'),null);
- assert.match(c.purchaseAverageEstimate('p',10),/Прошлой закупки этого товара нет/);
- assert.equal(c.purchaseAverageEstimate('',10),'Выберите товар и укажите количество');
+ assert.deepEqual(JSON.parse(JSON.stringify(c.purchaseAverageEstimate('p',10))),{last:null,unit:null,total:null});
+ assert.equal(c.purchaseAverageEstimate('',10),null);
 });
 
 test('a later one-unit return does not replace a 50-unit supplier purchase in the form',()=>{
  const c=setup([row('receipt',50,10,{status:'received',buyTotal:2311}),row('return',1,20,{status:'received',returnAdjustment:true,buyTotal:10000})]);
  assert.equal(c.purchaseLastQuantity('p'),50);
  assert.equal(c.purchaseAverageBuyUnitCost('p'),2311/50);
+});
+
+test('new and edit editors show inline historical values by field without disclosure, updating independently of input prices',()=>{
+ const c=setup([row('old',40,10,{buyTotal:3320}),row('self',20,20,{shipmentId:'current',status:'to_forwarder'})]);
+ const start=html.indexOf('function updatePurchaseAverageEstimates('),end=html.indexOf('function purchaseDraftCosts(',start);
+ vm.runInContext(html.slice(start,end),c);
+ const nodes=Object.fromEntries(['.purchase-history-qty','.purchase-history-unit','.purchase-history-total'].map(key=>[key,{}]));
+ const item={productId:'p',qty:20,row:{querySelector:k=>nodes[k],closest:()=>({dataset:{shipmentKey:'current'}})}};
+ c.updatePurchaseAverageEstimates([item]);assert.equal(nodes['.purchase-history-qty'].textContent,'Было: 40 шт.');assert.equal(nodes['.purchase-history-unit'].textContent,'Ср. закуп: 83 ₸/шт.');assert.equal(nodes['.purchase-history-total'].textContent,'Ориентир: ≈ 1660 ₸');
+ item.qty=10;c.updatePurchaseAverageEstimates([item]);assert.equal(nodes['.purchase-history-total'].textContent,'Ориентир: ≈ 830 ₸');assert.equal(nodes['.purchase-history-qty'].textContent,'Было: 40 шт.');
+ item.productId='';c.updatePurchaseAverageEstimates([item]);assert.ok(Object.values(nodes).every(n=>n.hidden&&n.textContent===''));
+ for(const name of ['addPurchaseItem','addEditPurchaseItem']){const a=html.indexOf('function '+name+'('),b=html.indexOf('\nfunction ',a+1),source=html.slice(a,b);assert.match(source,/Кол-во<\/span><small class="purchase-history-qty"/);assert.match(source,/Цена товара<\/span><small class="purchase-history-unit"/);assert.match(source,/purchase-total-compare[\s\S]*purchase-history-total/);assert.doesNotMatch(source,/purchase-history-details|Прошлая закупка<\/summary>/);}
 });
