@@ -15,7 +15,7 @@ function fixture(edit=false){
   const input={value:String(price)},select={value:mode,closest:()=>row};nodes.set('.purchase-price',input);nodes.set('.purchase-price-mode',select);nodes.set('.'+cls+'-qty',{value:String(qty)});nodes.set('.'+cls+'-q',{value:''});nodes.set('.'+cls+'-product',{value:productId,selectedOptions:[{textContent:products.find(p=>p.id===productId)?.name||''}]});nodes.set('.'+cls+'-row-total',{textContent:''});nodes.set('.'+cls+'-unit-hint',{textContent:''});lines.push(row);return {row,nodes,input,select,qty:nodes.get('.'+cls+'-qty')};
  }
  const ctx={state,esc:s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),window:{},isBundleProduct:p=>p.kind==='bundle',document:{getElementById:id=>id==='purchaseDestination'?fields.get(id):field(id),querySelectorAll:s=>s===(edit?'.edit-purchase-item':'.purchase-item')?lines:[]},alert:s=>alerts.push(String(s)),fmt:x=>String(x),normalizeName:s=>String(s).toLowerCase(),prod:id=>products.find(p=>p.id===id),id:()=>String(++n),localDateStart:()=>1793203200000,updatePurchaseAverageEstimates(){},schedulePurchaseCalculator(){ctx.updatePurchaseOrderCalculator()},purchaseWorkflow:()=>[{id:'paid'}],purchaseWorkflowStage:()=> 'paid',purchaseInboundQty:id=>state.purchases.filter(p=>p.productId===id).reduce((s,p)=>s+p.qty,0),productNameById:id=>products.find(p=>p.id===id)?.name,save(){saves++},closeModal(){},render(){},purchaseCartImportSaveContext:()=>null,purchaseShipmentRows:key=>state.purchases.filter(p=>p.shipmentId===key),purchaseStatus:p=>p.status,purchaseEditStagePlan:()=>null,applyPurchaseEditStage(){},rememberPurchaseDeletes(){},Date};
- vm.createContext(ctx);for(const name of ['productWarehouseKey','extraProductWarehouses','productWarehouses','productWarehouseName','stockProductPickerName','purchaseCatalogScope','purchaseScopeAvailable','selectedPurchaseScope','warehousePlacementActive','purchaseScopeProduct','purchaseSearchHay','purchaseCopyAmount','purchaseTotalPrefix','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','togglePurchaseExpense','applyPurchaseExpense','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
+ vm.createContext(ctx);for(const name of ['productWarehouseKey','extraProductWarehouses','productWarehouses','productWarehouseName','stockProductPickerName','purchaseCatalogScope','purchaseScopeAvailable','selectedPurchaseScope','warehousePlacementActive','purchaseScopeProduct','purchaseSearchHay','purchaseCopyAmount','purchaseTotalPrefix','purchaseYuanAllocation','syncPurchaseYuan','updatePurchaseYuan','purchaseYuanBeforeSave','purchaseYuanMetadata','markPurchaseTotalDraft','cancelPurchaseGrandTotal','applyPurchaseGrandTotal','togglePurchaseExpense','applyPurchaseExpense','readPurchaseRowPrice','purchaseDraftRows','editPurchaseDraftRows','purchaseDraftCosts','changePurchasePriceMode','updatePurchaseOrderCalculator','updateEditPurchaseCalculator','createPurchaseOrder','savePurchaseShipmentEdit','spreadCorrectPurchaseBuyTotal'])vm.runInContext(fn(name),ctx);
  return {ctx,state,field,alerts,line,lines,get saves(){return saves}};
 }
 test('one purchase keeps different unit/line prices, a stale total cannot override them, and it changes no stock',()=>{
@@ -218,4 +218,49 @@ test('purchase forms expose a compact plus and confirm action next to the goods 
  for(const [name,prefix,mode] of [['purchaseForm','por','new'],['openEditPurchaseShipment','editPor','edit']]){
   const markup=fn(name);assert.ok(markup.includes('id="'+prefix+'ExpenseToggle"'));assert.ok(markup.includes("togglePurchaseExpense('"+mode+"')"));assert.ok(markup.includes("applyPurchaseExpense('"+mode+"')"));assert.ok(markup.includes('id="'+prefix+'ExpenseBox" hidden'));
  }
+});
+
+test('yuan mode allocates the actual payment using each supplier unit price, persists both yuan fields and uses the same PDF totals',()=>{
+ const f=fixture(),a=f.line('a',25,0),b=f.line('b',10,0);
+ a.nodes.set('.purchase-yuan-unit',{value:'1.20'});b.nodes.set('.purchase-yuan-unit',{value:'7'});
+ f.field('porBuyTotal').value='7000';f.field('porYuanTotal').value='100';f.ctx.updatePurchaseOrderCalculator();
+ assert.equal(a.input.value,'2100.00');assert.equal(b.input.value,'4900.00');assert.equal(a.input.readOnly,true);assert.equal(b.select.disabled,true);
+ const script=readFileSync(new URL('../../purchase-pdf-v1.js',import.meta.url),'utf8').replace('window.exportPurchasePdf=','window.purchasePdfInput=purchasePdfInput;window.exportPurchasePdf=');vm.runInContext(script,f.ctx);
+ assert.deepEqual(Array.from(f.ctx.window.purchasePdfInput('new').items,r=>r.buyTotal),[2100,4900]);
+ f.ctx.createPurchaseOrder();assert.equal(f.saves,1);const rows=f.state.purchases.sort((a,b)=>a.productId.localeCompare(b.productId));
+ assert.deepEqual(rows.map(r=>[r.buyTotal,r.unitCost,r.purchaseYuanUnit,r.shipmentYuanTotal]),[[2100,84,1.2,100],[4900,490,7,100]]);
+ assert.equal(rows.reduce((n,r)=>n+r.buyTotal,0),7000);assert.deepEqual(f.state.products.map(p=>p.stock),[5,6]);assert.ok(Math.abs(rows[0].delivery-100*25/35)<1e-8&&Math.abs(rows[1].delivery-100*10/35)<1e-8);
+});
+test('yuan editing keeps exact cents with discounts, different price weights and extra cost; incomplete inputs block saves',()=>{
+ const f=fixture(true),a=f.line('a',2,30,'total'),b=f.line('b',3,100,'total');
+ f.state.purchases=[{id:'old-a',productId:'a',qty:2,shipmentId:'s',status:'to_forwarder'},{id:'old-b',productId:'b',qty:3,shipmentId:'s',status:'to_forwarder'}];
+ a.nodes.set('.purchase-yuan-unit',{value:'1'});b.nodes.set('.purchase-yuan-unit',{value:''});
+ f.field('editPorBuyTotal').value='100.01';f.field('editPorYuanTotal').value='7';f.ctx.updateEditPurchaseCalculator();f.ctx.savePurchaseShipmentEdit('s');assert.equal(f.saves,0);assert.match(f.alerts.at(-1),/цену ¥/);
+ b.nodes.get('.purchase-yuan-unit').value='2';f.ctx.updateEditPurchaseCalculator();
+ assert.equal(a.input.value,'25.00');assert.equal(b.input.value,'75.01');assert.equal(f.field('editPorBuyTotal').value,'100.01');assert.match(f.field('editPorYuanStatus').textContent,/разница распределена/);
+ const expense=f.field('editPorExpenseAmount'),box=f.field('editPorExpenseBox'),toggle=f.field('editPorExpenseToggle');box.hidden=false;expense.value='4';toggle.setAttribute=()=>{};f.ctx.applyPurchaseExpense('edit');assert.equal(a.input.value,'26.00');assert.equal(b.input.value,'78.01');assert.equal(f.field('editPorBuyTotal').value,'104.01');f.ctx.applyPurchaseExpense('edit');assert.equal(f.field('editPorBuyTotal').value,'104.01');
+ f.ctx.savePurchaseShipmentEdit('s');assert.equal(f.saves,1);assert.deepEqual(f.state.purchases.sort((a,b)=>a.productId.localeCompare(b.productId)).map(r=>[r.id,r.buyTotal,r.purchaseYuanUnit,r.shipmentYuanTotal]),[['old-a',26,1,7],['old-b',78.01,2,7]]);
+});
+test('yuan metadata preloads on reopening a draft with separate prices and the actual invoice total',()=>{
+ const f=fixture(true),opened=[];let sheet=''; f.state.purchases=[{id:'a1',productId:'a',qty:25,shipmentId:'s',buyTotal:2100,purchaseYuanUnit:1.2,shipmentYuanTotal:100,status:'to_forwarder'},{id:'b1',productId:'b',qty:10,shipmentId:'s',buyTotal:4900,purchaseYuanUnit:7,shipmentYuanTotal:100,status:'to_forwarder'}];
+ Object.assign(f.ctx,{localDateInputValue:()=> '2027-01-02',purchaseShipmentTotals:()=>({buy:7000,delivery:100}),esc:String,purchaseEditStageField:()=>'',showSheet(x){sheet=x},addEditPurchaseItem:(...args)=>opened.push(args),updateEditPurchaseCalculator(){}});vm.runInContext(fn('openEditPurchaseShipment'),f.ctx);f.ctx.openEditPurchaseShipment('s');
+ assert.match(sheet,/id="editPorYuanTotal"[^>]*value="100"/);assert.deepEqual(opened,[['a',25,2100,true,1.2],['b',10,4900,true,7]]);
+ assert.doesNotMatch(sheet,/Можно распределить общую сумму по количеству/);assert.match(fn('addEditPurchaseItem'),/edit-purchase-qty[\s\S]*purchase-yuan-unit/);
+});
+test('yuan weighted cents are exact, invalid values and zero total rejected, free lines supported',()=>{
+ const f=fixture(),rows=[{productId:'a',qty:1,yuanUnit:'0.31'},{productId:'b',qty:1,yuanUnit:'0.31'},{productId:'c',qty:1,yuanUnit:'0.31'}];
+ assert.deepEqual(Array.from(f.ctx.purchaseYuanAllocation('10','0.93',rows).amounts),[3.33,3.34,3.33]);
+ assert.deepEqual(Array.from(f.ctx.purchaseYuanAllocation('10','0.62',[...rows.slice(0,2),{...rows[2],yuanUnit:'0'}]).amounts),[5,5,0]);
+ for(const val of ['', '0','-1','NaN','1.001'])assert.throws(()=>f.ctx.purchaseYuanAllocation('10',val,rows));
+ for(const val of ['', '-1','Infinity','0.12345'])assert.throws(()=>f.ctx.purchaseYuanAllocation('10','0.93',[{...rows[0],yuanUnit:val}]));
+});
+
+test('clearing yuan fields restores manual price editing and reveals a pending manual total',()=>{
+ const f=fixture(),a=f.line('a',1,20),b=f.line('b',2,30);
+ const ua={value:'1'},ub={value:'2'};a.nodes.set('.purchase-yuan-unit',ua);b.nodes.set('.purchase-yuan-unit',ub);
+ f.field('porYuanTotal').value='5';f.field('porBuyTotal').value='500';f.ctx.updatePurchaseOrderCalculator();
+ assert.equal(a.input.readOnly,true);f.field('porBuyTotal').value='';f.ctx.markPurchaseTotalDraft(f.field('porBuyTotal'));assert.equal(f.field('porBuyTotalActions').hidden,true);
+ ua.value='';ub.value='';f.field('porYuanTotal').value='';f.ctx.updatePurchaseOrderCalculator();
+ assert.equal(a.input.readOnly,false);assert.equal(b.select.disabled,false);assert.equal(f.field('porBuyTotalActions').hidden,false);
+ f.ctx.cancelPurchaseGrandTotal('new');assert.equal(f.field('porBuyTotal').value,'500');assert.equal(f.field('porBuyTotalActions').hidden,true);
 });
