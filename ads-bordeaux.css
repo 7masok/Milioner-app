@@ -574,3 +574,25 @@ body:has(#products.active) #sheet input[type=checkbox]{accent-color:var(--ad-acc
 #products.active .product-top-tools .pack-toolbar{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);align-items:stretch;gap:5px;margin:0;min-width:0}
 #products.active .product-top-tools .pack-toolbar .btn{min-height:40px;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.15;padding:5px 3px;font-size:12px}
 body:has(#products.active) #products #productRankButton.active{color:#fff}
+
+/* Compact new / edit purchase editor. Currency inputs stay in one row. */
+#sheet:has(#porYuanTotal),#sheet:has(#editPorYuanTotal){padding:12px 14px 16px}
+#sheet:has(:is(#porYuanTotal,#editPorYuanTotal)) h3{font-size:18px;margin-bottom:8px}
+#sheet:has(:is(#porYuanTotal,#editPorYuanTotal)) .field{margin:5px 0}
+#sheet:has(:is(#porYuanTotal,#editPorYuanTotal)) .field label{font-size:11px;margin-bottom:3px}
+#sheet:has(:is(#porYuanTotal,#editPorYuanTotal)) .field :is(input,select){min-height:36px;padding:7px 8px;min-width:0;font-size:14px}
+#sheet:has(:is(#porYuanTotal,#editPorYuanTotal)) .btn.full{margin-top:5px;padding:7px 9px}
+#sheet .purchase-yuan-total-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:6px;align-items:end}
+#sheet .purchase-yuan-total-grid>div{min-width:0}
+#sheet .purchase-yuan-total-grid :is(#porExpenseToggle,#editPorExpenseToggle){flex-basis:36px!important;min-height:36px!important;padding:4px!important}
+#sheet .purchase-yuan-status{font-size:11px;color:var(--muted);margin-top:3px}
+#sheet .purchase-yuan-status[data-error="1"]{color:#a61b1b}
+#sheet :is(.purchase-item,.edit-purchase-item){padding:8px 9px;margin-bottom:6px!important}
+#sheet .purchase-yuan-row{gap:6px}
+#sheet .purchase-kzt-controls{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:6px;align-items:center}
+#sheet .purchase-kzt-controls .purchase-price-mode{margin:0!important;font-size:11px!important;padding:5px 4px!important}
+#sheet .purchase-kzt-controls :is(input[readonly],select[disabled]){background:var(--ad-soft,#f3eeee);opacity:.85}
+#sheet .purchase-row-total{font-size:13px;margin-top:3px!important}
+#sheet .purchase-row-cost{font-size:11px}
+#sheet .purchase-history-details{font-size:11px;margin-top:4px;color:var(--muted)}
+#sheet .purchase-remove-line{padding:4px 9px;font-size:12px;margin-top:3px}
